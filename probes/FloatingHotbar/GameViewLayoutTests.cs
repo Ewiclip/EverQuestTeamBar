@@ -55,6 +55,27 @@ internal static class GameViewLayoutTests
         Check(TeamBar.GameViewPlacements.ReachableRestoreBounds(parked, workspaceNormal, parkedClient, 0,
             [monitor, new Rectangle(0, -1440, 3440, 1440)]) == (parked, workspaceNormal),
             "A title bar visible on a monitor above keeps its original placement.");
+        // A region-clipped ultrawide EQ window on the monitor above the primary.
+        var outer = new Rectangle(6, -1471, 3456, 967);
+        var painted = new Rectangle(13, -1471, 3442, 960);
+        var client = new Rectangle(14, -1440, 3440, 928);
+        var crop = new Rectangle(8, 31, 3440, 928);
+        Check(TeamBar.GameViewWindows.ClientThumbnailCrop(painted.Size, outer, client) == crop
+            && TeamBar.GameViewWindows.ClientThumbnailCrop(outer.Size, outer, client) == crop
+            && TeamBar.GameViewWindows.ClientThumbnailCrop(client.Size, outer, client) == crop,
+            "Explicit DWM source rectangles use the HWND-relative client offset (8,31) for painted, outer and client-sized bitmaps.");
+        Check(TeamBar.GameViewWindows.ThumbnailBounds(outer.Size, outer, painted, painted, client) == outer
+            && TeamBar.GameViewWindows.ThumbnailBounds(client.Size, outer, painted, painted, client) == client
+            && TeamBar.GameViewWindows.ThumbnailBounds(painted.Size, outer, outer, painted, client) == painted,
+            "Whole-picture thumbnails retain their exact outer, client and visible-frame bounds.");
+        Reject<InvalidOperationException>(() => TeamBar.GameViewWindows.ClientThumbnailCrop(new Size(1720, 480), outer, client),
+            "A stale thumbnail smaller than the client cannot provide an explicit game crop.");
+        Reject<InvalidOperationException>(() => TeamBar.GameViewWindows.ClientThumbnailCrop(Size.Empty, outer, client),
+            "A zero-sized thumbnail cannot provide an explicit game crop.");
+        Reject<InvalidOperationException>(() => TeamBar.GameViewWindows.ClientThumbnailCrop(painted.Size, outer, new Rectangle(0, 1000, 3440, 928)),
+            "A disjoint client cannot supply a crop for this window.");
+        Reject<InvalidOperationException>(() => TeamBar.GameViewWindows.ThumbnailBounds(new Size(1720, 480), outer, painted, painted, client),
+            "An unrelated compositor size on an unclipped framed window is rejected without silently dropping the visible caption.");
         var corner = GameViewGeometry.Slots(GameViewKind.Corner, monitor, 3);
         Check(TeamBar.GameViewPlacements.OriginBeforeMaximize(new Size(1720, 1440), new Rectangle(-2560, -180, 2560, 1440))
             == new Point(-2140, -180), "A restored half-screen game moves onto the destination monitor before loading its maximized UI.");

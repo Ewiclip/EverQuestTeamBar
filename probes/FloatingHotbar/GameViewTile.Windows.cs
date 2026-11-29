@@ -41,13 +41,28 @@ internal static class GameViewWindows
         return thumb;
     }
 
-    internal static Rectangle ThumbnailBounds(Size surface, Rectangle frame, Rectangle visibleFrame, Rectangle client)
+    internal static Rectangle ClientThumbnailCrop(Size surface, Rectangle frame, Rectangle client)
     {
-        // DWM can supply the entire window bitmap, the painted frame, or just the client.
-        if (surface == frame.Size && frame.Contains(client)) return frame;
-        if (surface == client.Size) return client;
-        if (surface == visibleFrame.Size && visibleFrame.Contains(client)) return visibleFrame;
-        throw new InvalidOperationException($"Windows returned incompatible thumbnail bounds. Surface {surface}, window {frame}, visible frame {visibleFrame}, client {client}.");
+        if (client.Width <= 0 || client.Height <= 0 || surface.Width < client.Width || surface.Height < client.Height ||
+            !frame.Contains(client))
+            throw new InvalidOperationException($"Windows returned incompatible thumbnail bounds. Surface {surface}, window {frame}, client {client}.");
+        // An explicit DWM source rectangle starts at the HWND origin, even when
+        // the requested thumbnail size describes only the painted part of that window.
+        return new Rectangle(client.X - frame.X, client.Y - frame.Y, client.Width, client.Height);
+    }
+
+    internal static Rectangle ThumbnailBounds(Size surface, Rectangle frame, Rectangle paintedFrame,
+        Rectangle visibleFrame, Rectangle client)
+    {
+        if (surface.Width > 0 && surface.Height > 0 && client.Width > 0 && client.Height > 0 && frame.Contains(client))
+        {
+            if (surface == frame.Size) return frame;
+            if (surface == client.Size) return client;
+            if (surface == paintedFrame.Size && frame.Contains(paintedFrame) && paintedFrame.Contains(client))
+                return paintedFrame;
+            if (surface == visibleFrame.Size && visibleFrame.Contains(client)) return visibleFrame;
+        }
+        throw new InvalidOperationException($"Windows returned incompatible thumbnail bounds. Surface {surface}, window {frame}, painted frame {paintedFrame}, visible frame {visibleFrame}, client {client}.");
     }
 
     internal static Size ThumbnailSize(nint thumb)
@@ -66,7 +81,7 @@ internal static class GameViewWindows
         };
         if (sourceCrop is { } crop)
         {
-            properties.Flags |= 0x02; // DWM_TNP_RECTSOURCE, relative to the source bitmap
+            properties.Flags |= 0x02; // DWM_TNP_RECTSOURCE
             properties.Source = new() { Left = crop.Left, Top = crop.Top, Right = crop.Right, Bottom = crop.Bottom };
         }
         CheckDwm(DwmUpdateThumbnailProperties(thumb, ref properties));

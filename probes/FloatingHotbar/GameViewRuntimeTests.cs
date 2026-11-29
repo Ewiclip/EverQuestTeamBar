@@ -591,16 +591,67 @@ internal static partial class GameViewRuntimeTests
             var passiveSlots = GameViewGeometry.Slots(GameViewKind.Corner, area, 2);
             string? diagnostics;
             using (var session = GameViewSession.StartForTest(passiveLayout, passiveSlots, [0, 0]))
-            using (var source = new Source(Color.IndianRed, passiveSlots[0].Location, framed: true, passive: true))
+            using (var source = new Source(Color.IndianRed, passiveSlots[0].Location, framed: true, passive: true) { TopMost = true })
             {
                 source.Open();
                 source.Bounds = passiveSlots[0];
+                source.Refresh();
+                GameViewWindows.FlushComposition();
+                var outer = GameViewPlacements.Bounds(source.Handle);
+                var clientRect = source.RectangleToScreen(source.ClientRectangle);
+                using (var cropped = new GameViewTile(session, source.Handle, Environment.ProcessId, "Explicit crop fixture", false)
+                    { TopMost = true, Bounds = passiveSlots[1] })
+                {
+                    GameViewWindows.Place(cropped.Handle, passiveSlots[1]);
+                    GameViewWindows.ConfigureTile(cropped.Handle);
+                    var thumbnail = GameViewWindows.Register(cropped.Handle, source.Handle);
+                    try
+                    {
+                        var surface = GameViewWindows.ThumbnailSize(thumbnail);
+                        var cropRect = GameViewWindows.ClientThumbnailCrop(surface, outer, clientRect);
+                        GameViewWindows.UpdateThumbnail(thumbnail, cropped.ClientRectangle, cropRect);
+                        cropped.Show();
+                        PumpUntil(() => EdgesVisible(cropped.Handle, cropped.Bounds),
+                            $"The explicit game crop lost a client edge. HWND {outer}, bitmap {surface}, client {clientRect}, crop {cropRect}.");
+                        checks.Add($"The HWND-relative crop fills all four preview edges for a framed {outer.Size} window reporting a {surface} bitmap.");
+                    }
+                    finally { GameViewWindows.Unregister(thumbnail); }
+                }
                 using var picture = new GameViewTile(session, source.Handle, Environment.ProcessId, "Inactive edge fixture",
                     useSlotResolution: false) { TopMost = true };
                 picture.Open(passiveSlots[1], source.ClientSize);
                 PumpUntil(() => picture.TryGetDisplayedClient(out var displayed) && EdgesVisible(picture.Handle, displayed),
                     "The inactive framed thumbnail lost an edge. " + picture.ThumbnailDiagnostics);
                 diagnostics = picture.ThumbnailDiagnostics;
+
+                var clip = clientRect;
+                clip.Offset(-outer.X, -outer.Y);
+                void ClipCaption()
+                {
+                    var region = CreateRectRgn(clip.Left, clip.Top, clip.Right, clip.Bottom);
+                    if (region == 0) throw new InvalidOperationException("Could not create the fixture client clip.");
+                    if (SetWindowRgn(source.Handle, region, true) == 0)
+                    {
+                        DeleteObject(region);
+                        throw new InvalidOperationException("Could not apply the fixture client clip.");
+                    }
+                    GameViewWindows.FlushComposition();
+                    picture.RefreshSource();
+                    PumpUntil(() => picture.TryGetDisplayedClient(out var displayed) && displayed == picture.Bounds &&
+                        EdgesVisible(picture.Handle, displayed), "A region-clipped game lost a corner or a full-slot click area. " + picture.ThumbnailDiagnostics);
+                }
+
+                ClipCaption();
+                checks.Add("The four game corner markers and the click area fill the preview after clipping the caption.");
+                if (SetWindowRgn(source.Handle, 0, true) == 0) throw new InvalidOperationException("Could not remove the fixture client clip.");
+                GameViewWindows.FlushComposition();
+                picture.RefreshSource();
+                PumpUntil(() => picture.TryGetDisplayedClient(out var displayed) && picture.Bounds.Contains(displayed) &&
+                    displayed.Top > picture.Top && EdgesVisible(picture.Handle, displayed),
+                    "Restoring the caption did not restore the game's four visible client edges. " + picture.ThumbnailDiagnostics);
+                checks.Add("Showing the caption again restores the client edges at their inset positions in the same tile.");
+                ClipCaption();
+                checks.Add("Hiding the caption a second time restores the full-slot picture and its click area.");
             }
             Check(Native.GetForegroundWindow() == foreground, "The passive framed preview preserved the original foreground window.");
             checks.Add("The game's four corner colors reached their first and last displayed rows and columns in a matched framed thumbnail.");

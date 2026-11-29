@@ -694,14 +694,16 @@ internal sealed partial class GameViewPlacements
     }
     internal static Rectangle Bounds(nint h) => TryBounds(h, out var bounds) ? bounds :
         throw new InvalidOperationException("Could not read the original game position.");
-    internal static Rectangle VisibleFrame(nint h, Rectangle outer)
+    internal static Rectangle VisibleFrame(nint h, Rectangle outer) => VisibleFrame(h, outer, out _);
+    internal static Rectangle VisibleFrame(nint h, Rectangle outer, out Rectangle paintedFrame)
     {
         const int extendedFrameBounds = 9;
-        var visible = outer;
+        paintedFrame = outer;
         if (DwmGetWindowAttribute(h, extendedFrameBounds, out var bounds, Marshal.SizeOf<Rect>()) == 0 &&
             bounds.Rectangle is { Width: > 0, Height: > 0 } painted && outer.Contains(painted))
-            visible = painted;
+            paintedFrame = painted;
         // With a window region DWM can report the whole outer rectangle again.
+        var visible = paintedFrame;
         if (GetWindowRgnBox(h, out var regionBox) is 2 or 3)
         {
             var clip = regionBox.Rectangle;

@@ -6,7 +6,9 @@ internal sealed class GameViewTile : Form
     private readonly GameViewSession session;
     private readonly int pid;
     private nint thumbnail;
+    private bool hasSourceCrop;
     private Rectangle sourceFrame;
+    private Rectangle sourcePaintedFrame;
     private Rectangle sourceVisibleFrame;
     private Rectangle displayedClient;
     private Rectangle sourceClient;
@@ -70,7 +72,7 @@ internal sealed class GameViewTile : Form
     private void SetPicture()
     {
         var frame = GameViewPlacements.Bounds(Source);
-        var visibleFrame = GameViewPlacements.VisibleFrame(Source, frame);
+        var visibleFrame = GameViewPlacements.VisibleFrame(Source, frame, out var paintedFrame);
         var client = GameViewPlacements.ClientBounds(Source, pid);
         var destination = ClientRectangle;
         var surface = GameViewWindows.ThumbnailSize(thumbnail);
@@ -80,8 +82,7 @@ internal sealed class GameViewTile : Form
         {
             // A clipped window can still supply its entire framed bitmap to DWM.
             // Crop in source pixels before scaling so each slot edge is a game pixel.
-            var bitmap = GameViewWindows.ThumbnailBounds(surface, frame, visibleFrame, client);
-            sourceCrop = new Rectangle(client.X - bitmap.X, client.Y - bitmap.Y, client.Width, client.Height);
+            sourceCrop = GameViewWindows.ClientThumbnailCrop(surface, frame, client);
             clientDestination = destination;
         }
         else if (useSlotResolution && frame == client && client == RectangleToScreen(destination))
@@ -90,21 +91,33 @@ internal sealed class GameViewTile : Form
         }
         else
         {
-            var bitmap = GameViewWindows.ThumbnailBounds(surface, frame, visibleFrame, client);
+            var bitmap = GameViewWindows.ThumbnailBounds(surface, frame, paintedFrame, visibleFrame, client);
             // Native selectors align with the actual game. Scaled previews fill the slot with
             // the painted frame even when the bitmap includes transparent resize handles.
             var painted = bitmap.Contains(visibleFrame) && visibleFrame.Contains(client) ? visibleFrame : bitmap;
             destination = useSlotResolution ? RectangleToClient(bitmap) : Map(bitmap, painted, destination);
             clientDestination = Map(client, bitmap, destination);
         }
-        GameViewWindows.UpdateThumbnail(thumbnail, destination, sourceCrop);
+        if (hasSourceCrop && sourceCrop == null)
+        {
+            // DWM retains an explicit crop on an existing registration. Restore its
+            // default framing on a new registration before releasing the old picture.
+            var replacement = GameViewWindows.Register(Handle, Source);
+            try { GameViewWindows.UpdateThumbnail(replacement, destination, null); }
+            catch { GameViewWindows.Unregister(replacement); throw; }
+            GameViewWindows.Unregister(thumbnail);
+            thumbnail = replacement;
+        }
+        else GameViewWindows.UpdateThumbnail(thumbnail, destination, sourceCrop);
+        hasSourceCrop = sourceCrop.HasValue;
         sourceFrame = frame;
+        sourcePaintedFrame = paintedFrame;
         sourceVisibleFrame = visibleFrame;
         sourceClient = client;
         sourceSurface = surface;
         displayedClient = clientDestination;
 #if !TEAMBAR_PUBLIC_RELEASE
-        ThumbnailDiagnostics = $"DWM surface {surface}, window {frame}, visible frame {visibleFrame}, client {client}, crop {sourceCrop}, destination {destination}, client destination {displayedClient}";
+        ThumbnailDiagnostics = $"DWM surface {surface}, window {frame}, painted frame {paintedFrame}, visible frame {visibleFrame}, client {client}, crop {sourceCrop}, destination {destination}, client destination {displayedClient}";
 #endif
     }
 
@@ -132,7 +145,8 @@ internal sealed class GameViewTile : Form
 
     internal bool MatchesSourceGeometry() => GameViewWindows.ThumbnailSize(thumbnail) == sourceSurface &&
         GameViewPlacements.ClientBounds(Source, pid) == sourceClient && GameViewPlacements.Bounds(Source) == sourceFrame &&
-        GameViewPlacements.VisibleFrame(Source, sourceFrame) == sourceVisibleFrame;
+        GameViewPlacements.VisibleFrame(Source, sourceFrame, out var paintedFrame) == sourceVisibleFrame &&
+        paintedFrame == sourcePaintedFrame;
 
     protected override void WndProc(ref Message m)
     {

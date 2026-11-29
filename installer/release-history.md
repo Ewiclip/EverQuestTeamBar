@@ -1,5 +1,9 @@
 # Team Bar release history
 
+## 0.1.0-beta.13
+
+- Fixed an “incompatible thumbnail bounds” error that could prevent a Screens layout from applying when Windows included part of a hidden title bar in a game preview.
+
 ## 0.1.0-beta.12
 
 - Windows Setup now shows this scrollable release history before installation. You can read it offline when installing Team Bar for the first time or updating from Settings.
