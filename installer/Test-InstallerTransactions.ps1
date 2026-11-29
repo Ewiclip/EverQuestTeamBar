@@ -6,6 +6,8 @@ $iscc = (Resolve-Path -LiteralPath $IsccPath).Path
 $root = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $root) { throw 'Fixture output must be a new directory; tests never clear existing data.' }
 New-Item -ItemType Directory -Path $root | Out-Null
+$history = Join-Path $root 'release-history.rtf'
+& (Join-Path $PSScriptRoot 'Write-ReleaseHistory.ps1') -OutputPath $history
 $results = [Collections.Generic.List[object]]::new()
 function Assert-Fixture([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 foreach ($scenario in @('fixture-target-override-blocked', 'first-install', 'legacy-data-import', 'managed-update-game-open', 'running-team-bar-exits', 'running-team-bar-refuses', 'bridge-change-game-open', 'host-change-game-open', 'crt-change-game-open', 'crt-removal-game-open', 'failed-health-rollback', 'interrupted-update-blocked')) {
@@ -71,7 +73,8 @@ foreach ($scenario in @('fixture-target-override-blocked', 'first-install', 'leg
     $fileLines | Set-Content -LiteralPath (Join-Path $case 'files.iss')
     @('procedure LoadReleaseInventory;', 'begin') + @($files | ForEach-Object { '  ReleasePaths.Add(''' + $_.Name + '''); ReleaseHashes.Add(''' + (Get-FileHash -LiteralPath $_.FullName).Hash + ''');' }) + @('end;') | Set-Content -LiteralPath (Join-Path $case 'inventory.iss')
     $compileArgs = @('/Qp', ('/DInstallerFixtureRoot=' + $case), ('/DPayloadDir=' + $payload), '/DAppVersion=0.1.0-beta.1', '/DFileVersion=0.1.0.0',
-        ('/DOutputDir=' + $case), ('/DVerifiedFilesInclude=' + (Join-Path $case 'files.iss')), ('/DVerifiedInventoryInclude=' + (Join-Path $case 'inventory.iss')), (Join-Path $PSScriptRoot 'team-bar.iss'))
+        ('/DOutputDir=' + $case), ('/DVerifiedFilesInclude=' + (Join-Path $case 'files.iss')), ('/DVerifiedInventoryInclude=' + (Join-Path $case 'inventory.iss')),
+        ('/DReleaseHistoryFile=' + $history), (Join-Path $PSScriptRoot 'team-bar.iss'))
     & $iscc @compileArgs | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Fixture compilation failed: $scenario" }
     $installer = Join-Path $case 'TeamBar-0.1.0-beta.1-win-x64-Setup.exe'

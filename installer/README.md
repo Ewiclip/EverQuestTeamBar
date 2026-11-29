@@ -22,6 +22,12 @@ Use PowerShell 7.4+, a .NET 10 SDK and Inno Setup 6.7.4 or newer. Provide the di
 
 The output is `TeamBar-<version>-win-x64-Setup.exe`. The build checks the exact inventory, hashes, native dependencies, application identity, and artwork. The installed entry points exclude developer diagnostics, test controllers, and personal data. Building locally leaves installed programs and desktop shortcuts untouched.
 
+### Release history
+
+Interactive Setup displays a scrollable **Release history** page before installation, including when someone starts an update from Team Bar. The newest version appears first. The notes are embedded in Setup, so they are available offline.
+
+For each release, add a `## <version>` heading and a short bullet list above the previous entry. Use that section for the GitHub release notes. The build formats the history for the Windows wizard automatically. [Edit the release history](release-history.md)
+
 The installer’s `notices` directory contains the licenses and third-party notices supplied by the exact .NET Core and Windows Desktop runtime packs selected for this release. Their contents are included in the signed file inventory.
 
 ## Installations and data

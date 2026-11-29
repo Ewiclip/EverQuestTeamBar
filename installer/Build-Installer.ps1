@@ -39,6 +39,8 @@ if ($iconBytes.Length -lt 22 -or [BitConverter]::ToUInt16($iconBytes, 0) -ne 0 -
 }
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $buildId = [Guid]::NewGuid().ToString('N')
+$history = Join-Path $output ('release-history-' + $buildId + '.rtf')
+& (Join-Path $PSScriptRoot 'Write-ReleaseHistory.ps1') -OutputPath $history
 $include = Join-Path $output ('verified-files-' + $buildId + '.iss')
 $codeInclude = Join-Path $output ('verified-inventory-' + $buildId + '.iss')
 $fileLines = foreach ($file in $readiness.files) {
@@ -57,7 +59,8 @@ $hostHash = ($readiness.files | Where-Object path -eq 'TeamControllerHost.dll').
 $arguments = @('/Qp', ('/DPayloadDir=' + $payload), ('/DAppVersion=' + $readiness.appVersion),
     ('/DFileVersion=' + $readiness.fileVersion), ('/DOutputDir=' + $output),
     ('/DBridgeSha256=' + $bridgeHash), ('/DHostSha256=' + $hostHash),
-    ('/DVerifiedFilesInclude=' + $include), ('/DVerifiedInventoryInclude=' + $codeInclude), ('/DSetupIconFile=' + $setupIcon))
+    ('/DVerifiedFilesInclude=' + $include), ('/DVerifiedInventoryInclude=' + $codeInclude), ('/DSetupIconFile=' + $setupIcon),
+    ('/DReleaseHistoryFile=' + $history))
 if (!$Unsigned) {
     $signCommand = '$q' + $signTool + '$q sign /sha1 ' + $PublisherThumbprint + ' /fd SHA256 /td SHA256 /tr ' + $TimestampUrl.AbsoluteUri + ' $f'
     $arguments += '/DSignedSetup=1'

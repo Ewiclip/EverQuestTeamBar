@@ -1,0 +1,31 @@
+# Team Bar release history
+
+## 0.1.0-beta.12
+
+- Windows Setup now shows this scrollable release history before installation. You can read it offline when installing Team Bar for the first time or updating from Settings.
+
+## 0.1.0-beta.11
+
+- Drag the Edit shortcuts heading to move the editor. It stays where you put it when the overlay refreshes.
+- The editor and the button you clicked glow gold. A gold line connects them while you edit and lets clicks through to the game. If several bars share the same saved button, the pencil marks the copy you clicked.
+- Characters now disconnect and reconnect quietly when zoning. You can still check their status in Settings. A controller failure that needs your attention shows one warning.
+
+## 0.1.0-beta.8
+
+- Drag hotkeys within or between overlay groups. A preview follows the pointer, and dotted spaces show where you can drop a button.
+- Add a button in any open row or column. Empty spaces above it stay available, and removing the last button in a column collapses it.
+- Click a group heading to rename it, or clear the text to hide it. Saved buttons share their name, icon, and recipient shortcuts everywhere you place them.
+- Tightened the spacing around hotkeys and aligned the settings, edit, and lock icons. Fixed an error that could prevent adding a button immediately after a drag.
+
+## 0.1.0-beta.7
+
+- This release tested upgrading from beta.6. A skipped update stays available under Settings → General → Updates.
+
+## 0.1.0-beta.6
+
+- Team Bar can check for updates at startup. Choose Download and install to download the installer, verify it, and open Setup.
+- Choose Later to dismiss the prompt for the current session, or Skip this version to pause prompts until a newer release. You can still install a skipped version from Settings.
+
+## 0.1.0-beta.5
+
+- Setup asks a running Team Bar to save and exit before replacing its files, including when it is in the system tray. If Team Bar needs your attention, Setup pauses and lets you retry.

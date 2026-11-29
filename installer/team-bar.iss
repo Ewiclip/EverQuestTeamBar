@@ -8,6 +8,9 @@
 #ifndef VerifiedInventoryInclude
   #error Missing compiled inventory.
 #endif
+#ifndef ReleaseHistoryFile
+  #error Missing rendered release history.
+#endif
 #ifndef InstallerFixtureRoot
   #ifndef SetupIconFile
     #error Missing verified Team Bar application icon.
@@ -50,6 +53,7 @@ OutputBaseFilename=TeamBar-{#AppVersion}-win-x64-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+InfoBeforeFile={#ReleaseHistoryFile}
 CloseApplications=no
 RestartApplications=no
 RestartIfNeededByRun=no
@@ -61,6 +65,11 @@ UninstallDisplayIcon={app}\TeamBar.exe
 SignTool=TeamBarRelease
 SignedUninstaller=yes
 #endif
+
+[Messages]
+WizardInfoBefore=Release history
+InfoBeforeLabel=Changes and fixes in Team Bar, newest first.
+InfoBeforeClickLabel=Select Next to continue with setup.
 
 [Files]
 #ifndef InstallerFixtureRoot
