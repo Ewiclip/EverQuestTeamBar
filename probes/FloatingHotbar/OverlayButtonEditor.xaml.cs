@@ -35,9 +35,23 @@ internal static class OverlayButtonIcons
 
 internal partial class OverlayButtonEditor : W.Window
 {
-    private OverlayButtonEditor(FloatingTheme theme, string title, double width)
+    internal bool IsShortcutEditor { get; }
+    internal bool HasBeenMovedByUser { get; private set; }
+    private W.Point? headerPress;
+
+    private OverlayButtonEditor(FloatingTheme theme, string title, double width, bool shortcutEditor = false)
     {
         InitializeComponent();
+        IsShortcutEditor = shortcutEditor;
+        if (IsShortcutEditor)
+        {
+            // Leave transparent space inside the native window for the outer glow.
+            EditorChrome.Margin = new(8);
+            ShortcutEditHighlight.Apply(EditorOutline);
+            EditorOutline.Visibility = W.Visibility.Visible;
+            width += EditorChrome.Margin.Left + EditorChrome.Margin.Right;
+            EnableHeaderDrag();
+        }
         void Color(string key, string hex) => Resources[key] = new M.SolidColorBrush((M.Color)M.ColorConverter.ConvertFromString(hex));
         Color("Surface", theme.Bar); Color("Edge", theme.BarBorder); Color("Text", theme.Text);
         Color("Muted", theme.DetailText ?? theme.Text); Color("Field", theme.Button); Color("Line", theme.ButtonBorder);
@@ -53,10 +67,59 @@ internal partial class OverlayButtonEditor : W.Window
         {
             if (e.Key == I.Key.Escape && !e.Handled && !Recording) { e.Handled = true; DismissPanel(); }
         };
-        PreviewMouseDown += (_, _) => { if (recording?.Record.IsMouseOver != true) StopRecording(); };
+        PreviewMouseDown += (_, e) =>
+        {
+            if (IsShortcutEditor && EditorDragHandle.IsMouseOver && e.ChangedButton == I.MouseButton.Left) return;
+            if (recording?.Record.IsMouseOver != true) StopRecording();
+        };
         Deactivated += (_, _) => { StopRecording(); consumedKeys.Clear(); };
         SourceInitialized += AttachRecorder;
         Closed += (_, _) => CancelIconWork();
+    }
+
+    private void EnableHeaderDrag()
+    {
+        HeaderGrip.Visibility = W.Visibility.Visible;
+        EditorDragHandle.Cursor = I.Cursors.SizeAll;
+        W.Automation.AutomationProperties.SetHelpText(EditorDragHandle, "Drag to move the shortcut editor.");
+        EditorDragHandle.MouseLeftButtonDown += (_, e) =>
+        {
+            if (EditorDragHandle.CaptureMouse()) headerPress = e.GetPosition(EditorDragHandle);
+            e.Handled = true;
+        };
+        EditorDragHandle.LostMouseCapture += (_, _) => headerPress = null;
+        EditorDragHandle.MouseLeftButtonUp += (_, _) => EditorDragHandle.ReleaseMouseCapture();
+        EditorDragHandle.MouseMove += (_, e) =>
+        {
+            if (headerPress is not { } start || e.LeftButton != I.MouseButtonState.Pressed) return;
+            var delta = e.GetPosition(EditorDragHandle) - start;
+            if (Math.Abs(delta.X) < W.SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(delta.Y) < W.SystemParameters.MinimumVerticalDragDistance) return;
+            EditorDragHandle.ReleaseMouseCapture();
+            e.Handled = true;
+            DragShortcutEditor(() =>
+            {
+                try { DragMove(); }
+                catch (InvalidOperationException) when (!IsVisible || I.Mouse.LeftButton == I.MouseButtonState.Released)
+                { /* The mouse was released before Windows took over the drag. */ }
+            });
+        };
+    }
+
+    private void DragShortcutEditor(Action moveWindow)
+    {
+        // DragMove enters a native message loop. Overlay refreshes during it must respect the user's position.
+        bool alreadyMoved = HasBeenMovedByUser;
+        var origin = new W.Point(Left, Top);
+        HasBeenMovedByUser = true;
+        try
+        {
+            moveWindow();
+        }
+        finally
+        {
+            HasBeenMovedByUser = alreadyMoved || Left != origin.X || Top != origin.Y;
+        }
     }
 
     internal static W.Window CreatePicker(FloatingTheme theme, SavedButton[] saved, IEnumerable<string> placedIds,
@@ -103,7 +166,7 @@ internal partial class OverlayButtonEditor : W.Window
     internal static W.Window CreateEditor(FloatingTheme theme, StandaloneButton draft, bool creating, int placements,
         Action<StandaloneButton> save, Action? remove = null)
     {
-        var window = new OverlayButtonEditor(theme, creating ? "Create button" : "Edit shortcuts", 464);
+        var window = new OverlayButtonEditor(theme, creating ? "Create button" : "Edit shortcuts", 464, shortcutEditor: !creating);
         window.BuildEditor(draft, creating, placements, save, remove);
         return window;
     }

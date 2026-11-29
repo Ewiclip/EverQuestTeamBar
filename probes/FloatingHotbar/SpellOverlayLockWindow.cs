@@ -14,7 +14,7 @@ internal sealed class SpellOverlayLockWindow : W.Window
         "7.6,16 7.2,14 6.6,13.7 4.8,14.9 3.1,13.2 4.3,11.4 4,10.8 2,10.4 " +
         "2,7.6 4,7.2 4.3,6.6 3.1,4.8 4.8,3.1 6.6,4.3 7.2,4 Z " +
         "M11.5,9 A2.5,2.5 0 1 1 6.5,9 A2.5,2.5 0 1 1 11.5,9 Z";
-    private const string PencilShape = "M2,16 L3,12 12.7,2.3 Q14,1 15.5,2.5 Q17,4 15.7,5.3 L6,15 Z M11,4 L14,7";
+    internal const string PencilShape = "M2,16 L3,12 12.7,2.3 Q14,1 15.5,2.5 Q17,4 15.7,5.3 L6,15 Z M11,4 L14,7";
     private const string DoneShape = "M2.5,9 L7,13.5 15.5,4.5";
     private const string LockBody = " M3,8 H15 V16 H3 Z";
     private const string ClosedLockShape = "M5,8 V6 A4,4 0 0 1 13,6 V8" + LockBody;

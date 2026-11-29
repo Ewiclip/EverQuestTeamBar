@@ -65,6 +65,7 @@ public partial class SpellOverlayManagerWindow
         Click(bar, "Add a button on the right");
         Click(Editor(), "Assist fixture");
         await Draw();
+        await bar.TestShortcutEditorSource("assist", linked.Id, Draw, check);
         Click(bar, "Edit Assist fixture");
         var editor = Editor();
         Control<C.TextBox>(editor, "Button name").Text = "My assist";
@@ -234,6 +235,98 @@ public partial class SpellOverlayManagerWindow
 
 internal sealed partial class SpellOverlayWindow
 {
+    internal async Task TestShortcutEditorSource(string sharedButtonId, string otherGroup, Func<Task> draw, Action<bool, string> check)
+    {
+        var sourceGroup = dockRows.Single(r => r.Button.Id == sharedButtonId && r.Group != otherGroup).Group;
+        C.Border Source() => dockRows.Single(r => r.Group == sourceGroup && r.Button.Id == sharedButtonId).Border;
+        bool MarksSource() => sourceOutline is { IsHitTestVisible: false, Child: not null } mark
+            && W.Automation.AutomationProperties.GetName(mark) == "Editing this button"
+            && OverlayButtonEditorTests.ShowsFavoriteGold(mark)
+            && SpellOverlayManagerWindow.OverlayTestControls(mark).OfType<W.Shapes.Path>().Any(p => p.Data is not null)
+            && ReferenceEquals(mark.Parent, Source().Parent)
+            && C.Grid.GetColumn(mark) == C.Grid.GetColumn(Source()) && C.Grid.GetRow(mark) == C.Grid.GetRow(Source())
+            && SpellOverlayManagerWindow.OverlayTestControls(this).Count(c =>
+                W.Automation.AutomationProperties.GetName(c) == "Editing this button") == 1;
+        bool LineIsVisible() => sourceConnector is { Handle: var hwnd } && hwnd != 0
+            && (GetWindowLongPtrW(hwnd, -16).ToInt64() & 0x10000000) != 0;
+
+        var previousRow = Source();
+        var face = (C.Button)previousRow.Child;
+        face.RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent, face));
+        var editor = OwnedWindows.OfType<OverlayButtonEditor>().Single(w => w.IsVisible);
+        try
+        {
+            check(MarksSource() && OverlayButtonEditorTests.ShowsFavoriteGold(editor.EditorOutline),
+                "The editor and only the clicked placement of the shared button show matching favorite-gold outlines and glow.");
+            void Hover(bool hover) => editor.EditorHeader.RaiseEvent(new I.MouseEventArgs(I.Mouse.PrimaryDevice, 0)
+                { RoutedEvent = hover ? I.Mouse.MouseEnterEvent : I.Mouse.MouseLeaveEvent });
+            var hwnd = new Interop.WindowInteropHelper(editor).Handle;
+            if (ShortcutEditorConnector.PathPoints(ButtonScreenBounds(previousRow), ButtonScreenBounds(editor.EditorOutline)).Length > 0)
+                check(LineIsVisible(), "Opening the editor immediately connects its button across the gap before any hover or drag.");
+            Hover(false);
+            editor.MoveHeaderFixture(() => { });
+            check(!editor.HasBeenMovedByUser, "An unmoved header gesture keeps the editor anchored.");
+
+            // Feed the real drag transition a deterministic position instead of sending OS mouse input.
+            // Use screen pixels for the gap so the two windows are separated at any DPI.
+            var edge = previousRow.PointToScreen(new W.Point(previousRow.ActualWidth, 0));
+            editor.MoveHeaderFixture(() =>
+            {
+                SetWindowPos(hwnd, 0, (int)Math.Ceiling(edge.X) + 67, (int)edge.Y + 31, 0, 0, 0x15);
+                check(LineIsVisible(), "Dragging the editor keeps the connector visible without a header hover.");
+            });
+            check(editor.HasBeenMovedByUser && LineIsVisible() && MarksSource(),
+                "Releasing the editor leaves the connector and source highlight visible while idle.");
+            Hover(true);
+            const long style = 0x08000000L | 0x00000020L | 0x00080000L; // No activate, click-through, layered.
+            check(LineIsVisible() && (GetWindowLongPtrW(sourceConnector!.Handle, -20).ToInt64() & style) == style
+                && Native.SendMessageW(sourceConnector.Handle, 0x0084, 0, 0) == -1,
+                "The visible connector stays click-through and cannot activate over the game.");
+            var surface = (M.DrawingVisual)Interop.HwndSource.FromHwnd(sourceConnector!.Handle)!.RootVisual;
+            var colors = surface.Drawing.Children.OfType<M.GeometryDrawing>().Select(d => d.Pen?.Brush).OfType<M.SolidColorBrush>()
+                .Select(b => M.Color.FromRgb(b.Color.R, b.Color.G, b.Color.B)).ToArray();
+            check(colors.Contains(M.Color.FromRgb(0xDA, 0xA4, 0x1B)) && colors.Contains(M.Color.FromRgb(0xF3, 0xCC, 0x49))
+                && colors.Contains(M.Color.FromRgb(0xFF, 0xE5, 0x8F)),
+                "The visible line uses the DKP amber glow, bright gold, and pale rim against the game.");
+            Hover(false);
+            check(LineIsVisible() && MarksSource(), "Leaving the header keeps the connector and the button highlight visible.");
+
+            if (!GetWindowRect(hwnd, out var moved)) throw new InvalidOperationException("Missing moved fixture editor.");
+            dockLayoutKey = ""; // Force the live polling path to replace both visible copies.
+            await draw();
+            check(!ReferenceEquals(previousRow, Source()) && MarksSource() && LineIsVisible() && GetWindowRect(hwnd, out var refreshed)
+                && refreshed.Left == moved.Left && refreshed.Top == moved.Top,
+                "Polling keeps the connector on the clicked group while the manually positioned editor stays put.");
+
+            var definition = currentDefinition!;
+            RenderDockGroups(definition with { DockGroups = definition.DockGroups!.Where(g => g.Id != sourceGroup).ToArray() });
+            check(sourceOutline is null && !LineIsVisible(),
+                "If the original placement disappears, its synced copy never inherits the marker or connector.");
+            await draw();
+            check(MarksSource() && LineIsVisible(), "The marker and connector return when the original group is drawn again.");
+        }
+        finally { editor.Close(); }
+        check(sourceOutline is null && sourceConnector is null,
+            "Closing Edit shortcuts removes its source marker and disposes the connector.");
+
+        var acrossMonitors = ShortcutEditorConnector.PathPoints(new(-240, 10, 80, 60), new(160, 10, 80, 60));
+        check(acrossMonitors.SequenceEqual([new W.Point(-160, 40), new W.Point(160, 40)]),
+            "The connector meets the button and editor edges across monitors.");
+        var source = new Rectangle(0, 0, 60, 40);
+        foreach (var panel in new[] { new Rectangle(20, 10, 70, 25), new Rectangle(60, 0, 70, 25) })
+        {
+            var path = ShortcutEditorConnector.PathPoints(source, panel);
+            static bool Inside(Rectangle rect, W.Point p) => p.X > rect.Left && p.X < rect.Right && p.Y > rect.Top && p.Y < rect.Bottom;
+            check(path.Length >= 3 && path.Zip(path.Skip(1)).All(segment =>
+            {
+                var midpoint = segment.First + (segment.Second - segment.First) / 2;
+                return !Inside(source, midpoint) && !Inside(panel, midpoint);
+            }), "A connector takes an exterior route while the button touches or partly overlaps the editor.");
+        }
+        check(ShortcutEditorConnector.PathPoints(source, new(-10, -10, 80, 60)).Length == 0,
+            "The connector hides when the editor completely covers its source.");
+    }
+
     internal async Task TestDockDragging(string firstId, string lastId, Func<SpellDockGroup> read, Func<Task> draw, Action<bool, string> check)
     {
         ToggleButtonEditing(); await draw();

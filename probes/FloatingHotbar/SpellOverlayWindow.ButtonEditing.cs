@@ -27,6 +27,9 @@ internal sealed partial class SpellOverlayWindow
     private string? buttonEditError;
     private W.Window? buttonEditor;
     private W.FrameworkElement? editorAnchor;
+    private (string Group, string Button)? editorSource;
+    private C.Border? sourceOutline;
+    private ShortcutEditorConnector? sourceConnector;
     private SpellDockSide editorSide;
     private D.Rectangle lastAnchorInDisplay;
     private D.Point? editShellOrigin;
@@ -105,10 +108,18 @@ internal sealed partial class SpellOverlayWindow
         if (ReferenceEquals(buttonEditor, editor)) return;
         buttonEditor?.Close();
         buttonEditor = editor;
-        editor.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(buttonEditor, editor)) { buttonEditor = null; editorAnchor = null; }
-        };
+        editor.Closed += ButtonEditorClosed;
+    }
+
+    private void ButtonEditorClosed(object? sender, EventArgs e)
+    {
+        if (sender is not W.Window editor || !ReferenceEquals(buttonEditor, editor)) return;
+        editor.Closed -= ButtonEditorClosed;
+        editor.SizeChanged -= ButtonEditorSizeChanged;
+        editor.LocationChanged -= ButtonEditorLocationChanged;
+        buttonEditor = null; editorAnchor = null; editorSource = null;
+        RemoveSourceOutline();
+        sourceConnector?.Dispose(); sourceConnector = null;
     }
 
     internal void ShowButtonEditor(W.Window editor, W.FrameworkElement anchor, SpellDockSide side)
@@ -116,13 +127,21 @@ internal sealed partial class SpellOverlayWindow
         if (!editingButtons || !IsVisible) return;
         TrackButtonEditor(editor);
         editorAnchor = anchor; editorSide = side;
+        lastAnchorInDisplay = D.Rectangle.Empty;
+        if (editor is OverlayButtonEditor { IsShortcutEditor: true } &&
+            anchor.Tag is DockDropTarget { ButtonId: { } id } placement)
+        {
+            editorSource = (placement.Group.Id, id);
+            RefreshEditorSource();
+            editor.LocationChanged += ButtonEditorLocationChanged;
+        }
         editor.Owner = this; editor.WindowStartupLocation = W.WindowStartupLocation.Manual;
         editor.Left = Left; editor.Top = Top;
         var cursor = System.Windows.Forms.Screen.FromHandle(new WindowInteropHelper(this).Handle).WorkingArea;
         var dpi = M.VisualTreeHelper.GetDpi(this);
         editor.MaxWidth = Math.Min(editor.MaxWidth, cursor.Width / dpi.DpiScaleX);
         editor.MaxHeight = Math.Min(editor.MaxHeight, cursor.Height / dpi.DpiScaleY);
-        editor.SizeChanged += (_, _) => PositionButtonEditor();
+        editor.SizeChanged += ButtonEditorSizeChanged;
         try
         {
             editor.Show(); PositionButtonEditor(); editor.Activate();
@@ -130,20 +149,81 @@ internal sealed partial class SpellOverlayWindow
         catch { editor.Close(); throw; }
     }
 
+    private void ButtonEditorSizeChanged(object sender, W.SizeChangedEventArgs e) => PositionButtonEditor();
+    private void ButtonEditorLocationChanged(object? sender, EventArgs e) => RefreshSourceConnector();
+
+    private void RemoveSourceOutline()
+    {
+        if (sourceOutline?.Parent is C.Grid grid) grid.Children.Remove(sourceOutline);
+        sourceOutline = null;
+    }
+
+    // The same saved button can appear in several groups. Follow only the placement that opened this editor.
+    private void RefreshEditorSource()
+    {
+        if (editorSource is not { } source) return;
+        var button = dockRows.FirstOrDefault(row => row.Group == source.Group && row.Button.Id == source.Button).Border;
+        RemoveSourceOutline();
+        editorAnchor = button;
+        if (button?.Parent is not C.Grid grid) { sourceConnector?.Hide(); return; }
+
+        var pencil = new W.Shapes.Path
+        {
+            Data = M.Geometry.Parse(SpellOverlayLockWindow.PencilShape), Stroke = M.Brushes.Black,
+            StrokeThickness = 1.7, StrokeLineJoin = M.PenLineJoin.Round, Stretch = M.Stretch.Uniform,
+            Width = 10, Height = 10, HorizontalAlignment = W.HorizontalAlignment.Center, VerticalAlignment = W.VerticalAlignment.Center
+        };
+        var badge = new C.Border
+        {
+            Background = ShortcutEditHighlight.GoldBrush, CornerRadius = new(3), Width = 14, Height = 14, Margin = new(0, -3, -3, 0),
+            HorizontalAlignment = W.HorizontalAlignment.Right, VerticalAlignment = W.VerticalAlignment.Top, Child = pencil
+        };
+        sourceOutline = new C.Border
+        {
+            CornerRadius = button.CornerRadius, Margin = button.Margin
+        };
+        ShortcutEditHighlight.Apply(sourceOutline, badge);
+        W.Automation.AutomationProperties.SetName(sourceOutline, "Editing this button");
+        C.Panel.SetZIndex(sourceOutline, 1);
+        C.Grid.SetRow(sourceOutline, C.Grid.GetRow(button)); C.Grid.SetColumn(sourceOutline, C.Grid.GetColumn(button));
+        grid.Children.Add(sourceOutline);
+    }
+
+    private static D.Rectangle ButtonScreenBounds(W.FrameworkElement element)
+    {
+        if (element.ActualWidth <= 0 || element.ActualHeight <= 0 || W.PresentationSource.FromVisual(element) is null)
+            return D.Rectangle.Empty;
+        var start = element.PointToScreen(new(0, 0));
+        var end = element.PointToScreen(new(element.ActualWidth, element.ActualHeight));
+        return D.Rectangle.FromLTRB((int)Math.Round(start.X), (int)Math.Round(start.Y), (int)Math.Round(end.X), (int)Math.Round(end.Y));
+    }
+
+    private void RefreshSourceConnector()
+    {
+        if (buttonEditor is OverlayButtonEditor { IsVisible: true, IsShortcutEditor: true } editor && editorSource.HasValue &&
+            editorAnchor is { } anchor && ButtonScreenBounds(anchor) is { Width: > 0, Height: > 0 } source &&
+            ButtonScreenBounds(editor.EditorOutline) is { Width: > 0, Height: > 0 } panel)
+        {
+            sourceConnector ??= new();
+            sourceConnector.Show(editor, source, panel);
+        }
+        else sourceConnector?.Hide();
+    }
+
     private void PositionButtonEditor()
     {
         if (buttonEditor is not { IsVisible: true } editor || editorAnchor is null) return;
+        if (editor is OverlayButtonEditor { HasBeenMovedByUser: true }) { RefreshSourceConnector(); return; }
         var handle = new WindowInteropHelper(editor).Handle;
         if (handle == 0 || !GetWindowRect(handle, out var actual)) return;
         // A normal live poll can rebuild the clicked row while its editor is open.
         // Retain the last position relative to the overlay across those rebuilds.
-        if (W.PresentationSource.FromVisual(editorAnchor) is not null)
+        if (ButtonScreenBounds(editorAnchor) is { Width: > 0, Height: > 0 } bounds)
         {
-            var start = editorAnchor.PointToScreen(new(0, 0));
-            var end = editorAnchor.PointToScreen(new(editorAnchor.ActualWidth, editorAnchor.ActualHeight));
-            lastAnchorInDisplay = new((int)start.X - wholeBounds.X, (int)start.Y - wholeBounds.Y,
-                Math.Max(1, (int)(end.X - start.X)), Math.Max(1, (int)(end.Y - start.Y)));
+            bounds.Offset(-wholeBounds.X, -wholeBounds.Y);
+            lastAnchorInDisplay = bounds;
         }
+        if (lastAnchorInDisplay.IsEmpty) return;
         var anchor = lastAnchorInDisplay; anchor.Offset(wholeBounds.Location);
         var workArea = System.Windows.Forms.Screen.FromRectangle(anchor).WorkingArea;
         var size = new D.Size(actual.Right - actual.Left, actual.Bottom - actual.Top);
@@ -151,6 +231,7 @@ internal sealed partial class SpellOverlayWindow
         var point = EditorPosition(anchor, size, workArea, editorSide);
         if (point.X != actual.Left || point.Y != actual.Top)
             SetWindowPos(handle, 0, point.X, point.Y, 0, 0, 0x15); // Keep size, z-order and activation.
+        RefreshSourceConnector();
     }
 
     private static D.Point EditorPosition(D.Rectangle anchor, D.Size panel, D.Rectangle area, SpellDockSide side)

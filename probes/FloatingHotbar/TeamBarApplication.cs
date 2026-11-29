@@ -10,6 +10,7 @@ internal sealed partial class TeamBarApplication : IDisposable
     private readonly Dictionary<string, SetupWindow> setups = new(StringComparer.OrdinalIgnoreCase);
     private ItemCollectorWindow? collector;
     private readonly F.NotifyIcon tray;
+    private readonly Action<int, string, string, F.ToolTipIcon> inputBalloon;
     private readonly F.ContextMenuStrip menu;
     private readonly F.ToolStripItem dataCollectionMenu;
     private readonly IUserSettingsStore preferences;
@@ -38,7 +39,8 @@ internal sealed partial class TeamBarApplication : IDisposable
         }
         return InstalledAppData.DefaultProfile();
     }
-    private TeamBarApplication(W.Application app, Func<string, string, SetupWindow>? setupFactory = null, IUserSettingsStore? preferences = null)
+    private TeamBarApplication(W.Application app, Func<string, string, SetupWindow>? setupFactory = null,
+        IUserSettingsStore? preferences = null, Action<int, string, string, F.ToolTipIcon>? inputBalloon = null)
     {
         application = app;
         this.preferences = preferences ?? new LocalUserSettingsStore(LocalUserSettingsStore.DefaultPath);
@@ -68,6 +70,7 @@ internal sealed partial class TeamBarApplication : IDisposable
         menu.Items.Add(new F.ToolStripSeparator());
         menu.Items.Add("Exit Team Bar", null, async (_, _) => await Exit());
         tray = new() { Icon = AppBranding.TrayIcon, Text = "Team Bar", ContextMenuStrip = menu, Visible = true };
+        this.inputBalloon = inputBalloon ?? tray.ShowBalloonTip;
         tray.DoubleClick += (_, _) => OpenSafely(() => Open([]));
         installerExit = InstallerExitSignal.Listen(app.Dispatcher, () => _ = Exit());
     }
@@ -239,14 +242,14 @@ internal sealed partial class TeamBarApplication : IDisposable
     }
     private bool IsIdle => !exiting && !disposed && installerExit?.IsRequested != true && setups.Count == 0 && collector is null && activeGameView is null
         && SpellOverlayManagerWindow.CurrentManager is null && AppInputSession.Current is null && !AppInputSession.HasPendingReconnect;
-    internal void NotifyInputRecovery(string message, string? profile = null, DetectedClient[]? identities = null)
+    internal void UpdateInputStatus(string message, string? profile = null, DetectedClient[]? identities = null, bool showNotification = false)
     {
-        tray.ShowBalloonTip(5000, "Team Bar connection", message, F.ToolTipIcon.Info);
+        if (showNotification) inputBalloon(5000, "Team Bar connection", message, F.ToolTipIcon.Info);
         foreach (var setup in setups.Values) setup.InputRecoveryStatus(message, profile, identities);
     }
     internal void NotifyInputFailure(string message)
     {
-        tray.ShowBalloonTip(5000, "Team Bar input disconnected", message, F.ToolTipIcon.Warning);
+        inputBalloon(5000, "Team Bar input disconnected", message, F.ToolTipIcon.Warning);
         OpenSafely(ShowDefaultSetup);
     }
     private static void OpenSafely(Action open) { try { open(); } catch (Exception error) { ShowError(error); } }

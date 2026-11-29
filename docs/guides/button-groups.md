@@ -19,6 +19,8 @@ A group holds references to your saved buttons. Adding a saved button to another
 4. To edit a placed button, click it. Select the shortcut beside each recipient and press the keys together. Click the icon beside the name to search by icon ID or by a spell name from your EQ installation. Builds that include item names also let you search by item name. Clear the name for a centered icon.
 5. Select **Done** to save the button, then the bar’s checkmark to finish editing. Removing the last button in a column collapses it. If the whole group is empty, use the **+** on that edge to add its first button again.
 
+Drag the **Edit shortcuts** heading to move the editor. The editor and the button you clicked both glow gold, and a gold line connects them while you edit. A pencil marks the selected button even if the same saved button appears on another bar.
+
 ![A sample spell overlay in edit mode showing buttons, row and column controls, and an empty edge ready for a new button](images/overlay-editing.png)
 
 While the pencil is on, drag a button to rearrange it. The button menu closes and a preview follows your pointer. Drop into an empty dotted cell to line the button up with that row, or onto a thin dotted strip to insert it before another button. Each row also has a dotted space on the right for starting a new column there. The space under your pointer highlights before you release. Press **Esc** to cancel.

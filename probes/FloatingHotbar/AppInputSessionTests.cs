@@ -147,7 +147,8 @@ internal static partial class AppInputSessionTests
                 Check(AppInputSession.Current is null, "Revoking memory access stops an active automatically identified input runtime.");
                 GameDataAccess.SetEnabled(MemoryFeature.ScreenDetection, true);
                 await RecoveryTests(directory, live, buttons, preferences, Configure, Check);
-                await ReturnRecoveryTests(directory, live, buttons, preferences, Configure, Check);
+                await TeamBarApplication.TestConnectionNotifications(app, profile, live, buttons, preferences, Configure,
+                    () => ReturnRecoveryTests(directory, live, buttons, preferences, Configure, Check), Check);
                 await KnownRosterTests(directory, live, buttons, preferences, Configure, Check);
                 GameDataAccess.SetEnabled(MemoryFeature.ScreenDetection, false);
                 bool blockedAuto = false;

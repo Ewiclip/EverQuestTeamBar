@@ -48,9 +48,16 @@ internal sealed partial class AppInputSession : IDisposable
                 workspace.ClearHotkeys, () => workspace.CloseAfterClear);
             workspace.FormClosed += (_, _) =>
             {
-                if (reportedReady && workspace.Failed && TryRecoverDisconnectedClients(preferences, configure)) return;
+                if (disposed) return;
                 if (reportedReady && workspace.Failed)
-                    TeamBarApplication.Current?.NotifyInputFailure(workspace.LastError ?? "The input connection closed. Reopen Team Bar to reconnect.");
+                {
+                    if (workspace.LastError == "A client disconnected; reconnect input from Setup")
+                    {
+                        if (TryRecoverDisconnectedClients(preferences, configure)) return;
+                        TeamBarApplication.Current?.UpdateInputStatus(workspace.LastError, Profile);
+                    }
+                    else TeamBarApplication.Current?.NotifyInputFailure(workspace.LastError ?? "The input connection closed. Reopen Team Bar to reconnect.");
+                }
                 Dispose();
             };
         }

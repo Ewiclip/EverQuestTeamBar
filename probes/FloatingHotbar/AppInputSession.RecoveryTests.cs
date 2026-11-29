@@ -92,11 +92,11 @@ internal static partial class AppInputSessionTests
 internal sealed partial class FloatingWorkspace
 {
     internal long RecoverySequenceCount => sequence;
-    internal void DisconnectRecoveryFixture()
+    internal void DisconnectRecoveryFixture(string message = "A client disconnected; reconnect input from Setup")
     {
         busy = true; sequence = 20;
         remainingTaps = TapSequence.Create([new(Environment.ProcessId, "fixture", "Fixture", "1", 2),
             new(Environment.ProcessId, "fixture", "Fixture", "2", 3)]);
-        Receive(JsonSerializer.SerializeToElement(new { type = "error", message = "A client disconnected; reconnect input from Setup" }));
+        Receive(JsonSerializer.SerializeToElement(new { type = "error", message }));
     }
 }

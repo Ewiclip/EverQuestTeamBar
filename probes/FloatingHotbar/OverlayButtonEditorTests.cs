@@ -9,10 +9,18 @@ namespace TeamBar;
 internal static class OverlayButtonEditorTests
 {
     internal static void Run(Action<bool, string> check, string output) => OverlayButtonEditor.TestOverlayEditor(check, output);
+
+    internal static bool ShowsFavoriteGold(C.Border? border) =>
+        border is { Visibility: W.Visibility.Visible, BorderBrush: M.SolidColorBrush rim,
+            Effect: M.Effects.DropShadowEffect { BlurRadius: > 0, Opacity: > 0 } glow }
+        && border.BorderThickness.Left > 0 && rim.Color == M.Color.FromRgb(0xFF, 0xE5, 0x8F)
+        && glow.Color == M.Color.FromRgb(0xDA, 0xA4, 0x1B);
 }
 
 internal partial class OverlayButtonEditor
 {
+    internal void MoveHeaderFixture(Action moveWindow) => DragShortcutEditor(moveWindow);
+
     internal static void TestOverlayEditor(Action<bool, string> check, string output)
     {
         var theme = FloatingThemes.Presets.Single(p => p.Id == "dark");
@@ -31,7 +39,7 @@ internal partial class OverlayButtonEditor
         }
         void Layout(OverlayButtonEditor panel)
         {
-            var root = panel.PanelRoot;
+            var root = (W.FrameworkElement)panel.Content;
             root.Measure(new W.Size(panel.Width, double.PositiveInfinity));
             root.Arrange(new W.Rect(0, 0, panel.Width, root.DesiredSize.Height));
             root.UpdateLayout();
@@ -48,6 +56,9 @@ internal partial class OverlayButtonEditor
         var picker = (OverlayButtonEditor)CreatePicker(theme, saved, ["assist"], b => picked = b, () => { });
         try
         {
+            check(!picker.IsShortcutEditor && picker.HeaderGrip.Visibility == W.Visibility.Collapsed
+                && picker.EditorOutline.Visibility == W.Visibility.Collapsed,
+                "The saved-button picker keeps its anchored header and ordinary border.");
             check(!Find<C.Button>(picker, "Assist & Attack").IsEnabled
                 && !Descendants(picker.PanelRoot).OfType<C.Button>().Any(b => W.Automation.AutomationProperties.GetName(b) is "Keep synced" or "Independent copy"),
                 "The picker offers saved buttons directly and disables a button already in this group.");
@@ -68,10 +79,12 @@ internal partial class OverlayButtonEditor
         try
         {
             Layout(editor);
+            check(editor.IsShortcutEditor && editor.HeaderGrip.Visibility == W.Visibility.Visible
+                && OverlayButtonEditorTests.ShowsFavoriteGold(editor.EditorOutline),
+                "Editing an existing button exposes its movable header and steady DKP favorite gold rim and glow.");
             check(Descendants(editor.PanelRoot).OfType<C.TextBlock>().Any(t => t.Text == "Shared across 2 placements")
                 && !Descendants(editor.PanelRoot).OfType<C.Button>().Any(b => W.Automation.AutomationProperties.GetName(b) is "Make independent" or "Keep synced"),
                 "The editor shows how many placements share a button without a switch to detach it.");
-            GroupEditorTests.Screenshot(editor.PanelRoot, output + ".button-shortcuts.png");
             Click(editor, "Record shortcut · Alt+3");
             var modifiers = I.ModifierKeys.Control | I.ModifierKeys.Shift | I.ModifierKeys.Alt;
             long scanY = InputKeys.Scan("Y") << 16;
@@ -108,6 +121,9 @@ internal partial class OverlayButtonEditor
             true, 0, _ => saves++);
         try
         {
+            check(!creating.IsShortcutEditor && creating.HeaderGrip.Visibility == W.Visibility.Collapsed
+                && creating.EditorOutline.Visibility == W.Visibility.Collapsed,
+                "The new-button editor stays anchored with its ordinary border.");
             Click(creating, "Add to bar"); Find<C.TextBox>(creating, "Button name").Text = "Test";
             Click(creating, "Add to bar");
             check(saves == 0 && creating.ErrorMessage.Text.Contains("shortcut"), "Incomplete in-overlay drafts stay open and never reach persistence.");
@@ -125,6 +141,22 @@ internal partial class OverlayButtonEditor
             shown.Left = -10000; shown.Top = -10000; shown.Show(); shown.Activate();
             shown.Dispatcher.Invoke(() => { }, W.Threading.DispatcherPriority.ApplicationIdle);
             check(shown.IsActive, "Shown fixture editor can activate and take keyboard focus for shortcut recording.");
+            var image = new M.Imaging.RenderTargetBitmap((int)Math.Ceiling(shown.ActualWidth), (int)Math.Ceiling(shown.ActualHeight),
+                96, 96, M.PixelFormats.Pbgra32);
+            image.Render(shown);
+            var encoder = new M.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(M.Imaging.BitmapFrame.Create(image));
+            using (var file = File.Create(output + ".button-shortcuts.png")) encoder.Save(file);
+            var strip = new byte[24 * 4];
+            image.CopyPixels(new W.Int32Rect(image.PixelWidth / 2, 0, 1, strip.Length / 4), strip, 4, 0);
+            bool halo = false, rimAfterHalo = false;
+            for (int i = 0; i < strip.Length; i += 4)
+            {
+                int b = strip[i], g = strip[i + 1], r = strip[i + 2], a = strip[i + 3];
+                if (a is > 8 and < 235 && r > g && g > b) halo = true;
+                else if (halo && a >= 245 && r > 230 && g > 195 && b is > 80 and < 180) rimAfterHalo = true;
+            }
+            check(rimAfterHalo, "The rendered editor has visible amber pixels outside its solid gold rim.");
             Click(shown, "Record shortcut · Alt+3");
             bool Raise(nint hwnd, int message, int key, int scan)
             {

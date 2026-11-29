@@ -33,7 +33,7 @@ internal sealed partial class AppInputSession
     }
     private bool TryRecoverDisconnectedClients(IUserSettingsStore? preferences, Action<FloatingWorkspace>? configure)
     {
-        if (disposed || !GameDataAccess.IsEnabled(identityFeature) || workspace.LastError != "A client disconnected; reconnect input from Setup") return false;
+        if (disposed || !GameDataAccess.IsEnabled(identityFeature)) return false;
         if (recovery is { } ongoing)
         {
             if (!ReferenceEquals(ongoing.Owner, this)) return false;
@@ -176,11 +176,11 @@ internal sealed partial class AppInputSession
             setup = setup with { Team = team, FloatingHotkeysCleared = false };
             buttons = savedButtons;
         }
-        private void Report(string message)
+        private void Report(string message, bool showNotification = false)
         {
             if (lastMessage == message) return;
             lastMessage = message;
-            TeamBarApplication.Current?.NotifyInputRecovery(message, Profile, Owner?.workspace.RecoverySnapshot().Setup.Identities);
+            TeamBarApplication.Current?.UpdateInputStatus(message, Profile, Owner?.workspace.RecoverySnapshot().Setup.Identities, showNotification);
         }
         private bool CurrentOwner => ReferenceEquals(Current, Owner);
         internal async Task Run(bool initialDelay = false)
@@ -246,7 +246,7 @@ internal sealed partial class AppInputSession
                 n.Character.Name.Equals(c.Character.Name, StringComparison.OrdinalIgnoreCase)))) return;
             if (Owner is not null && additions.Length == 0) return;
             if (nextClients.Length > 6)
-            { Report("More than six known characters are available. Choose the characters to connect in Settings."); return; }
+            { Report("More than six known characters are available. Choose the characters to connect in Settings.", showNotification: true); return; }
             if (nextClients.Length == 0)
             {
                 Report("Waiting for your selected characters to return. Buttons will reconnect automatically.");

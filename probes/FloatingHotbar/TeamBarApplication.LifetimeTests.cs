@@ -1,9 +1,57 @@
 using C = System.Windows.Controls;
+using F = System.Windows.Forms;
 using W = System.Windows;
 namespace TeamBar;
 
 internal sealed partial class TeamBarApplication
 {
+    internal static async Task TestConnectionNotifications(W.Application app, string profile, LiveSetup live,
+        SavedButton[] buttons, IUserSettingsStore preferences, Action<FloatingWorkspace> configure,
+        Func<Task> disconnectAndReconnect, Action<bool, string> check)
+    {
+        var client = live.Identities!.Single();
+        var notifications = new List<(string Message, F.ToolTipIcon Icon)>();
+        using var host = new TeamBarApplication(app, (file, controller) =>
+            new SetupWindow(file, controller, () => new([client], []), reviewOnly: true, userSettings: preferences)
+                { ShowActivated = false }, preferences,
+            inputBalloon: (_, _, message, icon) => notifications.Add((message, icon)));
+        Current = host;
+        try
+        {
+            host.profile = profile;
+            host.controller = live.Controller;
+            var setup = host.EnsureSetup(profile, live.Controller);
+            await disconnectAndReconnect();
+            check(notifications.Count == 0 && !setup.IsVisible,
+                "Losing and reconnecting characters keeps Settings hidden and sends no Windows notifications.");
+
+            using var memoryOff = GameDataAccess.FixtureScope(false);
+            var manual = live with { Identities = [client with { UserAssigned = true }] };
+            FloatingWorkspace? workspace = null;
+            Task<AppInputSession> StartManual(string log) => AppInputSession.Start(manual, buttons, profile,
+                Path.Combine(Path.GetDirectoryName(profile)!, log), preferences, window => { configure(window); workspace = window; });
+
+            var disconnected = await StartManual("disconnect-without-recovery.jsonl");
+            workspace!.DisconnectRecoveryFixture();
+            check(disconnected.IsClosed && !AppInputSession.HasPendingReconnect && !setup.IsVisible
+                && notifications.Count == 0 && setup.StatusText.Text == workspace.LastError,
+                "A character disconnect without automatic recovery updates Settings quietly.");
+
+            var failed = await StartManual("controller-failure.jsonl");
+            const string failure = "The controller did not acknowledge the tap. Reconnect input controls.";
+            workspace!.DisconnectRecoveryFixture(failure);
+            check(failed.IsClosed, "A controller failure closes the failed input session.");
+            check(notifications.SequenceEqual([(failure, F.ToolTipIcon.Warning)]),
+                $"A controller failure emits one Windows warning (observed {notifications.Count}: {string.Join(", ", notifications)}).");
+            check(setup.IsVisible, "A controller failure opens Settings.");
+        }
+        finally
+        {
+            foreach (var setup in host.setups.Values.ToArray()) setup.CloseForExit();
+            Current = null;
+        }
+    }
+
     // Shares the existing runtime suite's isolated controller and synthetic clients.
     // Exercise the actual host, close handler, reopen path, and Exit button together.
     internal static void TestSettingsLifetime(W.Application app, string profile, string controller,

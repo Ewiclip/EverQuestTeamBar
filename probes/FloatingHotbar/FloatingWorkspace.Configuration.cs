@@ -40,7 +40,7 @@ internal sealed partial class FloatingWorkspace
         {
             pendingConfiguration = null;
             Write("configuration_update_failed", new { error.Message });
-            TeamBarApplication.Current?.NotifyInputRecovery("Saved changes could not be shown: " + error.Message);
+            TeamBarApplication.Current?.UpdateInputStatus("Saved changes could not be shown: " + error.Message, showNotification: true);
         }
     }
 }

@@ -38,12 +38,18 @@
    </Style>
   </ResourceDictionary>
  </Window.Resources>
+ <Grid x:Name="EditorChrome">
  <Border x:Name="PanelRoot" CornerRadius="9" BorderBrush="{DynamicResource Edge}" BorderThickness="1" Background="{DynamicResource Surface}" Padding="13">
   <DockPanel LastChildFill="True">
-   <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+   <DockPanel x:Name="EditorHeader" DockPanel.Dock="Top" Background="Transparent" Margin="0,0,0,10">
     <Button DockPanel.Dock="Right" Content="×" Width="28" Padding="0" Background="Transparent" FontSize="17"
             ToolTip="Close" AutomationProperties.Name="Close editor" Click="ClosePanel"/>
-    <TextBlock x:Name="Heading" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" VerticalAlignment="Center"/>
+    <DockPanel x:Name="EditorDragHandle" Background="Transparent">
+     <Path x:Name="HeaderGrip" DockPanel.Dock="Right" Margin="8,0,10,0" VerticalAlignment="Center"
+           Data="M 1,1 H 12 M 1,5 H 12" Stroke="{DynamicResource Muted}" StrokeThickness="1.5"
+           StrokeStartLineCap="Round" StrokeEndLineCap="Round" IsHitTestVisible="False" Visibility="Collapsed"/>
+     <TextBlock x:Name="Heading" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" VerticalAlignment="Center"/>
+    </DockPanel>
    </DockPanel>
    <TextBlock x:Name="ErrorMessage" DockPanel.Dock="Bottom" Margin="0,8,0,0" Visibility="Collapsed"
               Foreground="{DynamicResource Feedback}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
@@ -79,4 +85,6 @@
    </Grid>
   </DockPanel>
  </Border>
+ <Border x:Name="EditorOutline" CornerRadius="9" IsHitTestVisible="False" Visibility="Collapsed"/>
+ </Grid>
 </Window>

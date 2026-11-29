@@ -124,6 +124,7 @@ internal sealed partial class SpellOverlayWindow
             panel.Margin = group.Side switch { SpellDockSide.Left => new(0, 0, 8, 8), SpellDockSide.Right => new(8, 0, 0, 8), SpellDockSide.Top => new(0, 0, 0, 8), _ => new(0, 8, 0, 0) };
             dockSides[group.Side].Children.Add(panel); dockPanels[group.Id] = (panel, grip);
         }
+        RefreshEditorSource();
         measureNeeded = true;
     }
 
