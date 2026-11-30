@@ -73,6 +73,8 @@ while ($pending.Count -gt 0) {
         $pending.Enqueue($dependency)
     }
 }
+$inputReport = Join-Path $output 'release-input-compatibility.json'
+& (Join-Path $repo 'installer/Test-ReleaseInputCompatibility.ps1') -PayloadDirectory $payload -OutputPath $inputReport -DotNetPath $dotnet
 $paths = @(Get-ChildItem -LiteralPath $payload -Recurse -File | ForEach-Object { [IO.Path]::GetRelativePath($payload, $_.FullName).Replace('\', '/') })
 ($paths + 'installed-files.txt' | Sort-Object) -replace '/', '\' | Set-Content -LiteralPath (Join-Path $payload 'installed-files.txt') -Encoding ascii
 $files = @(Get-ChildItem -LiteralPath $payload -Recurse -File | Sort-Object FullName | ForEach-Object {

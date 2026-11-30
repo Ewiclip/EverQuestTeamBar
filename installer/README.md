@@ -22,6 +22,8 @@ Use PowerShell 7.4+, a .NET 10 SDK and Inno Setup 6.7.4 or newer. Provide the di
 
 The output is `TeamBar-<version>-win-x64-Setup.exe`. The build checks the exact inventory, hashes, native dependencies, application identity, and artwork. The installed entry points exclude developer diagnostics, test controllers, and personal data. Building locally leaves installed programs and desktop shortcuts untouched.
 
+Payload publishing also runs `Test-ReleaseInputCompatibility.ps1` against the compiled app and both packaged input DLLs. It verifies that custom Live folders remain selectable for hotkeys and that each DLL accepts those installations while rejecting Beta and invalid metadata. An older app or native pair fails publication. The check uses local fixtures and sends no game input.
+
 ### Release history
 
 Interactive Setup displays a scrollable **Release history** page before installation, including when someone starts an update from Team Bar. The newest version appears first. The notes are embedded in Setup, so they are available offline.

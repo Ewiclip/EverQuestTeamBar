@@ -52,7 +52,7 @@ internal sealed class ClientOption(DetectedClient client, bool included) : Obser
     internal void Observe(DetectedClient value) { Client = value; Notify(nameof(Client)); Notify(nameof(Details)); Notify(nameof(CanConnect)); Notify(nameof(Included)); }
     public string Name => Client.Character.Name;
     public bool CanConnect => Client.SupportsNativeInput;
-    public string Details => !CanConnect ? $"{Client.Character.Class} · Hotkeys unavailable for this folder"
+    public string Details => !CanConnect ? $"{Client.Character.Class} · Hotkeys require EverQuest Live"
         : Client.UserAssigned ? $"{Client.Character.Class} · Assigned by you" : $"{Client.Character.Class} · Level {Client.Character.Level}";
     public string Initial => Name[..1];
     private bool selected = included;

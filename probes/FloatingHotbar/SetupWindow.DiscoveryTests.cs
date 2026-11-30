@@ -62,8 +62,8 @@ public partial class SetupWindow
                 "The Settings timer picks up a new Live character and installation while ignoring the open Beta client.");
             var observed = setup.clients.Single();
             observed.Included = true;
-            Await(() => !observed.CanConnect && setup.SelectedClients().Length == 0 && !setup.ApplyControl.IsEnabled,
-                "A detected custom-folder character is visible but cannot become a native hotkey recipient.");
+            Await(() => observed.CanConnect && setup.SelectedClients().SingleOrDefault() == observed.Client && setup.ApplyControl.IsEnabled,
+                "A detected custom-folder Live character can be selected and connected as a native hotkey recipient.");
             Volatile.Write(ref running, [beta]);
             Await(() => !setup.refreshing && setup.clients.Count == 0 && !setup.TeamCount.Text.Contains("Beta") &&
                 setup.ScreenFolderPath.Text == "Waiting for EverQuest Live" && setup.ChooseEqShortcut.IsVisible &&

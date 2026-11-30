@@ -21,8 +21,22 @@ internal static class ClientSessionTests
         window = window with { Installation = new(Path.GetDirectoryName(executable)!, executable, "Live") };
         var restored = ClientSessions.Restore(team, JsonSerializer.Deserialize<ClientFile>(JsonSerializer.Serialize(file, Program.Json), Program.Json)!, Verify);
         Check(restored.Single().UserAssigned && reads == 1 && Routing.Resolve(team, "tap", file.Clients).Single().Key == "5", "Bindings lost assignment or input routing required detection.");
-        Check(restored.Single().ExecutablePath == executable && !restored.Single().SupportsNativeInput,
-            "Restoring a saved assignment must keep the freshly detected installation and its input restrictions.");
+        Check(restored.Single().ExecutablePath == executable && restored.Single().SupportsNativeInput,
+            "Restoring a saved assignment keeps its freshly detected custom Live installation eligible for hotkeys.");
+        var assigned = ClientSessions.Assign(window, "Runa", "Shadowknight");
+        Check(assigned.ExecutablePath == executable && assigned.SupportsNativeInput,
+            "Manual assignments support hotkeys from a custom Live installation without reading character data.");
+        var automatic = assigned with { ProcessId = 22, UserAssigned = false,
+            ExecutablePath = Path.Combine(Path.GetTempPath(), "Another Live", "eqgame.exe") };
+        var beta = automatic with { ProcessId = 33, ClientChannel = "Beta" };
+        var discovery = new Discovery([assigned, automatic, beta, beta with { ExecutablePath = MemoryReader.LiveExecutablePath }], ["fixture"]);
+        Check(discovery.ForNativeInput().Clients.SequenceEqual(new[] { assigned, automatic }) &&
+            discovery.ForNativeInput().Errors.SequenceEqual(discovery.Errors),
+            "Input discovery retains automatic and assigned clients across Live folders while excluding Beta even in the original folder.");
+        window = window with { Installation = window.Installation! with { Channel = "Beta" } };
+        Reject(() => Verify(assigned));
+        Reject(() => ClientSessions.Assign(window, "Runa", "Shadowknight"));
+        window = window with { Installation = window.Installation! with { Channel = "Live" } };
         Reject(() => ClientSessions.Restore(team, file with { Identities = [client with { ClientChannel = "Beta" }] },
             _ => throw new InvalidOperationException("Restoring a saved Beta assignment must not query the game.")));
         Reject(() => ClientSessions.Restore(team, file with { Identities = [] }, Verify));

@@ -14,6 +14,10 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Build the desktop project
         run: dotnet build probes/FloatingHotbar/FloatingHotbar.csproj -c Release -o artifacts/checks/app
+      - name: Check custom-folder hotkey eligibility and assignments
+        run: dotnet artifacts/checks/app/TeamBar.dll --editor-test artifacts/checks/editor.json
+      - name: Check custom-folder characters can connect
+        run: dotnet artifacts/checks/app/TeamBar.dll --eq-roster-ui-test artifacts/checks/roster.json
       - name: Check layout geometry and migration
         run: dotnet artifacts/checks/app/TeamBar.dll --game-view-layout-test artifacts/checks/layout.json
       - name: Check update verification

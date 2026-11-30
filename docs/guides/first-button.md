@@ -2,7 +2,7 @@
 
 Open EverQuest Live from your usual installation. Team Bar finds its windows as they open and ignores EverQuest Beta. With **Screen Detection** enabled, the roster shows characters once they enter the world. In manual mode, choose **Assign characters** to give each Live window a name and class.
 
-This beta can discover custom installations for character identification and layouts. Sending hotkeys and spell input still requires Live running from `C:\EverQuest-Live`. A character discovered in another folder is labeled **Hotkeys unavailable for this folder**.
+Background hotkeys and spell input use each running Live client's installation folder automatically, including custom folders and clients running from different local installations. No fixed installation path is required.
 
 Start with one action that already works from the keyboard in EverQuest.
 

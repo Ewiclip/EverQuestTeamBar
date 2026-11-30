@@ -1,5 +1,11 @@
 # Team Bar release history
 
+## 0.1.0-beta.20
+
+- Fixed a packaging regression that marked characters in custom Live folders as unavailable for hotkeys. Both the app and input sender now support each running client's installation folder.
+- Release checks now exercise custom-folder eligibility in the packaged app and installation validation in both packaged native input libraries.
+- Close EverQuest before installing this update so the corrected input bridge can replace the previous version.
+
 ## 0.1.0-beta.19
 
 - Untitled buttons with an icon now show just the artwork in the Buttons list.
@@ -11,6 +17,11 @@
 ## 0.1.0-beta.17
 
 - Untitled standalone buttons now have a dotted grip on the left. Drag the grip to save the button’s position, or click its face to use the hotkey.
+
+## 0.1.0-beta.16
+
+- Background hotkeys and spell input now use each running EverQuest Live client's actual local installation folder, including clients running from different folders. The original C:\EverQuest-Live path is no longer required.
+- Restart EverQuest after updating if its clients already loaded the previous input bridge.
 
 ## 0.1.0-beta.15
 

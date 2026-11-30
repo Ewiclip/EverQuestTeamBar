@@ -22,7 +22,8 @@ internal static partial class AppInputSessionTests
         { if (!value) throw new InvalidOperationException(message); checks.Add(message); }
         using var process = Process.GetCurrentProcess();
         long started = process.StartTime.ToUniversalTime().Ticks;
-        var client = new DetectedClient(Environment.ProcessId, started, 1, 0, new("Fixture", 2, 130));
+        var client = new DetectedClient(Environment.ProcessId, started, 1, 0, new("Fixture", 2, 130))
+            { ExecutablePath = Path.Combine(directory, "Automatic Live install", "eqgame.exe") };
         var team = new TeamDefinition(1, [new("fixture", "Fixture")], [new("fixture-cleric", "fixture", "Cleric")],
             [new("action", "Fixture action", [new(new(CharacterId: "fixture"), "[")])]);
         var live = new LiveSetup(controller, team, TeamEditing.Bind(team, [client]), [client]);
@@ -84,7 +85,7 @@ internal static partial class AppInputSessionTests
                 var first = await AppInputSession.Start(live, buttons, profile, firstLog, preferences,
                     workspace => { Configure(workspace); firstWorkspace = workspace; });
                 Check(ReferenceEquals(AppInputSession.Current, first) && first.Ready && firstWorkspace is not null,
-                    "Input starts inside the application and becomes its active runtime.");
+                    "A custom-folder Live client starts input inside the application and becomes its active runtime.");
                 var firstWindow = firstWorkspace ?? throw new InvalidOperationException("The first workspace was not configured.");
                 nint firstHandle = firstWindow.Handle;
                 GetWindowThreadProcessId(firstHandle, out uint owner);
@@ -163,11 +164,12 @@ internal static partial class AppInputSessionTests
                 GameDataAccess.SetEnabled(MemoryFeature.SpellBarData, false); AppInputSession.RevokeGameData(MemoryFeature.SpellBarData);
                 Check(spellOnly.IsClosed && AppInputSession.Current is null && !AppInputSession.HasPendingReconnect,
                     "Revoking spell data closes the spell-only input host and its reconnect watch.");
-                var manual = client with { UserAssigned = true };
+                var manual = client with { UserAssigned = true,
+                    ExecutablePath = Path.Combine(directory, "Assigned Live install", "eqgame.exe") };
                 FloatingWorkspace? manualWorkspace = null;
                 var manualSession = await AppInputSession.Start(live with { Identities = [manual] }, buttons, profile,
                     Path.Combine(directory, "manual.jsonl"), preferences, workspace => { Configure(workspace); manualWorkspace = workspace; });
-                Check(manualSession.Ready, "Manually assigned floating buttons connect with memory reading off.");
+                Check(manualSession.Ready, "A manually assigned client in another Live folder connects with memory reading off.");
                 AppInputSession.RevokeGameData(MemoryFeature.ScreenDetection);
                 Check(manualSession.Ready && ReferenceEquals(AppInputSession.Current, manualSession), "Revoking game-data access preserves a manually assigned input host.");
                 manualWorkspace!.SendManualFixtureTap(Check);
@@ -208,6 +210,6 @@ internal sealed partial class FloatingWorkspace
         long before = sequence;
         SendTap(surfaces.First(), 0); EditionWait(() => !busy);
         check(sequence == before + 1 && !Failed && !identityUnavailable,
-            "An explicit manual button click completes through the fake controller with memory reading disabled.");
+            "An explicit manual button click for the custom-folder client completes through the fake controller with memory reading disabled.");
     }
 }

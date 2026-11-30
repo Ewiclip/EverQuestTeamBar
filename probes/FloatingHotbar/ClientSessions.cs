@@ -55,6 +55,8 @@ internal static class ClientSessions
     {
         if (!expected.UserAssigned) return detector(expected.ProcessId); // A decoder failure never silently changes source.
         var window = windowReader(expected.ProcessId);
+        if (window.Installation is { Channel: not "Live" })
+            throw new InvalidDataException("Choose a Live window for hotkeys.");
         if (window.StartedUtcTicks != expected.StartedUtcTicks || window.Window != expected.Window || window.ProcessId != expected.ProcessId)
             throw new InvalidDataException("The assigned game session changed. Assign its current window again.");
         return expected with { Left = window.Left, ExecutablePath = window.Installation?.Executable };

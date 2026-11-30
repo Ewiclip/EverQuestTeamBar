@@ -12,8 +12,9 @@ internal sealed record DetectedClient(int ProcessId, long StartedUtcTicks, long 
     string ClientChannel = "Live", string BuildSha256 = Identity.BuildHash)
 {
     internal string? ExecutablePath { get; init; }
-    internal bool SupportsNativeInput => ClientChannel == "Live" && (ExecutablePath is null ||
-        MemoryReader.MatchesExecutablePath(ExecutablePath, MemoryReader.LiveExecutablePath));
+    // Discovery validates the running installation; the native host rechecks its
+    // executable and Live channel when connecting, regardless of folder.
+    internal bool SupportsNativeInput => ClientChannel == "Live";
     public override string ToString() => $"{Character.Name} — {Character.Class}" + (ClientChannel == "Live" ? "" : $" · {ClientChannel}");
     public string CollectorLabel => $"{Character.Name} — {Character.Class} · {ClientChannel}";
 }
