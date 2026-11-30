@@ -37,7 +37,7 @@ public partial class ItemCollectorWindow
                 throw new InvalidDataException("Character or persona changed. Refresh the character list.");
             targetReadMilliseconds = elapsed.Elapsed.TotalMilliseconds; targetReads++;
             AcceptTarget(capture);
-            await ContributeSpells(capture, version);
+            await ContributeSpells(capture, version, Path.Combine(CollectorBuild.ForClient(client).InstallationPath, "spells_us.txt"));
             await ContributeSources(ContributionSources.Npc(capture), version);
         }
         catch (Exception error)

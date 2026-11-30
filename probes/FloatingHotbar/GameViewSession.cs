@@ -135,11 +135,15 @@ internal sealed partial class GameViewSession : IDisposable
             if (GameViewWindows.Available((nint)c.Window, c.ProcessId))
                 homes[i] = new((nint)c.Window, c.ProcessId, c.StartedUtcTicks,
                     c.IdentifiedCharacterName ?? (string.IsNullOrWhiteSpace(layout.Characters[i]) ? $"EQ window {c.ProcessId}" : layout.Characters[i]),
-                    current.Installation is { Channel: "Live" } installation &&
-                    ScreenInstallation.Same(installation.Directory, ScreenInstallation.Original));
+                    CanUsePreviewInput(current));
         }
         Configure(layout, slots, homes, background);
     }
+
+    // ReadScreenWindow verifies the running executable and channel before this
+    // capability is assigned. Folder names do not change mouse projection;
+    // window identity, focus, capture and pointer checks still guard each click.
+    internal static bool CanUsePreviewInput(GameSession current) => current.Installation is { Channel: "Live" };
 
 #if !TEAMBAR_PUBLIC_RELEASE
     internal nint[] SurfaceHandles => plan is null ? [] : plan.Order.Select((_, i) =>

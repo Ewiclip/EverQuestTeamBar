@@ -102,6 +102,9 @@ internal sealed partial class SpellOverlayWindow : W.Window
         { if (label.Text != value) { label.Text = value; measureNeeded = true; } }
         SetLabel(heading, string.IsNullOrWhiteSpace(definition.Name) ? definition.CharacterPersona : definition.Name.ToUpperInvariant() + " · " + definition.CharacterPersona);
         SetLabel(target, state.Target);
+        // Keep the reading reason discoverable even when the footer shows the
+        // connected sender's status for clickable bars.
+        if (!Equals(target.ToolTip, state.Message)) target.ToolTip = state.Message;
         if (!HasClickMappings) { hint.TextWrapping = W.TextWrapping.Wrap; SetLabel(hint, state.Message); }
         else UpdateClickHint();
         if (Opacity != definition.Opacity) Opacity = definition.Opacity;

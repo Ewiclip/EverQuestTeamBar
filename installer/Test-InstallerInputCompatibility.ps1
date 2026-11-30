@@ -8,11 +8,16 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$MissingIconsPayloadDirectory,
     [string]$MissingIconsReadinessPath,
+    [string]$RestrictedReadersPayloadDirectory,
+    [string]$RestrictedReadersReadinessPath,
     [string]$DotNetPath = 'dotnet'
 )
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($MissingIconsPayloadDirectory) -ne [string]::IsNullOrWhiteSpace($MissingIconsReadinessPath)) {
     throw 'Provide both missing-icons payload and readiness paths, or neither.'
+}
+if ([string]::IsNullOrWhiteSpace($RestrictedReadersPayloadDirectory) -ne [string]::IsNullOrWhiteSpace($RestrictedReadersReadinessPath)) {
+    throw 'Provide both restricted-readers payload and readiness paths, or neither.'
 }
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $output) { throw 'Use a new installer input fixture directory.' }
@@ -21,6 +26,9 @@ $results = [Collections.Generic.List[object]]::new()
 $cases = @(@{ name = 'old-folder-restriction'; payload = $UnsupportedPayloadDirectory; readiness = $UnsupportedReadinessPath })
 if (![string]::IsNullOrWhiteSpace($MissingIconsPayloadDirectory)) {
     $cases += @{ name = 'missing-built-in-icons'; payload = $MissingIconsPayloadDirectory; readiness = $MissingIconsReadinessPath }
+}
+if (![string]::IsNullOrWhiteSpace($RestrictedReadersPayloadDirectory)) {
+    $cases += @{ name = 'restricted-readers'; payload = $RestrictedReadersPayloadDirectory; readiness = $RestrictedReadersReadinessPath }
 }
 $cases += @{ name = 'supported'; payload = $SupportedPayloadDirectory; readiness = $SupportedReadinessPath }
 foreach ($case in $cases) {
@@ -63,9 +71,15 @@ throw 'INPUT_COMPATIBILITY_FIXTURE_COMPILER_REACHED'
         throw 'The old payload must demonstrate failure of the custom-folder sender check.'
     }
     if ($name -eq 'missing-built-in-icons') {
-        $failedChecks = @($report.checks | Where-Object { $_.passed -ceq $false })
-        if ($report.error -or $failedChecks.Count -ne 1 -or $failedChecks[0].name -ne 'The release embeds its EQ icon pack.') {
-            throw 'The icon-free payload must pass input checks and fail only the required icon-pack check.'
+        if ($report.error -or @($report.checks | Where-Object { $_.passed -ceq $false -and $_.name -eq 'The release embeds its EQ icon pack.' }).Count -ne 1) {
+            throw 'The icon-free payload must demonstrate rejection of its missing icon pack.'
+        }
+    }
+    if ($name -eq 'restricted-readers') {
+        $opened = @($report.checks | Where-Object { $_.name -like 'Production * default reader opens and reads custom-folder fixture *' })
+        $otherFailures = @($report.checks | Where-Object { !$_.passed -and $_.name -notlike 'Production *' })
+        if ($report.error -or $opened.Count -ne 6 -or @($opened | Where-Object passed).Count -ne 0 -or $otherFailures.Count -ne 0) {
+            throw 'The restricted-reader payload must pass sender/icon checks and fail actual custom-folder reader opens.'
         }
     }
     if (@(Get-ChildItem -LiteralPath $arguments.OutputDirectory -Filter '*Setup.exe' -File).Count) {

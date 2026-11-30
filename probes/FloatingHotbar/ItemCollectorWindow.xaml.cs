@@ -161,7 +161,7 @@ public partial class ItemCollectorWindow : W.Window
             if (readings.loot is not null) AcceptLoot(readings.loot);
             if (readings.merchant is not null) AcceptMerchant(readings.merchant);
             UpdateSummary();
-            await ContributeItems(readings.inventory, readings.inspection, version, readings.recipes);
+            await ContributeItems(readings.inventory, readings.inspection, version, readings.recipes, build.ExecutablePath);
             if (readings.loot is { } observedLoot)
                 await ContributeSources(ContributionSources.Drops(history.Drops,
                     CaptureSource(observedLoot.ClientChannel, observedLoot.BuildSha256, observedLoot.Decoder)), version);

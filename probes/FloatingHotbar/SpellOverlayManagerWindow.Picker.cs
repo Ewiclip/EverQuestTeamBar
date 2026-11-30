@@ -87,7 +87,8 @@ public partial class SpellOverlayManagerWindow
             SearchResults.ItemsSource = query.Length == 0 ? Array.Empty<SpellSearchChoice>() : spellNames.Where(p => Match(p.Key, p.Value))
                 .OrderBy(p => p.Value, StringComparer.OrdinalIgnoreCase).Take(80)
                 .Select(p => SearchChoice(p.Key, p.Value, spellSource?.Records?.GetValueOrDefault(p.Key)?.Icon)).ToArray();
-            SearchHint.Text = query.Length == 0 ? "Search spell names or an ID. Any rank counts automatically." : "Up to 80 matches · choose a section, then Add spell";
+            SearchHint.Text = spellSource?.Error is { } problem ? problem
+                : query.Length == 0 ? "Search spell names or an ID. Any rank counts automatically." : "Up to 80 matches · choose a section, then Add spell";
         }
         SearchResults.SelectedItem = SearchResults.Items.OfType<SpellSearchChoice>().FirstOrDefault(c => c.Id == selectedId)
             ?? SearchResults.Items.OfType<SpellSearchChoice>().FirstOrDefault();

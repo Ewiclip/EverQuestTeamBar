@@ -100,6 +100,7 @@ internal static class ContributionPayloadTests
         tests.Add("100-record and exact UTF-8 2-MiB limits; Unicode byte accounting; efficient first-batch enumeration");
 
         string spellPath = Path.Combine(fixtureDirectory, "installed-spells-fixture.txt");
+        ExpectFailure(() => ContributionPayload.ObservedSpells([42], spellSource));
         File.WriteAllText(spellPath, validRaw + "\n" + SpellLine(43, "Unobserved spell") + "\n", new UTF8Encoding(false));
         var observed = ContributionPayload.ObservedSpells([42, 999], spellSource, spellPath: spellPath);
         Check(observed.Length == 1 && observed[0].EntityId == 42, "Installed lookup leaked unobserved spell definitions.");

@@ -100,14 +100,24 @@ internal static class CollectorIdentityTests
             }
             var bound = CollectorBuild.ForClient(portable);
             Check(bound.ExecutablePath == activeFile && bound.Channel == session.ClientChannel && bound.BuildSha256 == session.BuildSha256 &&
-                bound.RosterOnlyInstallation && bound.Capabilities == CollectorCapability.Identity,
-                $"A {session.ClientChannel} client from another install retains its channel and exact build with only roster capabilities.");
+                bound.Capabilities == CollectorBuild.Live.Capabilities && bound.IdentityLayout == CollectorBuild.Live.IdentityLayout,
+                $"A {session.ClientChannel} client from another install retains the exact validated build capabilities and decoder layout.");
+            string secondFolder = Directory.CreateDirectory(Path.Combine(area, "Second Live installation")).FullName;
+            string secondExecutable = Path.Combine(secondFolder, "eqgame.exe");
+            File.WriteAllBytes(secondExecutable, []);
+            File.WriteAllText(Path.Combine(secondFolder, "LaunchPad.ini"), "[Settings]\nid=eq\nappName=EverQuest\n");
+            var secondBuild = CollectorBuild.ForClient(portable with { ExecutablePath = secondExecutable });
+            Check(secondBuild.ExecutablePath == secondExecutable && bound.ExecutablePath == activeFile &&
+                secondBuild.Capabilities == bound.Capabilities && secondBuild.BuildSha256 == bound.BuildSha256,
+                "Two custom Live installations retain their own paths and identical validated capabilities.");
+            Reject(() => Identity.VerifyFile(bound.ExecutablePath, bound.BuildSha256),
+                "Claiming a supported build in a custom folder does not bypass exact executable verification.");
             Reject(() => CollectorBuild.ForClient(portable with { ClientChannel = session.ClientChannel == "Live" ? "Beta" : "Live" }),
                 "An installation cannot supply a passive identity for a different channel.");
             Reject(() => CollectorBuild.ForClient(portable with { UserAssigned = true }),
                 "Manual assignments cannot authorize data reads at an alternate installation.");
-            Reject(() => bound.Open(-1, null, CollectorCapability.Inventory),
-                "Unsupported data capture for an alternate installation is rejected before opening its process.");
+            Reject(() => bound.Open(-1, null, CollectorCapability.Merchants),
+                "An unvalidated decoder remains blocked before opening a custom-folder process.");
         }
         string first = Path.Combine(area, "first.exe"), second = Path.Combine(area, "second.exe");
         File.WriteAllBytes(first, [1, 2, 3, 4]); File.WriteAllBytes(second, [4, 3, 2, 1]);

@@ -26,6 +26,7 @@ internal static class SpellOverlayTests
         using var access = GameDataAccess.FixtureScope(true);
         var checks = new List<string>();
         void Check(bool ok, string name) { if (!ok) throw new InvalidOperationException(name); checks.Add(name); }
+        SpellInstallationCatalogTests.Run(Check, output);
         var (definition, capture) = Fixture();
         var state = SpellOverlayRules.Evaluate(definition, capture);
         Check(state.Rows.Select(r => r.Priority).SequenceEqual(new[] { 1, 2, 3, 4 }), "active and missing spells retain configured order");

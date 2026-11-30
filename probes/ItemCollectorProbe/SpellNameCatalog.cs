@@ -38,10 +38,10 @@ internal sealed record LocalSpellRecord(int Id, string Name, int Duration, int T
 }
 internal static class SpellNameCatalog
 {
-    private const string Path = @"C:\EverQuest-Live\spells_us.txt";
+    private const string LegacyPath = @"C:\EverQuest-Live\spells_us.txt";
     private static readonly object Sync = new();
-    private static (long Length, DateTime Modified)? stamp;
-    private static SpellNames? cached;
+    private sealed record CachedNames(long Length, DateTime Modified, SpellNames Names);
+    private static readonly Dictionary<string, CachedNames> CachedFiles = new(StringComparer.OrdinalIgnoreCase);
     // Raw source is needed only for spells actually observed by the collector.
     // Keep this separate from the ordinary name/overlay cache and bound both
     // positive and missing lookups so each timer tick does not rescan the file.
@@ -61,7 +61,8 @@ internal static class SpellNameCatalog
                 int[] ids = observedIds.Where(id => id > 0).Distinct().Take(ObservedLimit + 1).ToArray();
                 if (ids.Length > ObservedLimit) throw new InvalidDataException("Too many observed spells in one lookup.");
                 if (ids.Length == 0) return new(new Dictionary<int, string>(), null, null, RawLines: new Dictionary<int, string>());
-                string fullPath = System.IO.Path.GetFullPath(filePath ?? Path);
+                string fullPath = System.IO.Path.GetFullPath(filePath ?? DefaultFilePath()
+                    ?? throw new InvalidDataException("Choose a Live character or installation for spell definitions."));
                 var info = new FileInfo(fullPath);
                 if (!info.Exists || info.Length > 128 * 1024 * 1024) throw new InvalidDataException("Installed spell definitions are unavailable or too large.");
                 var current = (fullPath, info.Length, info.LastWriteTimeUtc);
@@ -120,18 +121,66 @@ internal static class SpellNameCatalog
             }
         }
     }
-    internal static SpellNames Read()
+    internal static SpellNames Read() => DefaultFilePath() is { } path ? Read(path)
+        : Unavailable("Choose a loaded Live character or an EverQuest shortcut to read spell definitions.");
+
+    private static SpellNames Unavailable(string error) => new(new Dictionary<int, string>(), null, error);
+
+    private static string? DefaultFilePath()
+    {
+#if TEAMBAR_APPLICATION
+        try
+        {
+            var running = ClientSessions.RunningInstallations();
+            if (running.Length == 1) return System.IO.Path.Combine(running[0].Directory, "spells_us.txt");
+            if (running.Length > 1) return null; // A character must choose between different running installations.
+            TeamBar.UserSettings settings;
+            try { settings = new TeamBar.LocalUserSettingsStore(TeamBar.LocalUserSettingsStore.DefaultPath).Load(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
+            { settings = new(); }
+            var offline = TeamBar.EqDesktopShortcuts.Offline(settings);
+            if (offline is not null) return System.IO.Path.Combine(offline.Directory, "spells_us.txt");
+            var original = TeamBar.EqInstallationDiscovery.FromLiveDirectory(TeamBar.ScreenInstallation.Original);
+            return System.IO.Path.Combine(original.Directory, "spells_us.txt");
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        { return null; }
+#else
+        return LegacyPath;
+#endif
+    }
+
+#if TEAMBAR_APPLICATION
+    internal static SpellNames ReadForClient(DetectedClient? client)
+    {
+        if (client is null) return Read();
+        try
+        {
+            if (client.ClientChannel != "Live") throw new InvalidDataException("Spell definitions require EverQuest Live.");
+            string executable = client.ExecutablePath ?? throw new InvalidDataException("Refresh the character list to locate its spell definitions.");
+            var installation = TeamBar.EqInstallationDiscovery.FromExecutable(executable);
+            if (installation.Channel != "Live") throw new InvalidDataException("The installation channel changed. Refresh the character list.");
+            return Read(System.IO.Path.Combine(installation.Directory, "spells_us.txt"));
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        { return Unavailable(e.Message); }
+    }
+#endif
+
+    internal static SpellNames Read(string filePath)
     {
         lock (Sync)
         {
+            string? fullPath = null;
             try
             {
-                var fileInfo = new FileInfo(Path);
-                var current = fileInfo.Exists ? (fileInfo.Length, fileInfo.LastWriteTimeUtc) : (-1L, DateTime.MinValue);
-                if (cached is not null && current == stamp) return cached;
+                fullPath = System.IO.Path.GetFullPath(filePath);
+                var fileInfo = new FileInfo(fullPath);
+                var current = (fileInfo.Length, fileInfo.LastWriteTimeUtc);
+                if (CachedFiles.TryGetValue(fullPath, out var cached) && current == (cached.Length, cached.Modified)) return cached.Names;
                 var names = new Dictionary<int, string>();
                 var records = new Dictionary<int, LocalSpellRecord>();
-                using var file = File.OpenRead(Path);
+                using var file = File.OpenRead(fullPath);
                 if (file.Length > 128 * 1024 * 1024) throw new InvalidDataException("Spell-name file exceeds its bound.");
                 string hash = Convert.ToHexStringLower(SHA256.HashData(file)); file.Position = 0;
                 using var text = new StreamReader(file); int lines = 0;
@@ -143,11 +192,16 @@ internal static class SpellNameCatalog
                         names[id] = line[(first + 1)..second];
                     if (LocalSpellRecord.Parse(line) is { } record) records[record.Id] = record;
                 }
-                cached = new(names, hash, null, records); stamp = current;
+                fileInfo.Refresh();
+                if (!fileInfo.Exists || current != (fileInfo.Length, fileInfo.LastWriteTimeUtc))
+                    throw new InvalidDataException("Spell definitions changed while reading.");
+                var result = new SpellNames(names, hash, null, records);
+                if (CachedFiles.Count >= 8) CachedFiles.Clear();
+                CachedFiles[fullPath] = new(current.Length, current.LastWriteTimeUtc, result);
+                return result;
             }
-            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
-            { cached = new(new Dictionary<int, string>(), null, e.Message); stamp = null; }
-            return cached;
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { if (fullPath is not null) CachedFiles.Remove(fullPath); return Unavailable(e.Message); }
         }
     }
 }

@@ -21,8 +21,6 @@ internal sealed class CollectorBuild
     internal string Channel { get; }
     internal string ExecutablePath { get; }
     internal string InstallationPath => Path.GetDirectoryName(ExecutablePath)!;
-    internal bool RosterOnlyInstallation =>
-        !MemoryReader.MatchesExecutablePath(ExecutablePath, Live.ExecutablePath);
     internal string BuildSha256 { get; }
     private readonly IdentityLayout identityLayout;
     internal bool UsesResolvedIdentity { get; private init; }
@@ -36,11 +34,11 @@ internal sealed class CollectorBuild
     internal void Require(CollectorCapability capability)
     {
         if (!Supports(capability))
-            throw new InvalidDataException(RosterOnlyInstallation ? $"{Channel} character detection is available for this installation. Data capture requires a supported installation."
-                : $"{Channel} {capability} collection is not validated for this build. Nothing was read.");
+            throw new InvalidDataException($"{Channel} {capability} collection is not validated for this build. Nothing was read.");
     }
     internal static CollectorBuild ForPath(string path)
     {
+        // Legacy standalone probe registration; application readers use ForClient.
         if (MemoryReader.MatchesExecutablePath(path, Live.ExecutablePath)) return Live;
         throw new InvalidDataException("This installation has no registered passive collector build.");
     }
@@ -49,14 +47,19 @@ internal sealed class CollectorBuild
     {
         if (installation.Channel != "Live") throw new InvalidDataException("Data collection requires EverQuest Live.");
         if (MemoryReader.MatchesExecutablePath(Live.ExecutablePath, installation.Executable)) return Live;
-        // Individual capture readers and their resource files still use the registered installations.
-        return new("Live", installation.Executable, Live.BuildSha256, Live.identityLayout, CollectorCapability.Identity);
+        // Moving an unchanged executable does not change its validated decoder capabilities.
+        // Open still checks the running path, channel, process lifetime and exact image hash.
+        return new("Live", installation.Executable, Live.BuildSha256, Live.identityLayout, Live.Capabilities);
     }
 #endif
     internal static CollectorBuild ForClient(DetectedClient client)
     {
         if (client.ClientChannel != "Live" || client.UserAssigned)
             throw new InvalidDataException("This client has no validated passive collector identity. Refresh the character list.");
+#if TEAMBAR_PUBLIC_RELEASE
+        if (string.IsNullOrWhiteSpace(client.ExecutablePath))
+            throw new InvalidDataException("The selected client's installation is unavailable. Refresh the character list.");
+#endif
         var build = Live;
 #if TEAMBAR_APPLICATION
         if (client.ExecutablePath is { } path)
@@ -71,25 +74,24 @@ internal sealed class CollectorBuild
         {
             var resolved = IdentityResolver.FileLayout(build.ExecutablePath);
             if (client.BuildSha256 == resolved.Hash)
-                build = build == Live ? ResolvedLive(resolved) : new("Live", build.ExecutablePath, resolved.Hash,
-                    Live.identityLayout, CollectorCapability.Identity) { UsesResolvedIdentity = true };
+                build = ResolvedLive(resolved, build.ExecutablePath);
         }
         if (client.BuildSha256 != build.BuildSha256)
             throw new InvalidDataException("This client has no validated passive collector identity. Refresh the character list.");
         return build;
     }
     private static readonly object ResolvedLock = new();
-    private static IdentityResolver.Resolved? resolvedImage;
-    private static CollectorBuild? resolvedLive;
-    private static CollectorBuild ResolvedLive(IdentityResolver.Resolved image)
+    private static readonly Dictionary<string, (IdentityResolver.Resolved Image, CollectorBuild Build)> ResolvedBuilds = new(StringComparer.OrdinalIgnoreCase);
+    private static CollectorBuild ResolvedLive(IdentityResolver.Resolved image, string path)
     {
         lock (ResolvedLock)
         {
-            if (ReferenceEquals(image, resolvedImage)) return resolvedLive!;
+            path = Path.GetFullPath(path);
+            if (ResolvedBuilds.TryGetValue(path, out var cached) && ReferenceEquals(image, cached.Image)) return cached.Build;
             var capabilities = CollectorCapability.Identity;
             try
             {
-                var targets = TargetLayoutResolver.FileLayout(Live.ExecutablePath);
+                var targets = TargetLayoutResolver.FileLayout(path);
                 if (ReferenceEquals(targets.Image, image))
                 {
                     capabilities |= CollectorCapability.Target | CollectorCapability.TargetBuffs;
@@ -99,9 +101,10 @@ internal sealed class CollectorBuild
                 }
             }
             catch (InvalidDataException) { /* Unresolved surfaces stay disabled; identity can still be displayed. */ }
-            resolvedLive = new("Live", Live.ExecutablePath, image.Hash, Live.identityLayout, capabilities) { UsesResolvedIdentity = true };
-            resolvedImage = image;
-            return resolvedLive;
+            var build = new CollectorBuild("Live", path, image.Hash, Live.identityLayout, capabilities) { UsesResolvedIdentity = true };
+            if (!ResolvedBuilds.ContainsKey(path) && ResolvedBuilds.Count >= 6) ResolvedBuilds.Remove(ResolvedBuilds.Keys.First());
+            ResolvedBuilds[path] = (image, build);
+            return build;
         }
     }
     internal MemoryReader Open(int pid, long? expectedStartedUtcTicks, CollectorCapability capability)

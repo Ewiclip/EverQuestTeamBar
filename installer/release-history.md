@@ -1,5 +1,12 @@
 # Team Bar release history
 
+## 0.1.0-beta.22
+
+- Fixed target and spell-data readers still requiring the original game folder. Spell bars and their button validation now read the running client's actual Live installation.
+- Spell catalogs, target-layout caches, collector capabilities and contribution source files now remain tied to the correct installation when several Live folders are in use.
+- Fixed-preview mouse clicks accept validated Live installations in custom folders.
+- Release checks now open isolated fixture processes from two custom folders through the app's production readers, preventing the remaining reader restriction from returning.
+
 ## 0.1.0-beta.21
 
 - Item and spell icons are included with Team Bar, along with spell-name search. The icon picker works without selecting an EQ folder or keeping EverQuest installed at its original path.

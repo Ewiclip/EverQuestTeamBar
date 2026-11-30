@@ -16,7 +16,22 @@ internal sealed class MemoryReader : IDisposable
 #if TEAMBAR_APPLICATION
     private readonly MemoryFeature feature;
 #endif
-    internal MemoryReader(int processId, MemoryFeature feature = MemoryFeature.ScreenDetection) : this(processId, LiveExecutablePath, feature) { }
+    internal MemoryReader(int processId, MemoryFeature feature = MemoryFeature.ScreenDetection)
+        : this(processId, RunningExecutablePath(processId, feature), feature) { }
+    internal static string RunningExecutablePath(int processId, MemoryFeature feature)
+    {
+#if TEAMBAR_APPLICATION
+        // Every default reader (targets, spell clicks and collection) must use
+        // the same verified running installation as character discovery.
+        using var permission = TeamBar.GameDataAccess.EnterRead(feature);
+        var window = ClientSessions.ReadWindow(processId);
+        return window.Installation is { Channel: "Live" } installation
+            ? installation.Executable : throw new InvalidDataException("Choose an EverQuest Live window.");
+#else
+        // Standalone research probes keep their explicitly registered fixture.
+        return LiveExecutablePath;
+#endif
+    }
     internal MemoryReader(int processId, string expectedExecutablePath, MemoryFeature feature = MemoryFeature.ScreenDetection)
     {
 #if TEAMBAR_APPLICATION

@@ -56,6 +56,7 @@ internal static class Program
             }
             if (args.Length == 2 && args[0] == "--native-path-test") { TeamBar.NativePathTests.Run(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--button-icon-test") { TeamBar.ButtonIconTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--spell-installation-test") { TeamBar.SpellInstallationCatalogTests.Run(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--release-update-test") { TeamBar.ReleaseUpdateTests.Run(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--profile-migration-test") { TeamBar.ProfileMigrationTests.Run(args[1]); return 0; }
             if (args.Length == 3 && args[0] == "--release-update-trust-test") { new TeamBar.ReleaseUpdateTrust().VerifyInstaller(args[1], args[2]); return 0; }
@@ -114,6 +115,7 @@ internal static class Program
             if (args.Length == 3 && args[0] == "--target-layout-report") { CollectorFormat.WriteNew(args[2], TargetLayoutResolver.Describe(args[1])); return 0; }
             if (args.Length == 3 && args[0] == "--target-resolver-test") { TargetResolverTests.Run(args[1], args[2]); return 0; }
             if (args.Length == 3 && args[0] == "--target-capture") { CollectorFormat.WriteNew(args[2], TargetBuffDecoder.CaptureTarget(int.Parse(args[1]))); return 0; }
+            if (args.Length == 3 && args[0] == "--installation-path-test") { TeamBar.InstallationInputPathTests.Run(int.Parse(args[1]), args[2]); return 0; }
             if (args.Length == 2 && args[0] == "--target-buffs-test") { CollectorFormat.WriteNew(args[1], TargetBuffDecoderTests.Run()); return 0; }
             if (args.Length == 2 && args[0] == "--surface-test") { CollectorFormat.WriteNew(args[1], SurfaceDecoderTests.Run()); return 0; }
             if (args.Length == 2 && args[0] == "--identity-resolver-test") { IdentityResolverTests.Run(args[1]); return 0; }

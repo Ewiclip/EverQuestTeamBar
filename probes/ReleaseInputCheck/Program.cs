@@ -1,5 +1,6 @@
 using System.IO;
 using System.IO.Compression;
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
@@ -8,8 +9,8 @@ using System.Text.Json;
 using System.Windows.Media.Imaging;
 
 // Exercise the exact public-release assembly, not a second build of its source.
-// Only data models, artwork and their eligibility methods are invoked. No application,
-// window, game process, input session or native hook is started.
+// The only process/window started is an isolated checker fixture. No real game,
+// application startup, input session or native hook is started.
 internal static class Program
 {
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -17,27 +18,38 @@ internal static class Program
     private static readonly Dictionary<string, string> NativeHashes = [];
     private static readonly Dictionary<string, int> BundledIconCounts = [];
     private static bool passed = true;
+    private static bool isolatedFixtureRead;
+    private static int fixtureProcessesStarted;
 
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Length != 2) { Console.Error.WriteLine("Usage: ReleaseInputCheck <payload-directory> <new-report.json>"); return 2; }
-        string payload = Path.GetFullPath(args[0]), report = Path.GetFullPath(args[1]);
+        if (args is ["--reader-process-fixture"]) return ReaderProcessFixture.Run();
+        bool readersOnly = args.Length == 3 && args[0] == "--reader-check-only";
+        if (!readersOnly && args.Length != 2) { Console.Error.WriteLine("Usage: ReleaseInputCheck <payload-directory> <new-report.json> or --reader-check-only <assembly> <new-report.json>"); return 2; }
+        string assemblyPath = Path.GetFullPath(readersOnly ? args[1] : Path.Combine(args[0], "TeamBar.dll"));
+        string payload = Path.GetDirectoryName(assemblyPath)!, report = Path.GetFullPath(args[readersOnly ? 2 : 1]);
         if (File.Exists(report)) { Console.Error.WriteLine("Use a new compatibility report path."); return 2; }
         string? error = null;
-        string assemblyPath = Path.Combine(payload, "TeamBar.dll");
         try
         {
             var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(assemblyPath);
             var metadata = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().ToDictionary(a => a.Key, a => a.Value);
-            Check(metadata.GetValueOrDefault("TeamBarArtifactFlavor") == "team-bar", "Checks target an actual public release assembly.");
-            CheckManaged(assembly);
+            if (!readersOnly)
+            {
+                Check(metadata.GetValueOrDefault("TeamBarArtifactFlavor") == "team-bar", "Checks target an actual public release assembly.");
+                CheckManaged(assembly);
+            }
             string fixtures = report + ".fixtures";
             if (Directory.Exists(fixtures)) throw new IOException("Use a new compatibility fixture directory.");
             Directory.CreateDirectory(fixtures);
-            CheckNative(payload, "TeamBridge.dll", metadata.GetValueOrDefault("NativeBridgeHash"), fixtures);
-            CheckNative(payload, "TeamControllerHost.dll", metadata.GetValueOrDefault("NativeCollectorHash"), fixtures);
-            CheckBundledIcons(assembly, fixtures);
+            if (!readersOnly)
+            {
+                CheckNative(payload, "TeamBridge.dll", metadata.GetValueOrDefault("NativeBridgeHash"), fixtures);
+                CheckNative(payload, "TeamControllerHost.dll", metadata.GetValueOrDefault("NativeCollectorHash"), fixtures);
+                CheckBundledIcons(assembly, fixtures);
+            }
+            CheckReaders(assembly, fixtures);
         }
         catch (Exception exception) { error = exception.ToString(); passed = false; }
         using (var output = new FileStream(report, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -46,11 +58,77 @@ internal static class Program
                 passed, assembly = assemblyPath,
                 assemblySha256 = File.Exists(assemblyPath) ? Hash(assemblyPath) : null,
                 nativeHashes = NativeHashes, bundledIconCounts = BundledIconCounts,
-                checks = Checks, error, gameProcessesOpened = false, gameplayInput = false
+                checks = Checks, error, gameProcessesOpened = false, gameplayInput = false,
+                isolatedFixtureProcessMemoryRead = isolatedFixtureRead, fixtureProcessesStarted, userSettingsChanged = false
             }, new JsonSerializerOptions { WriteIndented = true });
         if (!passed) { Console.Error.WriteLine(error ?? "Packaged input compatibility failed; see the report."); return 1; }
-        Console.WriteLine("PASS packaged custom-folder input eligibility, Live-only selection, native installation validators and built-in icons without an EQ folder; no game input.");
+        Console.WriteLine(readersOnly ? "PASS production default readers open isolated custom-folder processes and preserve permission/channel guards; no real game input or memory." :
+            "PASS packaged custom-folder input, native validators, built-in icons and production default reader paths; no real game input or memory.");
         return 0;
+    }
+
+    private static void CheckReaders(Assembly assembly, string fixtures)
+    {
+        const BindingFlags staticMembers = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        var readerType = assembly.GetType("MemoryReader", throwOnError: true)!;
+        var featureType = assembly.GetType("MemoryFeature", throwOnError: true)!;
+        var accessType = assembly.GetType("TeamBar.GameDataAccess", throwOnError: true)!;
+        var setEnabled = accessType.GetMethod("SetEnabled", staticMembers)!;
+        var isEnabled = accessType.GetMethod("IsEnabled", staticMembers)!;
+        var featureValues = Enum.GetValues(featureType).Cast<object>().ToArray();
+        var previous = featureValues.ToDictionary(feature => feature, feature => (bool)isEnabled.Invoke(null, [feature])!);
+        void Enable(object feature, bool enabled) => setEnabled.Invoke(null, [feature, enabled]);
+        bool Reject(Func<object> create, string expected)
+        {
+            try { using var reader = (IDisposable)create(); return false; }
+            catch (TargetInvocationException failure) when (failure.InnerException is InvalidDataException invalid)
+            { return invalid.Message.Contains(expected, StringComparison.OrdinalIgnoreCase); }
+        }
+        try
+        {
+            foreach (var feature in featureValues) Enable(feature, true);
+            for (int index = 1; index <= 2; index++)
+            {
+                string directory = Path.Combine(fixtures, index == 1 ? "Reader Custom Live \u6e38\u620f" : "Reader Another Live");
+                using var fixture = ReaderProcessFixture.Start(directory);
+                fixtureProcessesStarted++;
+                string path = Path.Combine(directory, "eqgame.exe"), launcher = Path.Combine(directory, "LaunchPad.ini");
+                foreach (var feature in featureValues)
+                {
+                    bool opened = false;
+                    try
+                    {
+                        using var reader = (IDisposable)Construct(readerType, fixture.Id, feature);
+                        string actual = (string)readerType.GetField("Path", Instance)!.GetValue(reader)!;
+                        ulong image = (ulong)readerType.GetField("Base", Instance)!.GetValue(reader)!;
+                        var magic = (byte[])readerType.GetMethod("Read", Instance)!.Invoke(reader, [image, 2])!;
+                        isolatedFixtureRead = true;
+                        long started = (long)readerType.GetField("StartedUtcTicks", Instance)!.GetValue(reader)!;
+                        opened = string.Equals(Path.GetFullPath(actual), path, StringComparison.OrdinalIgnoreCase) &&
+                            started == fixture.StartTime.ToUniversalTime().Ticks && magic.AsSpan().SequenceEqual("MZ"u8);
+                    }
+                    catch (TargetInvocationException failure) when (failure.InnerException is InvalidDataException) { }
+                    Check(opened, $"Production {feature} default reader opens and reads custom-folder fixture {index}.");
+                    Enable(feature, false);
+                    Check(Reject(() => Construct(readerType, fixture.Id, feature), "is off"),
+                        $"Disabled {feature} blocks default readers before accessing fixture {index}.");
+                    Enable(feature, true);
+                }
+                var spellFeature = Enum.Parse(featureType, "SpellBarData");
+                string other = Path.Combine(directory, "Other Live", "eqgame.exe");
+                Check(Reject(() => Construct(readerType, fixture.Id, other, spellFeature), "expected installed EQ"),
+                    $"An explicit mismatched executable still rejects fixture {index}.");
+                File.WriteAllText(launcher, "[Settings]\nid=eq\nappName=EverQuest\nenvironment=Beta\n");
+                foreach (var feature in featureValues)
+                    Check(Reject(() => Construct(readerType, fixture.Id, feature), "Live"),
+                        $"Production {feature} rereads the channel and rejects a fixture switched to Beta.");
+                File.Delete(launcher);
+                foreach (var feature in featureValues)
+                    Check(Reject(() => Construct(readerType, fixture.Id, feature), "LaunchPad.ini"),
+                        $"Production {feature} rejects missing launcher metadata for fixture {index}.");
+            }
+        }
+        finally { foreach (var entry in previous) Enable(entry.Key, entry.Value); }
     }
 
     private static void CheckManaged(Assembly assembly)

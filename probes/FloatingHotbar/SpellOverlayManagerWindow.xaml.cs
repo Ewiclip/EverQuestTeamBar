@@ -109,11 +109,8 @@ public partial class SpellOverlayManagerWindow : W.Window
                 MinHeight = Math.Min(MinHeight, area.Height / scale - 20); MinWidth = Math.Min(MinWidth, area.Width / scale - 20);
                 Height = Math.Min(Height, area.Height / scale - 20); Width = Math.Min(Width, area.Width / scale - 20);
                 await RefreshCharacters();
-                var names = await Task.Run(SpellNameCatalog.Read);
+                await RefreshEditorCatalog();
                 if (closed || !GameDataAccess.IsEnabled(MemoryFeature.SpellBarData)) return;
-                SetCatalog(names);
-                SearchHint.Text = names.Error is null ? "Search spell names or an ID. Choose any rank; all ranks are tracked automatically."
-                    : "Spell-name file unavailable. Use From current target.";
                 if (definitions.Count == 0) AddOverlay(); else ApplySaved();
             }
             catch (Exception error) { if (!closed) Status("Could not open overlay session: " + error.Message, true); }
@@ -141,6 +138,7 @@ public partial class SpellOverlayManagerWindow : W.Window
         PlacementChoice.SelectedIndex = selected?.FollowCharacterWindow == false ? 1 : 0;
         UpdatePlacementHint(); ApplyBarSettingsExpansion();
         loading = false; RefreshRules(); LoadDockEditor();
+        _ = RefreshEditorCatalog();
     }
     private void UpdateCharacterChoices()
     {
@@ -151,6 +149,7 @@ public partial class SpellOverlayManagerWindow : W.Window
     private void Fields_Changed(object sender, W.RoutedEventArgs e)
     {
         if (!initialized || loading || selected is null) return;
+        string previousCharacter = selected.Character;
         string? persona = ClassChoice.SelectedItem as string;
         string name = string.IsNullOrWhiteSpace(OverlayName.Text) ? "" : OverlayName.Text;
         if (ReferenceEquals(sender, ClassChoice) && name == selected.PersonaClass + " Bar" && persona is not null)
@@ -158,6 +157,7 @@ public partial class SpellOverlayManagerWindow : W.Window
         Replace(selected with { Name = name, Character = CharacterChoice.SelectedItem as string ?? selected.Character,
             PersonaClass = persona, Enabled = OverlayEnabled.IsChecked == true });
         ResetPickerForBar();
+        if (!string.Equals(previousCharacter, selected!.Character, StringComparison.OrdinalIgnoreCase)) _ = RefreshEditorCatalog();
     }
     private void RefreshRules(int index = 0)
     {
@@ -222,11 +222,10 @@ public partial class SpellOverlayManagerWindow : W.Window
     private void SetCatalog(SpellNames names)
     {
         if (ReferenceEquals(spellSource, names)) return;
-        spellSource = names; spellNames = names.Names; spellCatalog = new(names);
+        spellSource = names; spellNames = names.Names; spellCatalog = CatalogFor(names);
         RefreshRules(CurrentRuleIndex);
         int? selectedId = (SearchResults.SelectedItem as SpellSearchChoice)?.Id;
-        if (resultsFromTarget) RefreshSearchResults();
-        else if (!string.IsNullOrWhiteSpace(SpellSearch.Text)) Search_Changed(SpellSearch, null!);
+        RefreshSearchResults();
         if (selectedId is not null)
             SearchResults.SelectedItem = SearchResults.Items.OfType<SpellSearchChoice>().FirstOrDefault(choice => choice.Id == selectedId);
     }
@@ -321,6 +320,7 @@ public partial class SpellOverlayManagerWindow : W.Window
             await RefreshDockLibrary();
             if (changedRoster) RequestInputRosterRefresh();
             loading = true; UpdateCharacterChoices(); loading = false;
+            await RefreshEditorCatalog();
             if (detected.Length == 0) Status("Waiting for a character to finish loading in EverQuest.");
         }
         catch (Exception error) { if (!closed) Status(error.Message, true); }
@@ -412,16 +412,18 @@ public partial class SpellOverlayManagerWindow : W.Window
         try
         {
             if (DateTime.UtcNow >= nextDiscovery) await RefreshCharacters();
-            var names = await Task.Run(SpellNameCatalog.Read);
+            var editorClient = SelectedCatalogClient();
+            int editorRequest = ++catalogRequest;
+            var names = await Task.Run(() => ReadSpellNames(editorClient));
             if (closed || version != generation) return;
-            SetCatalog(names);
+            if (editorRequest == catalogRequest) SetCatalog(names);
             var clients = detected; var definitionsToRead = applied;
             var readings = await Task.Run(() => definitionsToRead.Select(d => d.Character).Distinct(StringComparer.OrdinalIgnoreCase).ToDictionary(name => name, name =>
             {
                 var matches = clients.Where(c => c.Character.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
-                if (matches.Length != 1) return (Client: (DetectedClient?)null, Capture: (TargetCapture?)null, Error: matches.Length == 0 ? "Character not loaded" : "More than one matching character");
-                try { return (Client: (DetectedClient?)matches[0], Capture: (TargetCapture?)CaptureTarget(matches[0].ProcessId, matches[0].StartedUtcTicks), Error: (string?)null); }
-                catch (Exception e) { return (Client: (DetectedClient?)matches[0], Capture: (TargetCapture?)null, Error: (string?)e.Message); }
+                if (matches.Length != 1) return (Client: (DetectedClient?)null, Capture: (TargetCapture?)null, Names: (SpellNames?)null, Error: matches.Length == 0 ? "Character not loaded" : "More than one matching character");
+                try { return (Client: (DetectedClient?)matches[0], Capture: (TargetCapture?)CaptureTarget(matches[0].ProcessId, matches[0].StartedUtcTicks), Names: (SpellNames?)ReadSpellNames(matches[0]), Error: (string?)null); }
+                catch (Exception e) { return (Client: (DetectedClient?)matches[0], Capture: (TargetCapture?)null, Names: (SpellNames?)null, Error: (string?)e.Message); }
             }, StringComparer.OrdinalIgnoreCase));
             if (closed || version != generation) return;
             var overlayTheme = FloatingThemes.ForApplication(preferences.Load()).Selected;
@@ -431,7 +433,7 @@ public partial class SpellOverlayManagerWindow : W.Window
                 var dockClients = detected.Select(c => reading.Capture is { } current && c.ProcessId == current.ProcessId
                     ? c with { Character = c.Character with { ClassId = Array.FindIndex(Identity.Classes, name => name == current.CharacterClass) + 1 } } : c).ToArray();
                 window.SetDockButtons(savedDockButtons, DockInputClients(dockClients), dockLibraryError);
-                var state = SpellOverlayRules.Evaluate(definition, reading.Capture, reading.Error, spellCatalog);
+                var state = EvaluateReading(definition, reading.Capture, reading.Error, reading.Names);
                 window.SetClickContext(reading.Error is null ? reading.Capture : null);
                 window.SetTheme(overlayTheme);
                 window.Render(definition, state);

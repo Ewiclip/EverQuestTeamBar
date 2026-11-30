@@ -66,9 +66,12 @@ internal sealed partial class SpellOverlayWindow
             check(display.rows[(1, 100, false)].Detail.Text == "Alt+H · Cast by Friendlycleric"
                 && display.rows[(1, 100, false)].Present.Visibility == W.Visibility.Collapsed,
                 "ordinary anyone-cast rows show the caster without a redundant spell detail");
-            display.Render(definition, SpellOverlayRules.Evaluate(definition, null, "Reading unavailable"));
+            const string readingError = "The process is not the expected installed EQ client.";
+            display.Render(definition, SpellOverlayRules.Evaluate(definition, null, readingError));
             check(display.body.Children.Count == 0 && display.rows.Count == 0,
                 "unavailable target data clears alternative and caster details with the spell rows");
+            check(display.target.Text == "Reading unavailable" && Equals(display.target.ToolTip, readingError),
+                "clickable spell bars retain the detailed reading failure beside the unavailable status");
         }
         finally { display.Close(); }
     }

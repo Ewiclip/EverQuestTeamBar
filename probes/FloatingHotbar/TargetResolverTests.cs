@@ -6,6 +6,8 @@ internal static class TargetResolverTests
     {
         var checks = new List<string>();
         void Check(bool ok, string name) { if (!ok) throw new InvalidOperationException(name); checks.Add(name); }
+        TeamBar.SpellInstallationCatalogTests.CheckResolverCache(Check, executable, output);
+        CollectorInstallationTests.Run(executable, output, Check);
         void Reject(Action action, string name)
         { bool rejected = false; try { action(); } catch (InvalidDataException) { rejected = true; } Check(rejected, name); }
         var original = IdentityResolver.FileLayout(executable);
@@ -69,16 +71,21 @@ internal static class TargetResolverTests
         Reject(() => resolved.VerifyLoaded((at, count) => { var b = Read(at, count); if (at == imageBase + sample.Rva) b[0] ^= 1; return b; }, imageBase),
             "Loaded target instructions must match the resolved executable");
         Check(true, "Evidence verification supports a relocated image base");
-        var client = new DetectedClient(1, 2, 3, 0, new("Fixture", 10, 130), BuildSha256: original.Hash);
+        var client = new DetectedClient(1, 2, 3, 0, new("Fixture", 10, 130), BuildSha256: original.Hash)
+            { ExecutablePath = Path.GetFullPath(executable) };
         var build = CollectorBuild.ForClient(client);
         Check(build.UsesResolvedIdentity && build.Supports(CollectorCapability.Target | CollectorCapability.TargetBuffs),
             "Current Live collector exposes resolved targets and effects");
-        foreach (var capability in new[] { CollectorCapability.Inventory, CollectorCapability.Inspection, CollectorCapability.Recipes })
+        foreach (var capability in new[] { CollectorCapability.Inventory, CollectorCapability.Inspection, CollectorCapability.Recipes }.Where(c => !build.Supports(c)))
             Reject(() => build.Open(-1, null, capability), $"Unvalidated {capability} reader stays blocked before opening a process");
         Check(build.Supports(CollectorCapability.AdvancedLoot) == AdvancedLootMemoryLayout.SupportsHash(original.Hash),
             "Advanced Loot is exposed only for explicitly validated executable layouts");
         Reject(() => AdvancedLootMemoryLayout.ForHash(new string('a', 64)), "Unknown builds cannot inherit the Advanced Loot layout");
-        AdvancedLootMemoryLayout.VerifyCode(original, Read, imageBase);
+        if (build.Supports(CollectorCapability.AdvancedLoot))
+            AdvancedLootMemoryLayout.VerifyCode(original, Read, imageBase);
+        else
+            Reject(() => AdvancedLootMemoryLayout.VerifyCode(original, Read, imageBase),
+                "The current unvalidated loot layout is rejected even though target and spell readers resolve successfully");
         if (original.Hash == AdvancedLootMemoryLayout.NovemberBuildHash)
             foreach (var (rva, _) in AdvancedLootMemoryLayout.NovemberEvidence)
                 Reject(() => AdvancedLootMemoryLayout.VerifyCode(original, (at, count) =>

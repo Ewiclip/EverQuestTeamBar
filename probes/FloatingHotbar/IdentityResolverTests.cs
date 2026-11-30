@@ -70,7 +70,13 @@ internal static class IdentityResolverTests
         var live = new DetectedClient(1, 2, 3, 0, new("Fixture", 10, 130), BuildSha256: resolved.Hash);
         var discovery = Identity.DiscoverInput([1], _ => live);
         Check(discovery.Clients.Single() == live && discovery.Errors.Length == 0, "Validated Live identity with a new fingerprint reaches input discovery");
-        Reject(() => CollectorBuild.ForClient(live), "Input identity resolution does not authorize obsolete passive collector layouts");
+        string installation = Directory.CreateDirectory(Path.GetFullPath(output) + ".identity-only-installation").FullName;
+        string passiveFile = Path.Combine(installation, "eqgame.exe");
+        File.WriteAllBytes(passiveFile, f.File);
+        File.WriteAllText(Path.Combine(installation, "LaunchPad.ini"), "[Settings]\nid=eq\nappName=EverQuest\n");
+        var identityOnly = CollectorBuild.ForClient(live with { ExecutablePath = passiveFile });
+        Check(identityOnly.UsesResolvedIdentity && identityOnly.Capabilities == CollectorCapability.Identity && identityOnly.ExecutablePath == passiveFile,
+            "Resolved identity from a custom folder does not authorize unvalidated passive collector layouts");
         discovery = Identity.DiscoverInput([1], _ => throw new InvalidDataException("inconclusive"));
         Check(discovery.Clients.Length == 0 && discovery.Errors.Single().Contains("PID 1"), "An unresolved client stays unavailable with its process identified");
         string file = Path.GetFullPath(output) + ".fixture.exe";

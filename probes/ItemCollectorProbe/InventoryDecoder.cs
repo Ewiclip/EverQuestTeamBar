@@ -30,11 +30,11 @@ internal static class InventoryDecoder
 
     internal static InventoryCapture Capture(int pid, long? expectedStartedUtcTicks = null, CollectorBuild? build = null)
     {
-        build ??= CollectorBuild.Live;
+        build ??= CollectorBuild.ForClient(CollectorIdentity.Read(pid));
         using var memory = build.Open(pid, expectedStartedUtcTicks, CollectorCapability.Inventory);
         var snapshot = ReadStable(memory.Read, memory.Base, build);
         return new(CollectorFormat.SchemaVersion, Guid.NewGuid(), DateTimeOffset.UtcNow,
-            build.Channel, build.BuildSha256, build == CollectorBuild.Live ? CollectorFormat.Decoder : "beta-inventory-research-2", "inventory", CollectorFormat.DetailStatus,
+            build.Channel, build.BuildSha256, build.Channel == "Live" ? CollectorFormat.Decoder : "beta-inventory-research-2", "inventory", CollectorFormat.DetailStatus,
             snapshot.Character.Name, snapshot.Character.Class, snapshot.Items);
     }
 

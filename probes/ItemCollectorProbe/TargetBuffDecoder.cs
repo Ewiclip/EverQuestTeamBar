@@ -24,9 +24,9 @@ internal static class TargetBuffDecoder
     internal static TargetCapture CaptureTarget(int pid, long? expectedStartedUtcTicks = null, MemoryFeature feature = MemoryFeature.DataCollection)
     {
         // Cached until the installed file changes; never rescan all spell names on each poll.
-        var names = SpellNameCatalog.Read();
         using var session = new TargetLayoutResolver.Session(pid, expectedStartedUtcTicks, feature);
         var memory = session.Memory;
+        var names = SpellNameCatalog.Read(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(memory.Path)!, "spells_us.txt"));
         var target = ObservedSurfaceReader.Stable(() => TargetDecoder.Decode(memory.Read, memory.Base, session.Target));
         TargetBuffState? buffs = null; string? error = null;
         try { buffs = Decode(memory.Read, memory.Base, target, session.Target, session.Resolved.Effects); }

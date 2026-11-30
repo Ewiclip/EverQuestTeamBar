@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Runtime.CompilerServices;
 
 internal sealed record TargetMemoryLayout(IdentityLayout Identity, ulong TargetRoot, ulong SpawnVtable,
     ulong ZoneHeader, ulong SpawnLevel, ulong SpawnId, ulong DisplayName)
@@ -78,14 +79,16 @@ internal static class TargetLayoutResolver
             ?? throw new InvalidDataException("Invalid target reader definitions.");
     }
     private static readonly object Sync = new();
-    private static Resolved? cached;
+    private static readonly ConditionalWeakTable<IdentityResolver.Resolved, Resolved> Cached = new();
     internal static Resolved FileLayout(string path)
     {
         var identity = IdentityResolver.FileLayout(path);
         lock (Sync)
         {
-            if (cached is not null && ReferenceEquals(cached.Image, identity)) return cached;
-            return cached = Resolve(identity);
+            if (Cached.TryGetValue(identity, out var cached)) return cached;
+            var resolved = Resolve(identity);
+            Cached.Add(identity, resolved);
+            return resolved;
         }
     }
     internal static Resolved Resolve(IdentityResolver.Resolved image)

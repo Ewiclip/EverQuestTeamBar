@@ -150,19 +150,20 @@ internal static class ContributionPayload
         Action<ContributionRejection>? rejected = null, string? spellPath = null)
     {
         source = NormalizeSource(source);
-        if (source.ClientChannel == "Beta" && string.IsNullOrWhiteSpace(spellPath))
-            throw new InvalidDataException("Beta spell contributions require an explicit validated installation file. Live definitions are not a fallback.");
+        if (string.IsNullOrWhiteSpace(spellPath))
+            throw new InvalidDataException("Spell contributions require the selected client's installation file.");
         int[] ids = observedIds.Distinct().ToArray();
         var spells = SpellNameCatalog.ReadObserved(ids, spellPath);
-        string directory = Path.GetDirectoryName(spellPath ?? Path.Combine(CollectorBuild.Live.InstallationPath, "spells_us.txt"))!;
+        string directory = Path.GetDirectoryName(Path.GetFullPath(spellPath))!;
         return Spells(ids, spells, source, rejected, InstalledSpellDescriptions.Read(spells, Path.Combine(directory, "dbstr_us.txt")));
     }
 
-    internal static ContributionRecord[] InspectedItems(InspectionCapture inspection, Action<ContributionRejection>? rejected = null)
+    internal static ContributionRecord[] InspectedItems(InspectionCapture inspection, string executablePath, Action<ContributionRejection>? rejected = null)
     {
-        var build = inspection.ClientChannel == "Live" ? CollectorBuild.Live : CollectorBuild.Beta;
-        if (inspection.ClientChannel is not ("Live" or "Beta")) throw new InvalidDataException("Unknown inspection channel.");
-        Identity.VerifyFile(build.ExecutablePath, inspection.BuildSha256);
+        var installation = EqInstallationDiscovery.FromExecutable(executablePath);
+        if (installation.Channel != inspection.ClientChannel)
+            throw new InvalidDataException("Inspection contributions require the selected client's installation channel.");
+        Identity.VerifyFile(installation.Executable, inspection.BuildSha256);
         var source = new ContributionSource("Team Bar", inspection.ClientChannel, "1", inspection.BuildSha256, inspection.Decoder);
         var result = new List<ContributionRecord>();
         // Per-window records avoid conflating variants of the same evolving item.
@@ -171,7 +172,7 @@ internal static class ContributionPayload
                 : new Dictionary<int, ItemSpellReference[]> { [entry.Item.ItemId] = entry.Effects }));
         int[] ids = inspection.Items.SelectMany(e => e.Effects ?? []).Select(e => e.SpellId).Distinct().ToArray();
         result.AddRange(ObservedSpells(ids, source with { Decoder = inspection.ClientChannel.ToLowerInvariant() + "-installed-spells-description-1" }, rejected,
-            Path.Combine(build.InstallationPath, "spells_us.txt")));
+            Path.Combine(installation.Directory, "spells_us.txt")));
         return result.ToArray();
     }
 

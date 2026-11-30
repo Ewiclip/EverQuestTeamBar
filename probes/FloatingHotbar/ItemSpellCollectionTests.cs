@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Security.Cryptography;
 namespace TeamBar;
 
 internal static class ItemSpellCollectionTests
@@ -36,12 +37,43 @@ internal static class ItemSpellCollectionTests
         var records = ContributionPayload.Spells([1], new SpellNames(new Dictionary<int, string>(), null, null, RawLines: new Dictionary<int, string> { [1] = raw }),
             source, descriptions: new Dictionary<int, string> { [1] = "Resolved fixture description" });
         Check(records[0].Payload.GetProperty("detail").GetString() == "Resolved fixture description", "approved detail and original raw definition travel together");
+        string customRoot = Path.GetFullPath(output) + ".installations";
+        var paths = new List<string>();
+        DateTime sourceTime = new(2026, 10, 15, 12, 0, 0, DateTimeKind.Utc);
+        foreach (string folder in new[] { "First Live", "Second Live" })
+        {
+            string directory = Directory.CreateDirectory(Path.Combine(customRoot, folder)).FullName;
+            string executable = Path.Combine(directory, "eqgame.exe"); paths.Add(executable);
+            File.WriteAllBytes(executable, [1, 2, 3, 4]);
+            File.WriteAllText(Path.Combine(directory, "LaunchPad.ini"), "[Settings]\nid=eq\nappName=EverQuest\n");
+            f[1] = folder == "First Live" ? "First spell" : "Other spell"; f[85] = "7";
+            File.WriteAllText(Path.Combine(directory, "spells_us.txt"), string.Join('^', f));
+            File.WriteAllText(Path.Combine(directory, "dbstr_us.txt"), "7^6^" + (folder == "First Live" ? "First detail" : "Other detail") + "^0\n");
+            File.SetLastWriteTimeUtc(Path.Combine(directory, "spells_us.txt"), sourceTime);
+            File.SetLastWriteTimeUtc(Path.Combine(directory, "dbstr_us.txt"), sourceTime);
+        }
+        string executableHash = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(paths[0])));
+        var inspection = new InspectionCapture(1, Guid.NewGuid(), DateTimeOffset.UtcNow, "Live", executableHash,
+            "live-item-display-effects-3", "item-display", CollectorFormat.DetailStatus, "Fixture", "Cleric",
+            [new(0, item, [new("Click", 1)])], "Synthetic custom-folder capture");
+        var firstSpell = ContributionPayload.InspectedItems(inspection, paths[0]).Single(r => r.Kind == "spell");
+        var secondSpell = ContributionPayload.InspectedItems(inspection, paths[1]).Single(r => r.Kind == "spell");
+        var firstAgain = ContributionPayload.InspectedItems(inspection, paths[0]).Single(r => r.Kind == "spell");
+        Check(firstSpell.Payload.GetProperty("name").GetString() == "First spell" && firstSpell.Payload.GetProperty("detail").GetString() == "First detail" &&
+            secondSpell.Payload.GetProperty("name").GetString() == "Other spell" && secondSpell.Payload.GetProperty("detail").GetString() == "Other detail" &&
+            firstAgain.Fingerprint == firstSpell.Fingerprint,
+            "Inspection contributions use each custom client's spell and description files even with equal file sizes and timestamps.");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(paths[1])!, "LaunchPad.ini"), "[Settings]\nid=eq\nappName=EverQuest\nenvironment=Beta\n");
+        rejected = false;
+        try { ContributionPayload.InspectedItems(inspection, paths[1]); } catch (InvalidDataException) { rejected = true; }
+        Check(rejected, "A changed installation channel cannot supply Live inspection contributions.");
         CollectorFormat.WriteNew(output, new { passed = true, tests, gameInputSent = false, processMemoryRead = false });
     }
     internal static void ExportCapture(string capturePath, string output)
     {
         var capture = JsonSerializer.Deserialize<InspectionCapture>(File.ReadAllText(capturePath), CollectorFormat.Json) ?? throw new InvalidDataException("Missing capture");
-        var records = ContributionPayload.InspectedItems(capture);
+        var records = ContributionPayload.InspectedItems(capture,
+            capture.ClientChannel == "Live" ? CollectorBuild.Live.ExecutablePath : CollectorBuild.Beta.ExecutablePath);
         Directory.CreateDirectory(output);
         int index = 0;
         foreach (var batch in ContributionPayload.Batches(records))

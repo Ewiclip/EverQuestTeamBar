@@ -18,6 +18,12 @@ jobs:
         run: dotnet artifacts/checks/app/TeamBar.dll --editor-test artifacts/checks/editor.json
       - name: Check custom-folder characters can connect
         run: dotnet artifacts/checks/app/TeamBar.dll --eq-roster-ui-test artifacts/checks/roster.json
+      - name: Build the isolated reader checker
+        run: dotnet build probes/ReleaseInputCheck/ReleaseInputCheck.csproj -c Release -o artifacts/checks/readers
+      - name: Check production readers open custom-folder fixture processes
+        run: dotnet artifacts/checks/readers/ReleaseInputCheck.dll --reader-check-only artifacts/checks/app/TeamBar.dll artifacts/checks/reader-paths.json
+      - name: Check per-installation spell files and caches
+        run: dotnet artifacts/checks/app/TeamBar.dll --spell-installation-test artifacts/checks/spell-installations.json
       - name: Check layout geometry and migration
         run: dotnet artifacts/checks/app/TeamBar.dll --game-view-layout-test artifacts/checks/layout.json
       - name: Check update verification

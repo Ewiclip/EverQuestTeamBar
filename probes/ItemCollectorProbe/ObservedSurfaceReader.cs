@@ -92,9 +92,8 @@ internal sealed class ObservedSurfaceReader(Func<ulong, int, byte[]> reader, ulo
     }
     internal static MemoryReader Open(int pid, long? expectedStartedUtcTicks)
     {
-        // Legacy surfaces remain pinned to Live until they gain their own
-        // build-aware decoder. This method must not silently admit Beta.
-        return CollectorBuild.Live.Open(pid, expectedStartedUtcTicks, CollectorCapability.Identity);
+        // The selected process supplies its validated Live installation and build.
+        return CollectorBuild.ForClient(CollectorIdentity.Read(pid)).Open(pid, expectedStartedUtcTicks, CollectorCapability.Identity);
     }
     internal static T Stable<T>(Func<T> decode)
     {

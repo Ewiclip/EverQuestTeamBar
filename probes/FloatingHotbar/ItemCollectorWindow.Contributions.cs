@@ -137,7 +137,7 @@ public partial class ItemCollectorWindow
         return true;
     }
 
-    private async Task ContributeItems(InventoryCapture? inventory, InspectionCapture? inspection, int version, RecipeSnapshot? recipes = null)
+    private async Task ContributeItems(InventoryCapture? inventory, InspectionCapture? inspection, int version, RecipeSnapshot? recipes = null, string? executablePath = null)
     {
         var client = contributionClient;
         var routes = client?.Snapshot() ?? [];
@@ -152,6 +152,7 @@ public partial class ItemCollectorWindow
                 if (inventory is not null) observations.AddRange(ContributionPayload.Items(inventory.Items.Select(entry => entry.Item),
                     CaptureSource(inventory.ClientChannel, inventory.BuildSha256, inventory.Decoder), _ => skipped++));
                 if (inspection is not null) observations.AddRange(ContributionPayload.InspectedItems(inspection,
+                    executablePath ?? throw new InvalidDataException("The inspected item's installation is unavailable."),
                     rejection => { if (rejection.Kind == "item") skipped++; else if (rejection.Kind == "spell") skippedInspectionSpells++; }));
                 if (recipes is not null) observations.AddRange(ContributionPayload.Recipes(recipes.Recipes,
                     CaptureSource(recipes.ClientChannel, recipes.BuildSha256, recipes.Decoder), _ => skippedRecipes++));
@@ -171,7 +172,7 @@ public partial class ItemCollectorWindow
         finally { contributionItemsBusy = false; }
     }
 
-    private async Task ContributeSpells(TargetCapture capture, int version)
+    private async Task ContributeSpells(TargetCapture capture, int version, string? spellPath = null)
     {
         var client = contributionClient;
         var routes = client?.Snapshot() ?? [];
@@ -188,7 +189,7 @@ public partial class ItemCollectorWindow
         // installed spell file, without another game-memory read.
         int[] ids = capture.Buffs!.Effects.Select(effect => effect.SpellId).Where(id => id > 0).Distinct().Order().ToArray();
         if (ids.Length == 0) return;
-        string fingerprint = capture.ClientChannel + ":" + capture.BuildSha256 + ":" + string.Join(',', ids);
+        string fingerprint = spellPath + ":" + capture.ClientChannel + ":" + capture.BuildSha256 + ":" + string.Join(',', ids);
         routes = routes.Where(route => !lastSpellContributions.TryGetValue(route.Destination.Id, out var prior)
             || !ReferenceEquals(prior.Settings, route.Settings) || prior.Ids != fingerprint
             || DateTimeOffset.UtcNow - prior.At >= TimeSpan.FromSeconds(30)).ToArray();
@@ -198,7 +199,7 @@ public partial class ItemCollectorWindow
         {
             int skipped = 0; string[] failed = [];
             bool queued = await QueueCurrentContributions(() => CanContribute(version, client, routes), cancel => Task.Run(() => ContributionPayload.ObservedSpells(ids,
-                CaptureSource(capture.ClientChannel, capture.BuildSha256, "live-installed-spells-166"), _ => skipped++), cancel),
+                CaptureSource(capture.ClientChannel, capture.BuildSha256, "live-installed-spells-166"), _ => skipped++, spellPath), cancel),
                 async (records, cancel) => { failed = await client!.Enqueue(records, routes, cancel); }, contributionLifetime.Token);
             if (!queued || !CanContribute(version, client, routes)) return;
             skippedSpellDefinitions = skipped;

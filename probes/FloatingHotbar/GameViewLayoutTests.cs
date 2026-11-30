@@ -28,6 +28,13 @@ internal static class GameViewLayoutTests
         File.WriteAllText(channelFile, "[Settings]\nid=eq\nappName=EverQuest\n");
         Reject<InvalidDataException>(() => TeamBar.ScreenInstallation.Validate(liveFolder), "An alternate folder must contain eqgame.exe.");
         File.WriteAllBytes(Path.Combine(liveFolder, "eqgame.exe"), []);
+        var customLive = TeamBar.EqInstallationDiscovery.FromLiveDirectory(liveFolder);
+        var previewSession = new GameSession(101, 1001, 201, 0, "Custom Live") { Installation = customLive };
+        Check(TeamBar.GameViewSession.CanUsePreviewInput(previewSession),
+            "A validated Live client in a custom folder can use fixed-preview clicks.");
+        Check(!TeamBar.GameViewSession.CanUsePreviewInput(previewSession with { Installation = customLive with { Channel = "Beta" } }) &&
+            !TeamBar.GameViewSession.CanUsePreviewInput(previewSession with { Installation = null }),
+            "Beta and unverified installations remain excluded from fixed-preview input.");
         var store = new TeamBar.LocalUserSettingsStore(Path.Combine(root, "install-preferences.json"));
         store.SaveIconDirectory(root);
         store.SaveScreenDirectory(liveFolder + Path.DirectorySeparatorChar);
