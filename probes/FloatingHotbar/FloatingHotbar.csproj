@@ -70,6 +70,7 @@
     <EmbeddedResource Include="Assets\ItemIconNames.tsv.gz" LogicalName="TeamBar.ItemIconNames.tsv.gz"
                       Condition="Exists('Assets/ItemIconNames.tsv.gz') and '$(TeamBarIncludeItemIconNames)' != 'false'" />
     <EmbeddedResource Include="Assets\TeamBarTray.ico" LogicalName="TeamBar.Branding.Tray.ico" />
+    <EmbeddedResource Include="Assets\EqIcons.zip" LogicalName="TeamBar.EqIcons.zip" />
     <Using Include="System.IO" />
     <Compile Include="..\IdentityProbe\MemoryReader.cs" Link="MemoryReader.cs" />
     <None Update="buttons.json" CopyToOutputDirectory="PreserveNewest" Condition="'$(TeamBarReleaseBuild)' != 'true'" />

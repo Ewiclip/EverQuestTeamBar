@@ -12,7 +12,7 @@ internal partial class OverlayButtonEditor
     private static readonly ConditionalWeakTable<EqIconArtwork, Lazy<EqIconCatalog>> Catalogs = new();
     private Func<EqIconArtwork>? currentArtwork = null;
     private Func<EqIconArtwork, EqIconCatalog> readIconCatalog = art =>
-        Catalogs.GetValue(art, a => new(() => EqIconCatalog.Load(a.GameDirectory, a.Keys()))).Value;
+        Catalogs.GetValue(art, a => new(() => EqIconCatalog.Load(a.GameDirectory, a.Keys(), includeBundled: true))).Value;
     private Action<string?>? chooseIcon;
     private C.Button? iconOpener;
     private string? currentIcon, iconKind;
@@ -202,7 +202,7 @@ internal partial class OverlayButtonEditor
                 int total = iconMatches.Count;
                 int start = page * IconsPerPage;
                 IconStatus.Text = total > 0 ? $"{start + 1:N0}–{start + result.tiles.Length:N0} of {total:N0}" :
-                    result.artAvailable ? "No matching icons." : "Choose your EverQuest folder to load game icons.";
+                    result.artAvailable ? "No matching icons." : "Game icons are unavailable. Restore the Team Bar installation.";
                 PreviousIconPage.IsEnabled = page > 0;
                 NextIconPage.IsEnabled = start + result.tiles.Length < total;
                 IconScroll.ScrollToTop();

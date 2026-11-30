@@ -17,12 +17,13 @@ Use PowerShell 7.4+, a .NET 10 SDK and Inno Setup 6.7.4 or newer. Provide the di
   -PayloadDirectory ./artifacts/team-bar-release/payload `
   -ReadinessPath ./artifacts/team-bar-release/release-readiness.json `
   -IsccPath ./artifacts/toolchain/InnoSetup6/ISCC.exe `
+  -DotNetPath ./artifacts/toolchain/dotnet/dotnet.exe `
   -OutputDirectory ./artifacts/team-bar-release/setup
 ```
 
 The output is `TeamBar-<version>-win-x64-Setup.exe`. The build checks the exact inventory, hashes, native dependencies, application identity, and artwork. The installed entry points exclude developer diagnostics, test controllers, and personal data. Building locally leaves installed programs and desktop shortcuts untouched.
 
-Payload publishing also runs `Test-ReleaseInputCompatibility.ps1` against the compiled app and both packaged input DLLs. It verifies that custom Live folders remain selectable for hotkeys and that each DLL accepts those installations while rejecting Beta and invalid metadata. An older app or native pair fails publication. The check uses local fixtures and sends no game input.
+Payload publishing and installer compilation both run `Test-ReleaseInputCompatibility.ps1` against the compiled app and both packaged input DLLs. It verifies that custom Live folders remain selectable for hotkeys and that each DLL accepts those installations while rejecting Beta and invalid metadata. It also requires built-in item and spell icons to render and spell names to be searchable with no local EQ folder. An older app, native pair, or missing icon pack fails before the installer compiler runs, even with an old readiness file or an unsigned build. Each installer build keeps a fresh compatibility report outside the payload; the unsigned build receipt records that report's hash. The check uses local fixtures and sends no game input.
 
 ### Release history
 
@@ -80,4 +81,4 @@ To verify the exact Pages files locally, run the staging command on Windows with
 
 ## Verification
 
-Test-ReleaseIcons.ps1 verifies the executable, installer and tray artwork. Test-ReleaseCredentialExclusions.ps1 exercises payload exclusions. Test-InstallerRecovery.ps1 checks backup restoration. Test-InstallerTransactions.ps1 compiles isolated fixture installers for first install, upgrade, rollback, native-file protection, and legacy data import. These use a fixed workspace target and synthetic data. A clean Windows machine is still needed for end-to-end release acceptance.
+Test-ReleaseIcons.ps1 verifies the executable, installer and tray artwork. Test-ReleaseCredentialExclusions.ps1 exercises payload exclusions. Test-InstallerInputCompatibility.ps1 checks that an old folder-restricted payload stops before compilation and a supported payload reaches a compiler probe, without creating or running an installer. Its optional `MissingIconsPayloadDirectory` and `MissingIconsReadinessPath` inputs also verify rejection of an otherwise compatible payload without bundled icons. Test-InstallerRecovery.ps1 checks backup restoration. Test-InstallerTransactions.ps1 compiles isolated fixture installers for first install, upgrade, rollback, native-file protection, and legacy data import. These use a fixed workspace target and synthetic data. A clean Windows machine is still needed for end-to-end release acceptance.

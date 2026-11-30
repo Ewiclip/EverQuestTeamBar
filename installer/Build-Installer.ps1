@@ -12,6 +12,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Unsigned')][switch]$Unsigned,
     [Parameter(Mandatory)][string]$IsccPath,
     [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$DotNetPath = 'dotnet',
     [ValidateRange(1, 30)][int]$ManifestLifetimeDays = 7,
     [uri]$TimestampUrl = 'https://timestamp.digicert.com'
 )
@@ -39,6 +40,10 @@ if ($iconBytes.Length -lt 22 -or [BitConverter]::ToUInt16($iconBytes, 0) -ne 0 -
 }
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $buildId = [Guid]::NewGuid().ToString('N')
+# Recheck the exact payload even when publishing was done elsewhere or earlier.
+# Neither unsigned packaging nor an old readiness file can bypass this contract.
+$inputReport = Join-Path $output ('input-compatibility-' + $buildId + '.json')
+& (Join-Path $PSScriptRoot 'Test-ReleaseInputCompatibility.ps1') -PayloadDirectory $payload -OutputPath $inputReport -DotNetPath $DotNetPath
 $history = Join-Path $output ('release-history-' + $buildId + '.rtf')
 & (Join-Path $PSScriptRoot 'Write-ReleaseHistory.ps1') -OutputPath $history
 $include = Join-Path $output ('verified-files-' + $buildId + '.iss')
@@ -71,7 +76,7 @@ $arguments += Join-Path $PSScriptRoot 'team-bar.iss'
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation/signing failed.' }
 $setup = Join-Path $output ('TeamBar-' + $readiness.appVersion + '-win-x64-Setup.exe')
 if ($Unsigned) {
-    $receipt = [ordered]@{ schemaVersion = 1; product = 'team-bar'; appVersion = $readiness.appVersion; installer = @{ path = $setup; sha256 = (Get-FileHash -LiteralPath $setup).Hash; bytes = (Get-Item -LiteralPath $setup).Length }; setupIconSha256 = (Get-FileHash -LiteralPath $setupIcon).Hash; unsigned = $true }
+    $receipt = [ordered]@{ schemaVersion = 1; product = 'team-bar'; appVersion = $readiness.appVersion; installer = @{ path = $setup; sha256 = (Get-FileHash -LiteralPath $setup).Hash; bytes = (Get-Item -LiteralPath $setup).Length }; setupIconSha256 = (Get-FileHash -LiteralPath $setupIcon).Hash; inputCompatibility = @{ path = $inputReport; sha256 = (Get-FileHash -LiteralPath $inputReport).Hash }; unsigned = $true }
     $receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'installer-build.json') -Encoding utf8NoBOM
     Write-Output "Built unsigned Team Bar installer at $setup"
     return

@@ -74,8 +74,8 @@
      </ScrollViewer>
      <DockPanel Grid.Row="4" Margin="0,8,0,0" LastChildFill="False">
       <Button Content="No icon" AutomationProperties.Name="No icon" Padding="7,3" Click="ClearIcon"/>
-      <Button Content="EQ folder…" Padding="7,3" Margin="4,0,0,0" AutomationProperties.Name="Choose EverQuest folder"
-              ToolTip="Choose the EverQuest installation containing your icons" Click="ChooseIconFolder"/>
+      <Button Content="Game artwork…" Padding="7,3" Margin="4,0,0,0" AutomationProperties.Name="Choose EverQuest folder"
+              ToolTip="Optional: use artwork from a newer EverQuest installation. Built-in icons are always available." Click="ChooseIconFolder"/>
       <Button x:Name="NextIconPage" DockPanel.Dock="Right" Content="›" FontSize="16" Width="32" Padding="2" Margin="3,0,0,0"
               AutomationProperties.Name="Next icon page" ToolTip="Next page" Click="NextIcons"/>
       <Button x:Name="PreviousIconPage" DockPanel.Dock="Right" Content="‹" FontSize="16" Width="32" Padding="2"

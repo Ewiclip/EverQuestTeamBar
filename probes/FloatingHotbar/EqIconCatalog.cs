@@ -10,6 +10,11 @@ internal sealed partial class EqIconCatalog
     private sealed record Entry(EqIconSearchResult Result, string[] Aliases);
     private readonly Entry[] entries;
     private static readonly Lazy<Dictionary<int, string[]>> ItemNames = new(ReadItemNames);
+    private static readonly Lazy<Dictionary<int, string[]>> BundledSpellNames = new(() =>
+    {
+        using var file = BundledEqIcons.Open("spell-names.tsv");
+        return file is null ? [] : ReadNameIndex(file);
+    });
     private static readonly object SpellLock = new();
     private static (string Path, long Size, DateTime Modified) cachedStamp;
     private static Dictionary<int, string[]> cachedSpells = [];
@@ -30,8 +35,17 @@ internal sealed partial class EqIconCatalog
         entries = listed.OrderBy(e => e.Result.Kind == "item").ThenBy(e => e.Result.Id).ToArray();
     }
 
-    internal static EqIconCatalog Load(string gameDirectory, IEnumerable<string> available) =>
-        new(available, ItemNames.Value, SpellNames(gameDirectory));
+    internal static EqIconCatalog Load(string gameDirectory, IEnumerable<string> available, bool includeBundled = false)
+    {
+        var spells = SpellNames(gameDirectory);
+        if (includeBundled)
+        {
+            var combined = new Dictionary<int, string[]>(BundledSpellNames.Value);
+            foreach (var entry in spells) combined[entry.Key] = entry.Value;
+            spells = combined;
+        }
+        return new(available, ItemNames.Value, spells);
+    }
 
     internal IReadOnlyList<EqIconSearchResult> Search(string query, string? kind = null)
     {
@@ -87,9 +101,14 @@ internal sealed partial class EqIconCatalog
     {
         using var file = typeof(EqIconCatalog).Assembly.GetManifestResourceStream("TeamBar.ItemIconNames.tsv.gz");
         if (file is null) return [];
-        var index = new Dictionary<int, HashSet<string>>();
         using var compressed = new GZipStream(file, CompressionMode.Decompress);
-        using var reader = new StreamReader(compressed);
+        return ReadNameIndex(compressed);
+    }
+
+    private static Dictionary<int, string[]> ReadNameIndex(Stream file)
+    {
+        var index = new Dictionary<int, HashSet<string>>();
+        using var reader = new StreamReader(file, leaveOpen: true);
         while (reader.ReadLine() is { } line)
         {
             int tab = line.IndexOf('\t');

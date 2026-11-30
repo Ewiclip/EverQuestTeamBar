@@ -15,6 +15,7 @@ internal static class ButtonIconTests
         }
         System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         EqIconArtworkTests.Run(Check, output);
+        BundledEqIconTests.Run(Check, output);
         EqIconCatalogTests.Run(Check, output);
         OverlayButtonEditorTests.Run(Check, output);
         bool localRenderingChecked = SpellOverlayWindow.TestButtonArtwork(Check);

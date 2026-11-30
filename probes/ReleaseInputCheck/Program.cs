@@ -1,18 +1,21 @@
 using System.IO;
+using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Windows.Media.Imaging;
 
 // Exercise the exact public-release assembly, not a second build of its source.
-// Only data models and their eligibility methods are invoked. No application,
+// Only data models, artwork and their eligibility methods are invoked. No application,
 // window, game process, input session or native hook is started.
 internal static class Program
 {
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private static readonly List<object> Checks = [];
     private static readonly Dictionary<string, string> NativeHashes = [];
+    private static readonly Dictionary<string, int> BundledIconCounts = [];
     private static bool passed = true;
 
     [STAThread]
@@ -34,6 +37,7 @@ internal static class Program
             Directory.CreateDirectory(fixtures);
             CheckNative(payload, "TeamBridge.dll", metadata.GetValueOrDefault("NativeBridgeHash"), fixtures);
             CheckNative(payload, "TeamControllerHost.dll", metadata.GetValueOrDefault("NativeCollectorHash"), fixtures);
+            CheckBundledIcons(assembly, fixtures);
         }
         catch (Exception exception) { error = exception.ToString(); passed = false; }
         using (var output = new FileStream(report, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -41,10 +45,11 @@ internal static class Program
             {
                 passed, assembly = assemblyPath,
                 assemblySha256 = File.Exists(assemblyPath) ? Hash(assemblyPath) : null,
-                nativeHashes = NativeHashes, checks = Checks, error, gameProcessesOpened = false, gameplayInput = false
+                nativeHashes = NativeHashes, bundledIconCounts = BundledIconCounts,
+                checks = Checks, error, gameProcessesOpened = false, gameplayInput = false
             }, new JsonSerializerOptions { WriteIndented = true });
         if (!passed) { Console.Error.WriteLine(error ?? "Packaged input compatibility failed; see the report."); return 1; }
-        Console.WriteLine("PASS packaged custom-folder input eligibility, Live-only selection, and both native installation validators; no game input.");
+        Console.WriteLine("PASS packaged custom-folder input eligibility, Live-only selection, native installation validators and built-in icons without an EQ folder; no game input.");
         return 0;
     }
 
@@ -93,6 +98,56 @@ internal static class Program
         ?? throw new InvalidOperationException("Missing release property " + name));
     private static void Check(bool condition, string name) { Checks.Add(new { name, passed = condition }); passed &= condition; }
     private static string Hash(string path) { using var stream = File.OpenRead(path); return Convert.ToHexString(SHA256.HashData(stream)); }
+
+    private static void CheckBundledIcons(Assembly assembly, string fixtures)
+    {
+        using var resource = assembly.GetManifestResourceStream("TeamBar.EqIcons.zip");
+        Check(resource is not null, "The release embeds its EQ icon pack.");
+        if (resource is null) return;
+        const BindingFlags staticMembers = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        var artworkType = assembly.GetType("TeamBar.EqIconArtwork", throwOnError: true)!;
+        var catalogType = assembly.GetType("TeamBar.EqIconCatalog", throwOnError: true)!;
+        string missing = Path.Combine(fixtures, "Missing EverQuest installation");
+        if (Directory.Exists(missing)) throw new IOException("The icon fixture must not have a local game directory.");
+        var keysMethod = artworkType.GetMethod("Keys", Instance)!;
+        var unbundled = Construct(artworkType, missing, false);
+        Check(!((IEnumerable<string>)keysMethod.Invoke(unbundled, null)!).Any(),
+            "No icons are supplied by the nonexistent local installation.");
+        var artwork = Construct(artworkType, missing, true);
+        Check(Get<string>(artwork, "GameDirectory") == missing,
+            "Bundled artwork uses the explicit missing-folder fixture instead of discovering an installed game.");
+        var keys = ((IEnumerable<string>)keysMethod.Invoke(artwork, null)!).ToArray();
+        BundledIconCounts["items"] = keys.Count(key => key.StartsWith("eq:item:", StringComparison.Ordinal));
+        BundledIconCounts["spells"] = keys.Count(key => key.StartsWith("eq:spell:", StringComparison.Ordinal));
+        Check(BundledIconCounts["items"] > 10000 && BundledIconCounts["spells"] > 1000,
+            "The release provides more than 10,000 item and 1,000 spell icon choices without an EQ folder.");
+        var get = artworkType.GetMethod("Get", Instance, binder: null, types: [typeof(string)], modifiers: null)!;
+        foreach (string key in new[] { "eq:item:584", "eq:spell:45" })
+        {
+            var image = get.Invoke(artwork, [key]) as BitmapSource;
+            Check(image is { PixelWidth: 40, PixelHeight: 40 }, $"Bundled {key} renders a 40 by 40 icon without local artwork.");
+        }
+        using var archive = new ZipArchive(resource, ZipArchiveMode.Read);
+        var names = archive.GetEntry("spell-names.tsv") ?? throw new InvalidDataException("The bundled spell-name index is missing.");
+        using var namesReader = new StreamReader(names.Open());
+        string? sampleName = null, sampleKey = null;
+        var available = keys.ToHashSet(StringComparer.Ordinal);
+        while (namesReader.ReadLine() is { } line)
+        {
+            int tab = line.IndexOf('\t');
+            if (tab <= 0 || tab == line.Length - 1 || !int.TryParse(line.AsSpan(0, tab), out int id)) continue;
+            string key = "eq:spell:" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!available.Contains(key)) continue;
+            sampleName = line[(tab + 1)..]; sampleKey = key; break;
+        }
+        Check(sampleName is not null, "The bundled spell-name index names an available icon.");
+        if (sampleName is null) return;
+        var catalog = catalogType.GetMethod("Load", staticMembers)!.Invoke(null, [missing, keys, true])!;
+        var matches = (System.Collections.IEnumerable)catalogType.GetMethod("Search", Instance)!.Invoke(catalog, [sampleName, "spell"])!;
+        Check(matches.Cast<object>().Any(match => Get<string>(match, "Key") == sampleKey &&
+                Get<string>(match, "Name").Equals(sampleName, StringComparison.OrdinalIgnoreCase)),
+            "Spell names remain searchable using only the packaged icon index.");
+    }
 
     private static void CheckNative(string payload, string name, string? expectedHash, string fixtures)
     {

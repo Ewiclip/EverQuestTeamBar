@@ -95,13 +95,14 @@ internal partial class OverlayButtonEditor
                 "Closing the icon picker preserves its previous key and recipient shortcuts even when the artwork goes missing.");
             Click("Choose button icon"); Click("No icon"); Click("Done");
             check(saved?.Icon is null && saved is not null, "No icon explicitly clears the saved artwork.");
-            string? previewFolder = Environment.GetEnvironmentVariable("TEAMBAR_TEST_ICON_PREVIEW_DIR");
-            if (string.IsNullOrWhiteSpace(previewFolder)) return;
-            var installed = new EqIconArtwork(previewFolder);
-            panel.currentArtwork = () => installed;
-            panel.readIconCatalog = a => EqIconCatalog.Load(a.GameDirectory, a.Keys());
+            var bundled = new EqIconArtwork(Path.Combine(fixture, "missing-install"), includeBundled: true);
+            panel.currentArtwork = () => bundled;
+            panel.readIconCatalog = a => EqIconCatalog.Load(a.GameDirectory, a.Keys(), includeBundled: true);
             Click("Choose button icon"); Click("Spells"); panel.IconSearch.Text = "heal";
             Settle(() => panel.IconTiles.IsEnabled && panel.IconTiles.Children.Count > 0);
+            check(panel.IconTiles.Children.OfType<C.Button>().Any(button => button.IsEnabled) &&
+                panel.iconMatches!.All(match => match.Name.Contains("heal", StringComparison.OrdinalIgnoreCase)),
+                "The icon picker searches and renders bundled spell artwork with no EQ folder selected.");
             // Force a full layout at the popup's actual width for the visual receipt.
             _ = Control("Spells");
             GroupEditorTests.Screenshot(panel.PanelRoot, output + ".eq-icon-picker.png");

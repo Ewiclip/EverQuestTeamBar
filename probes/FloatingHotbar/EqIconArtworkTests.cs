@@ -58,6 +58,21 @@ internal static class EqIconArtworkTests
             check(atlas.Get("eq:item:499") is null && atlas.Get("eq:spell:36") is null && atlas.Get("eq:item:535") is null
                 && atlas.Get("swords") is null && atlas.Get("eq:item:../../../x") is null,
                 "Empty cells, missing images and unrelated or malformed keys safely fall back.");
+            var mixed = new EqIconArtwork(root, includeBundled: true);
+            check(At(mixed.Get("eq:item:501"), 0, 40) && At(mixed.Get("eq:item:572"), 0, 0) &&
+                At(mixed.Get("eq:spell:1"), 40, 0) && mixed.Keys().Count > 16000,
+                "Local artwork takes precedence without shifting later IDs or hiding bundled-only icons.");
+            check(ReferenceEquals(mixed.Get("eq:item:536"), EqIconArtwork.Bundled.Get("eq:item:536")) &&
+                mixed.Get("eq:item:536") is not null && ReferenceEquals(mixed.Get("eq:spell:45"), EqIconArtwork.Bundled.Get("eq:spell:45")),
+                "Missing local sheets fall back to the same IDs in the embedded pack.");
+            string previousDirectory = EqIconArtwork.Shared.GameDirectory;
+            try
+            {
+                EqIconArtwork.UseDirectory(root);
+                check(At(new SpellIcons().Get(1), 40, 0),
+                    "Watched spell icons honor artwork from a custom folder.");
+            }
+            finally { EqIconArtwork.UseDirectory(previousDirectory); }
             using var bitmap = new D.Bitmap(40, 40);
             using var graphics = D.Graphics.FromImage(bitmap);
             check(atlas.Draw(graphics, "eq:item:501", new D.RectangleF(0, 0, 40, 40)) && bitmap.GetPixel(10, 10).R >= 208
@@ -67,6 +82,10 @@ internal static class EqIconArtworkTests
             var afterPatch = new EqIconArtwork(root);
             check(afterPatch.Get("eq:item:500") is null && At(afterPatch.Get("eq:spell:1"), 40, 0),
                 "An unreadable item sheet leaves the other artwork available.");
+            var patchedFallback = new EqIconArtwork(root, includeBundled: true);
+            check(ReferenceEquals(patchedFallback.Get("eq:item:500"), EqIconArtwork.Bundled.Get("eq:item:500")) &&
+                patchedFallback.Get("eq:item:500") is not null && At(patchedFallback.Get("eq:spell:1"), 40, 0),
+                "A corrupt local sheet uses bundled artwork while valid local spell artwork remains preferred.");
         }
         finally { Directory.Delete(root, recursive: true); }
     }

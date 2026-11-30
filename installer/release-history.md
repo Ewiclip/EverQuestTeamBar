@@ -1,5 +1,11 @@
 # Team Bar release history
 
+## 0.1.0-beta.21
+
+- Item and spell icons are included with Team Bar, along with spell-name search. The icon picker works without selecting an EQ folder or keeping EverQuest installed at its original path.
+- Game artwork can still be selected as an optional source of newer icons. Missing or unreadable local sheets fall back to the included artwork.
+- Installer builds now recheck the packaged app and both native input libraries before compilation, rejecting old custom-folder restrictions and missing bundled icons.
+
 ## 0.1.0-beta.20
 
 - Fixed a packaging regression that marked characters in custom Live folders as unavailable for hotkeys. Both the app and input sender now support each running client's installation folder.

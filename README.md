@@ -12,7 +12,7 @@ If you are upgrading from beta.4 or beta.5, use **View release on GitHub** to do
 
 This repository contains the desktop app, Screens, the managed sources it compiles, installer and update tooling, and tests. Start with the [illustrated guides](docs/guides/README.md) or the [installer and recovery guide](installer/README.md). The [MIT license](LICENSE) covers the original Team Bar source. The installer includes separate notices for the bundled runtimes.
 
-The native game input components are maintained separately and are required to build the full installer. The optional third-party item-name index is omitted pending redistribution review. Item icons can be selected by ID, and spell names come from the local game installation.
+The native game input components are maintained separately and are required to build the full installer. Team Bar includes EverQuest item and spell artwork and a spell-name search index, so choosing an EQ folder is unnecessary. EverQuest artwork remains attributable to Daybreak Game Company. **Game artwork…** optionally selects a local installation for newer artwork and spell names, with built-in icons filling any gaps. The optional third-party item-name index is omitted pending redistribution review; item icons remain searchable by ID.
 
 ## Build and test
 

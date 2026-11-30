@@ -2,17 +2,13 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace TeamBar;
 
-// Watched spell icons follow the Live game that supplied those spell IDs.
+// Watched spells share the selected artwork and built-in fallback with buttons.
 internal sealed class SpellIcons
 {
-    private static readonly string LiveDirectory = Path.GetDirectoryName(MemoryReader.LiveExecutablePath)!;
-    private static readonly Lazy<EqIconArtwork> LiveAtlas = new(() => new(LiveDirectory));
     internal BitmapSource? Get(int? id)
     {
         if (id is null or < 0) return null;
-        var selected = EqIconArtwork.Shared;
-        var atlas = string.Equals(selected.GameDirectory, LiveDirectory, StringComparison.OrdinalIgnoreCase) ? selected : LiveAtlas.Value;
-        return atlas.Get("spell", id.Value);
+        return EqIconArtwork.Shared.Get("spell", id.Value);
     }
     internal static BitmapSource DecodeTga(byte[] bytes)
     {

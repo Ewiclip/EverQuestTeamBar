@@ -23,8 +23,12 @@ internal sealed class EqIconArtwork
     private readonly OrderedDictionary<string, BitmapSource?> sheets = new(StringComparer.OrdinalIgnoreCase);
     private readonly OrderedDictionary<string, BitmapSource?> tiles = new(StringComparer.Ordinal);
     private readonly OrderedDictionary<string, D.Bitmap> drawingTiles = new(StringComparer.Ordinal);
+    private readonly bool bundledSource;
+    private readonly EqIconArtwork? fallback;
+    private static readonly Lazy<EqIconArtwork> BuiltIn = new(() => new(null, bundledSource: true, includeBundled: false));
+    internal static EqIconArtwork Bundled => BuiltIn.Value;
     private static EqIconArtwork? shared;
-    internal static EqIconArtwork Shared => LazyInitializer.EnsureInitialized(ref shared, () => new(EqIconInstallation.Directory));
+    internal static EqIconArtwork Shared => LazyInitializer.EnsureInitialized(ref shared, () => new(EqIconInstallation.Directory, includeBundled: true));
     internal string GameDirectory { get; }
 
     internal static bool RefreshDirectory()
@@ -38,7 +42,7 @@ internal sealed class EqIconArtwork
 
     internal static void UseDirectory(string gameDirectory)
     {
-        var old = Interlocked.Exchange(ref shared, new EqIconArtwork(gameDirectory));
+        var old = Interlocked.Exchange(ref shared, new EqIconArtwork(gameDirectory, includeBundled: true));
         if (old is null) return;
         lock (old.gate)
         {
@@ -47,12 +51,18 @@ internal sealed class EqIconArtwork
         }
     }
 
-    internal EqIconArtwork(string? gameDirectory)
+    internal EqIconArtwork(string? gameDirectory, bool includeBundled = false) : this(gameDirectory, false, includeBundled) { }
+
+    private EqIconArtwork(string? gameDirectory, bool bundledSource, bool includeBundled)
     {
+        this.bundledSource = bundledSource;
+        fallback = includeBundled ? Bundled : null;
         GameDirectory = string.IsNullOrWhiteSpace(gameDirectory) ? "" : Path.GetFullPath(gameDirectory);
         itemFrames = new(() => ReadManifest("EQUI_DragItems.xml", "A_DragItem", @"\Adragitem[0-9]{1,4}\.(dds|tga)\z"));
         spellFrames = new(() => ReadManifest("EQUI_SpellIcons.xml", "A_SpellIcons", @"\Aspells[0-9]{1,4}\.(dds|tga)\z"));
-        keys = new(() => FrameKeys(itemFrames.Value.Frames, "item", FirstItem).Concat(FrameKeys(spellFrames.Value.Frames, "spell", 0)).ToArray());
+        keys = new(() => FrameKeys(itemFrames.Value.Frames, "item", FirstItem)
+            .Concat(FrameKeys(spellFrames.Value.Frames, "spell", 0)).Concat(fallback?.Keys() ?? [])
+            .Distinct(StringComparer.Ordinal).ToArray());
     }
 
     internal IReadOnlyList<string> Keys() => keys.Value;
@@ -66,13 +76,15 @@ internal sealed class EqIconArtwork
 
     private Grid ReadManifest(string filename, string animationName, string filenamePattern)
     {
-        if (GameDirectory.Length == 0) return new(false, []);
+        if (!bundledSource && GameDirectory.Length == 0) return new(false, []);
         string directory = Path.Combine(GameDirectory, "uifiles", "default");
         string manifest = Path.Combine(directory, filename);
-        if (!File.Exists(manifest)) manifest = Path.Combine(directory, "EQUI_Animations.xml");
+        if (!bundledSource && !File.Exists(manifest)) manifest = Path.Combine(directory, "EQUI_Animations.xml");
         try
         {
-            using var reader = XmlReader.Create(manifest, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit,
+            using var input = bundledSource ? BundledEqIcons.Open(filename) : File.OpenRead(manifest);
+            if (input is null) return new(false, []);
+            using var reader = XmlReader.Create(input, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit,
                 XmlResolver = null, MaxCharactersInDocument = 8 * 1024 * 1024 });
             var animation = XDocument.Load(reader).Root?.Elements("Ui2DAnimation").FirstOrDefault(a => (string?)a.Attribute("item") == animationName);
             if ((string?)animation?.Element("Grid") != "true" || !bool.TryParse((string?)animation.Element("Vertical"), out bool vertical)
@@ -85,11 +97,12 @@ internal sealed class EqIconArtwork
                 string name = (string?)frame.Element("Texture") ?? "";
                 if (!names.IsMatch(name) || (string?)frame.Element("Location")?.Element("X") != "0" || (string?)frame.Element("Location")?.Element("Y") != "0"
                     || (string?)frame.Element("Size")?.Element("CX") != "256" || (string?)frame.Element("Size")?.Element("CY") != "256") return null;
+                if (bundledSource) return BundledEqIcons.Contains(name) ? name : null;
                 string path = Path.Combine(directory, name);
                 return File.Exists(path) ? path : null;
             }).ToArray());
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or XmlException) { return new(false, []); }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or XmlException) { return new(false, []); }
     }
 
     private static string Key(string kind, int id) => "eq:" + kind + ":" + id.ToString(CultureInfo.InvariantCulture);
@@ -102,7 +115,7 @@ internal sealed class EqIconArtwork
         if (!int.TryParse(key.AsSpan(item ? 8 : 9), NumberStyles.None, CultureInfo.InvariantCulture, out int id)) return null;
         int cell = item ? id - FirstItem : id;
         var grid = item ? itemFrames.Value : spellFrames.Value;
-        if (cell < 0 || cell / TilesPerSheet >= grid.Frames.Length || grid.Frames[cell / TilesPerSheet] is not { } file) return null;
+        if (cell < 0 || cell / TilesPerSheet >= grid.Frames.Length || grid.Frames[cell / TilesPerSheet] is not { } file) return fallback?.Get(key);
         lock (gate)
         {
             if (tiles.TryGetValue(key, out var result)) return result;
@@ -129,16 +142,18 @@ internal sealed class EqIconArtwork
             }
             // A copied cell can outlive its sheet without retaining the full atlas.
             if (tiles.Count >= 512) tiles.RemoveAt(0);
+            result ??= fallback?.Get(key);
             tiles[key] = result;
             return result;
         }
     }
 
-    private static BitmapSource? ReadSheet(string path)
+    private BitmapSource? ReadSheet(string path)
     {
         try
         {
-            using var input = File.OpenRead(path);
+            using var input = bundledSource ? BundledEqIcons.Open(path) : File.OpenRead(path);
+            if (input is null) return null;
             if (input.Length is < 18 or > 2097152) return null;
             byte[] bytes = new byte[(int)input.Length];
             input.ReadExactly(bytes);
