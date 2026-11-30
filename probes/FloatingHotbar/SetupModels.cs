@@ -13,7 +13,15 @@ internal sealed class ButtonDraft(TeamButton value) : Observable
     public string Id { get; } = value.Id;
     private string label = value.Label;
     public string Label { get => label; set { label = value; Notify(); Notify(nameof(ManagementName)); } }
-    public string ManagementName => OverlayButtonIcons.ManagementName(Label, Document?.Icon, Rules.FirstOrDefault()?.Key);
+    public string ManagementName => OverlayButtonIcons.ManagementName(Label, Icon, Rules.FirstOrDefault()?.Key);
+    public string? Icon => Document?.Icon;
+    internal void SetIcon(string? icon)
+    {
+        if (Document is null) throw new InvalidOperationException("Choose a saved button to edit its icon.");
+        Document = Document with { Icon = icon };
+        Notify(nameof(Icon)); Notify(nameof(ManagementName));
+    }
+    internal void RefreshIconPreview() => Notify(nameof(Icon));
     private ButtonRule[] rules = value.Rules;
     internal StandaloneButton? Document { get; set; }
     internal byte[]? SavedBytes { get; set; }

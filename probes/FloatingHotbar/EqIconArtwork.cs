@@ -27,12 +27,13 @@ internal sealed class EqIconArtwork
     internal static EqIconArtwork Shared => LazyInitializer.EnsureInitialized(ref shared, () => new(EqIconInstallation.Directory));
     internal string GameDirectory { get; }
 
-    internal static void RefreshDirectory()
+    internal static bool RefreshDirectory()
     {
-        if (Volatile.Read(ref shared) is not { } loaded) return;
+        if (Volatile.Read(ref shared) is not { } loaded) return false;
         string current = EqIconInstallation.Directory;
-        if (!string.Equals(loaded.GameDirectory, current, StringComparison.OrdinalIgnoreCase))
-            UseDirectory(current);
+        if (string.Equals(loaded.GameDirectory, current, StringComparison.OrdinalIgnoreCase)) return false;
+        UseDirectory(current);
+        return true;
     }
 
     internal static void UseDirectory(string gameDirectory)

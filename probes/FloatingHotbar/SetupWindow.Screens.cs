@@ -44,7 +44,7 @@ public partial class SetupWindow
             localStore.SaveEqShortcut(dialog.FileName);
             settings = localStore.Load();
             RefreshScreenFolder();
-            EqIconArtwork.RefreshDirectory();
+            if (EqIconArtwork.RefreshDirectory()) RefreshButtonIconPreviews();
             ScreenFeedback("");
         }
         catch (Exception error) { ScreenFeedback(error.Message, error: true); }

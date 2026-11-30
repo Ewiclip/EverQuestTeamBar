@@ -73,7 +73,6 @@ internal partial class OverlayButtonEditor : W.Window
             if (recording?.Record.IsMouseOver != true) StopRecording();
         };
         Deactivated += (_, _) => { StopRecording(); consumedKeys.Clear(); };
-        SourceInitialized += AttachRecorder;
         Closed += (_, _) => CancelIconWork();
     }
 
@@ -144,7 +143,7 @@ internal partial class OverlayButtonEditor : W.Window
             {
                 var row = window.Button(choice.Info.Name, () => window.Commit(() => add(choice.Saved)));
                 var content = new C.StackPanel { Orientation = C.Orientation.Horizontal };
-                content.Children.Add(window.SavedIcon(choice.Saved.Value.Icon, 23));
+                content.Children.Add(IconPreview(choice.Saved.Value.Icon, 23, artwork: window.currentArtwork?.Invoke()));
                 content.Children.Add(new C.TextBlock { Text = choice.Info.Name, VerticalAlignment = W.VerticalAlignment.Center });
                 row.Content = content; row.Padding = new(10, 6, 10, 6); row.Margin = new(0, 2, 0, 2);
                 row.HorizontalContentAlignment = W.HorizontalAlignment.Left;
@@ -167,6 +166,7 @@ internal partial class OverlayButtonEditor : W.Window
         Action<StandaloneButton> save, Action? remove = null)
     {
         var window = new OverlayButtonEditor(theme, creating ? "Create button" : "Edit shortcuts", 464, shortcutEditor: !creating);
+        window.SourceInitialized += window.AttachRecorder;
         window.BuildEditor(draft, creating, placements, save, remove);
         return window;
     }
@@ -196,7 +196,7 @@ internal partial class OverlayButtonEditor : W.Window
         var iconButton = Button("Choose button icon");
         iconButton.Padding = new(2); iconButton.Width = 38; iconButton.Height = 36;
         iconButton.Margin = new(0, 0, 5, 0); iconButton.ToolTip = "Choose button icon";
-        void UpdateIcon() => iconButton.Content = SavedIcon(icon, 28, "◇");
+        void UpdateIcon() => iconButton.Content = IconPreview(icon, 28, "◇", currentArtwork?.Invoke());
         iconButton.Click += (_, _) => OpenIconBrowser(iconButton, icon, selected => { icon = selected; UpdateIcon(); });
         UpdateIcon(); info.Children.Add(iconButton); info.Children.Add(name); Body.Children.Add(info);
         if (placements > 1)

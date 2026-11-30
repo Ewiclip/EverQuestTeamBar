@@ -26,6 +26,12 @@ internal partial class OverlayButtonEditor
             Array.Fill(pixels, (byte)255, 18 + y * 256 * 4, 40 * 4);
         File.WriteAllBytes(Path.Combine(ui, "dragitem1.tga"), pixels);
         var art = new EqIconArtwork(fixture);
+        check(IconPreview("eq:item:500", 28, "◇", art) is C.Image { Width: 28, Height: 28 } preview &&
+            ReferenceEquals(preview.Source, art.Get("eq:item:500")),
+            "Saved icon previews show the selected EQ artwork at the control's requested size.");
+        check(IconPreview("eq:spell:18", 28, "◇", art) is C.TextBlock { Text: "◇" } &&
+            IconPreview("melody", 28, "◇", art) is C.TextBlock { Text: "♫" },
+            "Unavailable artwork keeps an editable placeholder and symbols show their glyph.");
         panel.currentArtwork = () => art;
         string[] keys = [.. Enumerable.Range(500, 60).Select(i => $"eq:item:{i}"), "eq:spell:500"];
         panel.readIconCatalog = _ => EqIconCatalog.FromNames(keys,

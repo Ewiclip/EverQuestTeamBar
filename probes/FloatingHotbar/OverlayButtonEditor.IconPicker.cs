@@ -10,7 +10,7 @@ internal partial class OverlayButtonEditor
 {
     private const int IconsPerPage = 32;
     private static readonly ConditionalWeakTable<EqIconArtwork, Lazy<EqIconCatalog>> Catalogs = new();
-    private Func<EqIconArtwork> currentArtwork = () => EqIconArtwork.Shared;
+    private Func<EqIconArtwork>? currentArtwork = null;
     private Func<EqIconArtwork, EqIconCatalog> readIconCatalog = art =>
         Catalogs.GetValue(art, a => new(() => EqIconCatalog.Load(a.GameDirectory, a.Keys()))).Value;
     private Action<string?>? chooseIcon;
@@ -20,9 +20,20 @@ internal partial class OverlayButtonEditor
     private IReadOnlyList<EqIconSearchResult>? iconMatches;
     private CancellationTokenSource? iconWork;
 
-    private W.FrameworkElement SavedIcon(string? key, double size, string fallback = "")
+    internal static OverlayButtonEditor CreateIconPicker(W.Window owner, FloatingTheme theme, string? currentIcon, Action<string?> selected)
     {
-        if (key?.StartsWith("eq:", StringComparison.Ordinal) == true && currentArtwork().Get(key) is { } image)
+        var window = new OverlayButtonEditor(theme, "Choose an icon", 464)
+        {
+            Owner = owner, WindowStartupLocation = W.WindowStartupLocation.CenterOwner, Topmost = false
+        };
+        window.OpenIconBrowser(null, currentIcon, selected);
+        window.ContentRendered += (_, _) => window.IconSearch.Focus();
+        return window;
+    }
+
+    internal static W.FrameworkElement IconPreview(string? key, double size, string fallback = "", EqIconArtwork? artwork = null)
+    {
+        if (key?.StartsWith("eq:", StringComparison.Ordinal) == true && (artwork ?? EqIconArtwork.Shared).Get(key) is { } image)
             return IconImage(image, size);
         string glyph = OverlayButtonIcons.Glyph(key);
         return IconLabel(glyph.Length > 0 ? glyph : fallback);
@@ -36,7 +47,7 @@ internal partial class OverlayButtonEditor
         return result;
     }
 
-    private void OpenIconBrowser(C.Button opener, string? icon, Action<string?> select)
+    private void OpenIconBrowser(C.Button? opener, string? icon, Action<string?> select)
     {
         StopRecording();
         EqIconArtwork.RefreshDirectory();
@@ -66,10 +77,11 @@ internal partial class OverlayButtonEditor
         CancelIconWork();
         iconMatches = null; chooseIcon = null;
         IconTiles.Children.Clear();
+        if (iconOpener is null) { Close(); return; }
         IconBrowser.Visibility = W.Visibility.Collapsed;
         Body.Visibility = W.Visibility.Visible;
         Heading.Text = Title;
-        iconOpener?.Focus(); iconOpener = null;
+        iconOpener.Focus(); iconOpener = null;
     }
 
     private void ApplyIcon(string? key) { chooseIcon?.Invoke(key); LeaveIconBrowser(); }
@@ -80,7 +92,7 @@ internal partial class OverlayButtonEditor
         try
         {
             if (!EqIconInstallation.ChooseFolder(this)) return;
-            Catalogs.Remove(currentArtwork());
+            Catalogs.Remove(currentArtwork?.Invoke() ?? EqIconArtwork.Shared);
             RefreshIcons();
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException
@@ -152,7 +164,7 @@ internal partial class OverlayButtonEditor
             if (debounce) await Task.Delay(160, token).ConfigureAwait(false);
             var result = await Task.Run(() =>
             {
-                var art = currentArtwork();
+                var art = currentArtwork?.Invoke() ?? EqIconArtwork.Shared;
                 var catalog = readIconCatalog(art);
                 token.ThrowIfCancellationRequested();
                 var found = matches ?? catalog.Search(query, kind);

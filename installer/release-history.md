@@ -1,5 +1,17 @@
 # Team Bar release history
 
+## 0.1.0-beta.19
+
+- Untitled buttons with an icon now show just the artwork in the Buttons list.
+
+## 0.1.0-beta.18
+
+- The Buttons window shows each saved icon. Click the icon beside the button name to choose, replace, or clear it using the same gallery as the spell bar.
+
+## 0.1.0-beta.17
+
+- Untitled standalone buttons now have a dotted grip on the left. Drag the grip to save the button’s position, or click its face to use the hotkey.
+
 ## 0.1.0-beta.15
 
 - Team Bar uses EverQuest Live for character discovery, Screens, desktop shortcuts, and Data Collection. Opening a Beta client alongside Live no longer adds it to Settings or the collector.

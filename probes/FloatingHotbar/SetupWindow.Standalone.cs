@@ -18,6 +18,28 @@ public partial class SetupWindow
     private readonly ObservableCollection<ButtonDraft> standaloneDrafts = [];
     private bool IsStandalone => StandaloneLibraryMode.IsChecked == true;
     private ObservableCollection<ButtonDraft> ActiveDrafts => IsStandalone ? standaloneDrafts : drafts;
+    private void ChooseButtonIcon_Click(object sender, W.RoutedEventArgs e)
+    {
+        if (!IsStandalone || selected is not { } draft || review) return;
+        var artwork = EqIconArtwork.Shared;
+        var picker = OverlayButtonEditor.CreateIconPicker(this, FloatingThemes.ForAppTheme(settings.Theme), draft.Icon, icon =>
+        {
+            if (selected != draft)
+            {
+                Status("This button changed while the picker was open. Reopen it to choose an icon.", true);
+                return;
+            }
+            if (draft.Icon == icon) return;
+            draft.SetIcon(icon);
+            MarkChanged();
+        });
+        picker.ShowDialog();
+        if (!ReferenceEquals(artwork, EqIconArtwork.Shared)) RefreshButtonIconPreviews();
+    }
+    private void RefreshButtonIconPreviews()
+    {
+        foreach (var draft in standaloneDrafts) draft.RefreshIconPreview();
+    }
     private void LoadStandaloneLibrary()
     {
         foreach (var saved in StandaloneButtons.Load(profilePath))
@@ -72,6 +94,8 @@ public partial class SetupWindow
         LibraryEmptyHint.Text = searching ? IsStandalone ? "No matching buttons" : "No matching groups" : IsStandalone ? "No buttons yet" : "No groups yet";
         LibraryEmptyHint.Visibility = ButtonList.Items.Count == 0 ? W.Visibility.Visible : W.Visibility.Collapsed;
         ButtonHeading.Text = "Button";
+        ChooseButtonIcon.DataContext = selected;
+        ChooseButtonIcon.IsEnabled = !review;
         ButtonEditor.Visibility = IsStandalone && selected is not null ? W.Visibility.Visible : W.Visibility.Collapsed;
         GroupEditor.Visibility = !IsStandalone && selectedGroup is not null ? W.Visibility.Visible : W.Visibility.Collapsed;
         EmptyButtonState.Visibility = (IsStandalone ? selected is null : selectedGroup is null) ? W.Visibility.Visible : W.Visibility.Collapsed;

@@ -23,7 +23,7 @@ public partial class SetupWindow
                 openWindowKeys = keys;
                 if (changed)
                 {
-                    EqIconArtwork.RefreshDirectory();
+                    if (EqIconArtwork.RefreshDirectory()) RefreshButtonIconPreviews();
                     if (ScreensView.IsVisible) RefreshScreenFolder(windows);
                     ApplyMemoryPreference();
                 }

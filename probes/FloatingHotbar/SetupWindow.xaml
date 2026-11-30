@@ -5,6 +5,8 @@
  WindowStartupLocation="CenterScreen" Background="{DynamicResource AppBackground}" Foreground="{DynamicResource Text}"
  FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True" SnapsToDevicePixels="True" Loaded="Updates_Loaded">
  <Window.Resources>
+  <local:ButtonIconPreviewConverter x:Key="LibraryIconPreview" Size="22"/>
+  <local:ButtonIconPreviewConverter x:Key="EditorIconPreview" Size="28" EmptyGlyph="＋"/>
   <ControlTemplate x:Key="ScreenMapTile" TargetType="Button">
    <Grid Background="{TemplateBinding Background}" ClipToBounds="True">
     <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
@@ -512,13 +514,23 @@
         <TextBlock Text="{Binding ManagementName}" ToolTip="{Binding ManagementName}" FontSize="14" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center"/>
         <Button Grid.Column="1" Content="×" Style="{StaticResource Quiet}" Click="DeleteLibraryItem_Click" FontSize="20" Padding="2,0" Height="30" MinHeight="0" ToolTip="Delete this entry…" AutomationProperties.Name="{Binding ManagementName, StringFormat='Delete {0}'}"/>
        </Grid></DataTemplate>
-       <DataTemplate x:Key="ButtonLibraryItem"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="28"/></Grid.ColumnDefinitions>
-        <TextBlock x:Name="LibraryButtonName" Text="{Binding ManagementName}" FontSize="14" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center"><TextBlock.Style><Style TargetType="TextBlock">
-         <Setter Property="ToolTip" Value="{Binding ManagementName}"/>
-         <Style.Triggers><DataTrigger Binding="{Binding HasConflict}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Error}"/><Setter Property="ToolTip" Value="{Binding ConflictMessage}"/></DataTrigger></Style.Triggers>
+       <DataTemplate x:Key="ButtonLibraryItem"><Grid x:Name="LibraryButtonRow"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="28"/></Grid.ColumnDefinitions>
+        <Border x:Name="LibraryIconFrame" Margin="0,0,7,0" CornerRadius="3" BorderBrush="{DynamicResource Error}" VerticalAlignment="Center">
+         <ContentControl x:Name="LibraryButtonIcon" Content="{Binding Icon, Converter={StaticResource LibraryIconPreview}, Mode=OneWay}" Focusable="False" IsHitTestVisible="False"/>
+        </Border>
+        <TextBlock x:Name="LibraryButtonName" Grid.Column="1" FontSize="14" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center"><TextBlock.Style><Style TargetType="TextBlock">
+         <Setter Property="Text" Value="{Binding Label}"/>
+         <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+         <Style.Triggers>
+          <DataTrigger Binding="{Binding Icon}" Value="{x:Null}"><Setter Property="Text" Value="{Binding ManagementName}"/></DataTrigger>
+          <DataTrigger Binding="{Binding HasConflict}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Error}"/><Setter Property="ToolTip" Value="{Binding ConflictMessage}"/></DataTrigger>
+         </Style.Triggers>
         </Style></TextBlock.Style></TextBlock>
-        <Button Grid.Column="1" Content="×" Style="{StaticResource Quiet}" Click="DeleteLibraryItem_Click" FontSize="20" Padding="2,0" Height="30" MinHeight="0" ToolTip="Delete this entry…" AutomationProperties.Name="{Binding ManagementName, StringFormat='Delete {0}'}"/>
-       </Grid></DataTemplate>
+        <Button Grid.Column="2" Content="×" Style="{StaticResource Quiet}" Click="DeleteLibraryItem_Click" FontSize="20" Padding="2,0" Height="30" MinHeight="0" ToolTip="Delete this entry…" AutomationProperties.Name="{Binding ManagementName, StringFormat='Delete {0}'}"/>
+       </Grid><DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding Icon}" Value="{x:Null}"><Setter TargetName="LibraryIconFrame" Property="Visibility" Value="Collapsed"/></DataTrigger>
+        <DataTrigger Binding="{Binding HasConflict}" Value="True"><Setter TargetName="LibraryIconFrame" Property="BorderThickness" Value="1"/><Setter TargetName="LibraryButtonRow" Property="ToolTip" Value="{Binding ConflictMessage}"/></DataTrigger>
+       </DataTemplate.Triggers></DataTemplate>
        </ListBox.Resources>
       </ListBox>
       <TextBlock x:Name="LibraryEmptyHint" Text="No matching buttons" Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="8,18" Visibility="Collapsed" IsHitTestVisible="False"/>
@@ -536,7 +548,11 @@
      <StackPanel>
       <TextBlock x:Name="ButtonHeading" Text="Button setup" FontSize="24" FontWeight="SemiBold"/>
       <TextBlock Text="Button name (optional)" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,18,0,7"/>
-      <TextBox x:Name="NameField" MaxLength="24" TextChanged="NameField_TextChanged" AutomationProperties.Name="Button name"/>
+      <DockPanel>
+       <Button x:Name="ChooseButtonIcon" Width="40" Padding="2" Margin="0,0,7,0" Click="ChooseButtonIcon_Click"
+               Content="{Binding Icon, Converter={StaticResource EditorIconPreview}, Mode=OneWay}" ToolTip="Choose button icon" AutomationProperties.Name="Choose button icon"/>
+       <TextBox x:Name="NameField" MaxLength="24" TextChanged="NameField_TextChanged" AutomationProperties.Name="Button name"/>
+      </DockPanel>
       <CheckBox x:Name="FloatButton" Content="Show as a floating button" Foreground="{DynamicResource Text}" Checked="FloatButton_Changed" Unchecked="FloatButton_Changed" Margin="0,14,0,0">
        <CheckBox.Template><ControlTemplate TargetType="CheckBox"><StackPanel Orientation="Horizontal">
         <Border x:Name="Box" Width="20" Height="20" CornerRadius="5" BorderBrush="{DynamicResource Accent}" BorderThickness="1" Background="{DynamicResource Field}" Margin="0,0,9,0">

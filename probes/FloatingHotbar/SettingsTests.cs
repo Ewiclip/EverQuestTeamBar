@@ -19,13 +19,13 @@ internal static class SettingsTests
         string profile = Path.Combine(directory, "team.json"); TeamEditing.Save(profile, team, []);
         foreach (var (id, key) in new[] { ("assist", "E"), ("alternate", "Alt+E") })
         {
-            var button = new StandaloneButton(1, id, id == "assist" ? "Assist" : "Alternate action", team.Characters, team.Personas,
-                [new(new(CharacterId: "fellwort"), key)], []);
+            var button = new StandaloneButton(1, id, id == "assist" ? "Assist" : "", team.Characters, team.Personas,
+                [new(new(CharacterId: "fellwort"), key)], []) { Icon = id == "alternate" ? "eq:spell:18" : null };
             StandaloneButtons.Save(StandaloneButtons.PathFor(profile, id), button, null);
         }
         var store = new MemoryUserSettingsStore(new() { Theme = AppearanceTheme.Dark, EnableScreenDetection = true, EnableSpellBarData = true });
         var client = new DetectedClient(123, 456, 789, 0, new("Fellwort", 10, 130));
-        var setup = new SetupWindow(profile, "input-free-test", () => new([client], []), userSettings: store);
+        var setup = new SetupWindow(profile, "input-free-test", () => new([client], []), userSettings: store, windowProvider: () => []);
         var spells = SpellOverlayManagerWindow.CreateSettingsFixture(directory, store);
         try { setup.TestUnifiedSettings(spells, directory, Check); }
         finally { setup.CloseForExit(); spells.CloseSettingsFixture(); }
@@ -73,6 +73,7 @@ public partial class SetupWindow
         check(FlushAutoSave() && StandaloneButtons.Load(profilePath).Single(b => b.Value.Id == selected.Id).Value.Label == ""
             && selected.ManagementName == "Ctrl+Shift+H",
             "Clearing a button name autosaves an empty label while its shortcut still identifies the action in Settings.");
+        TestSettingsButtonIcons(directory, check);
         NameField.Text = "Assist target"; FlushAutoSave();
         File.AppendAllText(StandaloneButtons.PathFor(profilePath, selected.Id), " ");
         NameField.Text = "Conflicting edit";
