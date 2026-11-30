@@ -32,8 +32,7 @@ internal sealed partial class TeamBarApplication
 
     private void CheckLaunchSettings(bool force)
     {
-        GameViewLaunchGuard.Shared.Poll(force);
-        var error = GameViewLaunchGuard.Shared.LastError;
+        var error = GameViewLaunchGuard.PollInstallations(force);
         if (force && error is not null && error != launchRepairError)
             tray.ShowBalloonTip(5000, "Team Bar window layout", $"EQ launch position recovery will retry. {error}", F.ToolTipIcon.Warning);
         if (force || error is null) launchRepairError = error;

@@ -21,6 +21,8 @@ internal static class GameViewLayoutTests
         }
 
         string liveFolder = Path.Combine(root, "Custom Live Folder");
+        TeamBar.EqInstallationDiscoveryTests.Run(root, Check);
+        TeamBar.EqDesktopShortcutTests.Run(root, Check);
         Directory.CreateDirectory(liveFolder);
         string channelFile = Path.Combine(liveFolder, "LaunchPad.ini");
         File.WriteAllText(channelFile, "[Settings]\nid=eq\nappName=EverQuest\n");

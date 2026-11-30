@@ -17,8 +17,14 @@ internal static class ClientSessionTests
         Reject(() => ClientSessions.ValidateAssignments([client, client with { ProcessId = 22 }]));
         var team = new TeamDefinition(1, [new("runa", "Runa")], [new("runa-sk", "runa", "Shadowknight")], [new("tap", "Tap", [new(new(CharacterId: "runa"), "5")])]);
         var file = new ClientFile(2, [new("runa-sk", 11, 100)], [client]);
+        string executable = Path.Combine(Path.GetTempPath(), "Alternate Live", "eqgame.exe");
+        window = window with { Installation = new(Path.GetDirectoryName(executable)!, executable, "Live") };
         var restored = ClientSessions.Restore(team, JsonSerializer.Deserialize<ClientFile>(JsonSerializer.Serialize(file, Program.Json), Program.Json)!, Verify);
         Check(restored.Single().UserAssigned && reads == 1 && Routing.Resolve(team, "tap", file.Clients).Single().Key == "5", "Bindings lost assignment or input routing required detection.");
+        Check(restored.Single().ExecutablePath == executable && !restored.Single().SupportsNativeInput,
+            "Restoring a saved assignment must keep the freshly detected installation and its input restrictions.");
+        Reject(() => ClientSessions.Restore(team, file with { Identities = [client with { ClientChannel = "Beta" }] },
+            _ => throw new InvalidOperationException("Restoring a saved Beta assignment must not query the game.")));
         Reject(() => ClientSessions.Restore(team, file with { Identities = [] }, Verify));
         Reject(() => ClientSessions.Restore(team, file with { Identities = [client with { Character = new("Runa", 2, 0) }] }, Verify));
         Reject(() => ClientSessions.Restore(team, file with { Identities = [client with { Character = new("Other", 5, 0) }] }, Verify));

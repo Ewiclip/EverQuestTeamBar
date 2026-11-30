@@ -27,6 +27,14 @@ internal static class Program
             // These suites use only isolated fixture state, before even reading
             // real user preferences or setting up any UI/input service.
             if (args.Length == 2 && args[0] == "--game-view-layout-test") { GameViewLayoutTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--eq-roster-ui-test") { TeamBar.SetupWindow.RunDiscoveryTest(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--eq-window-discovery")
+            {
+                var sessions = ClientSessions.ListWindows().Select(w => new { processId = w.ProcessId,
+                    startedUtcTicks = w.StartedUtcTicks, window = w.Window, channel = w.Installation!.Channel, directory = w.Installation.Directory });
+                CollectorFormat.WriteNew(args[1], new { sessions });
+                return 0;
+            }
             if (args.Length == 3 && args[0] == "--game-view-renderer-fixture")
             {
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
@@ -91,7 +99,6 @@ internal static class Program
             if (args.Length == 2 && args[0] == "--items-ui-test") { TeamBar.ItemCollectorWindow.RunUiTests(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--contribution-payload-test") { TeamBar.ContributionPayloadTests.Run(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--contribution-client-test") { TeamBar.ContributionClientTests.Run(args[1]).GetAwaiter().GetResult(); return 0; }
-            if (args.Length == 4 && args[0] == "--beta-merchant-import-fixture") { TeamBar.BetaMerchantImportFixture.Capture(int.Parse(args[1]), args[2], args[3]); return 0; }
             if (args.Length == 2 && args[0] == "--beta-merchant-import-test") { TeamBar.BetaMerchantImportFixtureTests.Run(args[1]); return 0; }
             if (args.Length is 3 or 4 && args[0] == "--items-review") { TeamBar.ItemCollectorWindow.Review(args[1], args[2], args.Length == 4 ? Enum.Parse<TeamBar.AppearanceTheme>(args[3], true) : TeamBar.AppearanceTheme.Light); return 0; }
             if (args.Length == 2 && args[0] is "--single-version-test" or "--edition-test") { EditionTests.Run(args[1]); return 0; }

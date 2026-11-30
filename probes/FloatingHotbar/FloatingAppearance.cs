@@ -65,6 +65,8 @@ internal static class FloatingThemes
     }
 }
 
+internal enum FloatingHandle { None, Top, Left }
+
 // The runtime and Settings preview share geometry and paint code. No theme uses game textures.
 internal static class FloatingPainter
 {
@@ -72,15 +74,20 @@ internal static class FloatingPainter
     private const int HeaderHeight = 18;
     private const int ActionWidth = 206, ActionHeight = 42;
     private const int ColumnGap = 18, RowGap = 9;
-    internal static bool ShowsHeader(string heading, FloatingAppearance appearance) => !appearance.HideHeaders && !string.IsNullOrWhiteSpace(heading);
-    internal static Size LogicalSize(int columns, bool showHeader)
+    internal static FloatingHandle HandleFor(string heading, FloatingAppearance appearance, bool standalone = false)
     {
-        var last = ActionBounds(Math.Max(0, columns - 1), showHeader);
+        if (appearance.HideHeaders) return FloatingHandle.None;
+        if (!string.IsNullOrWhiteSpace(heading)) return FloatingHandle.Top;
+        return standalone ? FloatingHandle.Left : FloatingHandle.None;
+    }
+    internal static Size LogicalSize(int columns, FloatingHandle handle)
+    {
+        var last = ActionBounds(Math.Max(0, columns - 1), handle);
         return new(columns == 0 ? 0 : (int)last.Right + OuterPadding, (int)last.Bottom + OuterPadding);
     }
-    internal static RectangleF ActionBounds(int column, bool showHeader, int row = 0) =>
-        new(OuterPadding + column * (ActionWidth + ColumnGap),
-            OuterPadding + (showHeader ? HeaderHeight + OuterPadding : 0) + row * (ActionHeight + RowGap), ActionWidth, ActionHeight);
+    internal static RectangleF ActionBounds(int column, FloatingHandle handle, int row = 0) =>
+        new(OuterPadding + (handle == FloatingHandle.Left ? HeaderHeight : 0) + column * (ActionWidth + ColumnGap),
+            OuterPadding + (handle == FloatingHandle.Top ? HeaderHeight + OuterPadding : 0) + row * (ActionHeight + RowGap), ActionWidth, ActionHeight);
     internal static string ActionHint(ButtonMapping action)
     {
         string detail = action.DisabledReason ?? string.Join("\n", action.Targets.Select(t => t.Character + " · " + t.Key));
@@ -88,9 +95,9 @@ internal static class FloatingPainter
     }
     internal static Color ConflictColor(FloatingTheme theme) => FloatingThemes.Color(theme.Button).GetBrightness() > .5f
         ? System.Drawing.Color.FromArgb(170, 37, 48) : System.Drawing.Color.FromArgb(242, 122, 132);
-    internal static int ActionAt(int count, PointF point, bool showHeader)
+    internal static int ActionAt(int count, PointF point, FloatingHandle handle)
     {
-        for (int i = 0; i < count; i++) if (ActionBounds(i, showHeader).Contains(point)) return i;
+        for (int i = 0; i < count; i++) if (ActionBounds(i, handle).Contains(point)) return i;
         return -1;
     }
     internal static Color Mix(Color a, Color b, float amount) => System.Drawing.Color.FromArgb(
@@ -105,10 +112,10 @@ internal static class FloatingPainter
         path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); path.AddArc(r.X, r.Bottom - d, d, d, 90, 90); path.CloseFigure(); return path;
     }
     internal static GraphicsPath SurfaceOutline(RectangleF bounds, float scale = 1) => Shape(bounds, 9 * scale);
-    private static void DrawGrip(Graphics g, Color color, bool locked)
+    private static void DrawGrip(Graphics g, Color color, bool locked, float y)
     {
         using var pen = new Pen(color, 1.1f);
-        float x = OuterPadding + 3, y = OuterPadding + 3;
+        float x = OuterPadding + 3;
         if (locked)
         {
             g.DrawArc(pen, x + 1.5f, y, 6, 7, 180, 180);
@@ -122,11 +129,11 @@ internal static class FloatingPainter
         }
     }
     internal static void Draw(Graphics g, string heading, ButtonMapping[] actions, FloatingAppearance appearance,
-        bool busy = false, int pressed = -1, int hovered = -1, RectangleF[]? cells = null, Size? canvas = null)
+        bool busy = false, int pressed = -1, int hovered = -1, RectangleF[]? cells = null, Size? canvas = null, bool standalone = false)
     {
         if (actions.Length == 0 && canvas is null) return;
-        bool showHeader = ShowsHeader(heading, appearance);
-        var theme = appearance.Selected; var size = canvas ?? LogicalSize(actions.Length, showHeader);
+        var handle = HandleFor(heading, appearance, standalone);
+        var theme = appearance.Selected; var size = canvas ?? LogicalSize(actions.Length, handle);
         var bg = FloatingThemes.Color(theme.Bar); var fg = FloatingThemes.Color(theme.Text); var accent = FloatingThemes.Color(theme.Accent);
         var conflictColor = ConflictColor(theme);
         var mutedColor = theme.DetailText is null ? Mix(fg, bg, .24f) : FloatingThemes.Color(theme.DetailText);
@@ -139,15 +146,16 @@ internal static class FloatingPainter
         g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         using var shell = SurfaceOutline(new(.5f, .5f, size.Width - 1, size.Height - 1));
         g.FillPath(fill, shell); g.DrawPath(border, shell);
-        if (showHeader)
+        if (handle != FloatingHandle.None)
+            DrawGrip(g, mutedColor, appearance.Locked, handle == FloatingHandle.Left ? (size.Height - 12) / 2f : OuterPadding + 3);
+        if (handle == FloatingHandle.Top)
         {
-            DrawGrip(g, mutedColor, appearance.Locked);
             const int headingLeft = OuterPadding + HeaderHeight;
             g.DrawString(heading, headingFont, accentBrush, new RectangleF(headingLeft, OuterPadding, size.Width - headingLeft - OuterPadding, HeaderHeight), format);
         }
         for (int i = 0; i < actions.Length; i++)
         {
-            var r = cells?[i] ?? ActionBounds(i, showHeader); var action = actions[i];
+            var r = cells?[i] ?? ActionBounds(i, handle); var action = actions[i];
             bool disabled = action.DisabledReason is not null;
             var color = FloatingThemes.Color(theme.Button);
             if (disabled) color = Mix(color, conflictColor, .16f);

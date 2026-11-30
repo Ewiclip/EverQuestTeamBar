@@ -21,15 +21,15 @@ internal sealed partial class FloatingWorkspace
     private RectangleF[] GroupCells(Surface surface)
     {
         var rows = new int[surface.Group!.Columns];
-        bool header = FloatingPainter.ShowsHeader(surface.Heading, appearance);
-        return surface.Members.Select(m => FloatingPainter.ActionBounds(m.Column, header, rows[m.Column]++)).ToArray();
+        var handle = MovementHandle(surface);
+        return surface.Members.Select(m => FloatingPainter.ActionBounds(m.Column, handle, rows[m.Column]++)).ToArray();
     }
     private Size GroupCanvas(Surface surface)
     {
         var cells = GroupCells(surface);
-        bool header = FloatingPainter.ShowsHeader(surface.Heading, appearance);
-        var size = FloatingPainter.LogicalSize(surface.Group!.Columns, header);
-        size.Height = cells.Length == 0 ? (header ? 55 : 40) : (int)Math.Ceiling(cells.Max(c => c.Bottom)) + FloatingPainter.OuterPadding;
+        var handle = MovementHandle(surface);
+        var size = FloatingPainter.LogicalSize(surface.Group!.Columns, handle);
+        size.Height = cells.Length == 0 ? (handle == FloatingHandle.Top ? 55 : 40) : (int)Math.Ceiling(cells.Max(c => c.Bottom)) + FloatingPainter.OuterPadding;
         return size;
     }
 }

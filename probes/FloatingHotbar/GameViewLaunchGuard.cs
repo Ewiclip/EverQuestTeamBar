@@ -6,17 +6,45 @@ namespace TeamBar;
 
 // EQ clients sharing an installation also share its normal-window launch settings.
 // A client can save its last placement after its HWND has already disappeared.
-internal sealed class GameViewLaunchGuard(string journalPath, Func<int, long, bool> sessionAlive, string? allowedIni = null,
-    Action? validateInstallation = null)
+internal sealed class GameViewLaunchGuard(string journalPath, Func<int, long, bool> sessionAlive, bool installationScoped = false)
 {
     private sealed record Claim(string Ini, int Pid, long Started, GameViewLaunchPosition Position);
     private List<Claim>? claims;
     private readonly Dictionary<string, (DateTime Written, long Length)> stamps = new(StringComparer.OrdinalIgnoreCase);
     internal string? LastError { get; private set; }
-    internal static GameViewLaunchGuard Shared { get; } = new(
-        Path.Combine(InstalledAppData.DataDirectory, ScreenInstallation.RecoveryName("game-view-launch-recovery", ScreenInstallation.Current)),
-        ProcessStillRunning, ClientSessions.LaunchSettings,
-        ScreenInstallation.Same(ScreenInstallation.Current, ScreenInstallation.Original) ? null : () => ScreenInstallation.Validate(ScreenInstallation.Current));
+    private const string journalName = "game-view-launch-recovery";
+    private static readonly Dictionary<string, GameViewLaunchGuard> active = new(StringComparer.OrdinalIgnoreCase);
+    private static bool loadedJournals;
+
+    internal static GameViewLaunchGuard ForDirectory(string directory) =>
+        ForJournal(Path.Combine(InstalledAppData.DataDirectory, ScreenInstallation.RecoveryName(journalName, directory)));
+
+    private static GameViewLaunchGuard ForJournal(string path)
+    {
+        if (!active.TryGetValue(path, out var guard))
+            active.Add(path, guard = new GameViewLaunchGuard(path, ProcessStillRunning, installationScoped: true));
+        return guard;
+    }
+
+    internal static string? PollInstallations(bool force)
+    {
+        if (!loadedJournals)
+        {
+            try
+            {
+                foreach (var journal in ScreenInstallation.RecoveryFiles(InstalledAppData.DataDirectory, journalName)) ForJournal(journal);
+                loadedJournals = true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ex.Message; }
+        }
+        string? error = null;
+        foreach (var guard in active.Values)
+        {
+            guard.Poll(force);
+            error ??= guard.LastError;
+        }
+        return error;
+    }
 
     private static bool ProcessStillRunning(int pid, long started)
     {
@@ -33,7 +61,9 @@ internal sealed class GameViewLaunchGuard(string journalPath, Func<int, long, bo
     private bool Valid(Claim? c) => c?.Position is { } p && c.Pid > 0 && c.Started > 0 &&
         p.Width > 0 && p.Height > 0 && p.ParkedY < p.SafeY && Path.IsPathFullyQualified(c.Ini) &&
         string.Equals(Path.GetFileName(c.Ini), "eqclient.ini", StringComparison.OrdinalIgnoreCase) &&
-        (allowedIni is null || string.Equals(c.Ini, allowedIni, StringComparison.OrdinalIgnoreCase));
+        (!installationScoped || (EqIconInstallation.IsLocalPath(c.Ini) &&
+            string.Equals(Path.GetFileName(journalPath), ScreenInstallation.RecoveryName(journalName, Path.GetDirectoryName(c.Ini)!),
+                StringComparison.OrdinalIgnoreCase)));
 
     private List<Claim> Load()
     {
@@ -80,7 +110,6 @@ internal sealed class GameViewLaunchGuard(string journalPath, Func<int, long, bo
         {
             var all = Load();
             if (all.Count == 0) return;
-            validateInstallation?.Invoke();
             var finished = new HashSet<Claim>();
             foreach (var group in all.GroupBy(c => c.Ini, StringComparer.OrdinalIgnoreCase))
             {
@@ -90,6 +119,15 @@ internal sealed class GameViewLaunchGuard(string journalPath, Func<int, long, bo
                     var file = new FileInfo(group.Key);
                     var stamp = file.Exists ? (file.LastWriteTimeUtc, file.Length) : default;
                     if (!force && departed.Length == 0 && stamps.TryGetValue(group.Key, out var previous) && previous == stamp) continue;
+                    if (installationScoped)
+                    {
+                        // FileInfo.Exists also returns false when access was denied.
+                        // A temporarily inaccessible INI still needs its recovery claim.
+                        try { File.GetAttributes(group.Key); }
+                        catch (FileNotFoundException) { finished.UnionWith(departed); continue; }
+                        catch (DirectoryNotFoundException) { finished.UnionWith(departed); continue; }
+                        ScreenInstallation.Validate(file.DirectoryName!);
+                    }
                     EqLaunchPosition.Repair(group.Key, group.Select(c => c.Position).Distinct().ToArray());
                     stamps[group.Key] = stamp;
                     finished.UnionWith(departed);

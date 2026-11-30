@@ -66,13 +66,18 @@ internal sealed partial class SpellOverlayWindow
 
         var action = StandaloneButtons.Display(saved.Value, clients) with { Label = "" };
         var appearance = new FloatingAppearance();
-        using var plain = new D.Bitmap(224, 60); using var withArt = new D.Bitmap(224, 60);
-        using (var g = D.Graphics.FromImage(plain)) FloatingPainter.Draw(g, "", [action with { Icon = null }], appearance);
-        using (var g = D.Graphics.FromImage(withArt)) FloatingPainter.Draw(g, "", [action], appearance);
-        var bounds = FloatingPainter.ActionBounds(0, FloatingPainter.ShowsHeader("", appearance));
+        var handle = FloatingPainter.HandleFor("", appearance, standalone: true);
+        var size = FloatingPainter.LogicalSize(1, handle);
+        using var plain = new D.Bitmap(size.Width, size.Height); using var withArt = new D.Bitmap(size.Width, size.Height);
+        using (var g = D.Graphics.FromImage(plain)) FloatingPainter.Draw(g, "", [action with { Icon = null }], appearance, standalone: true);
+        using (var g = D.Graphics.FromImage(withArt)) FloatingPainter.Draw(g, "", [action], appearance, standalone: true);
+        var bounds = FloatingPainter.ActionBounds(0, handle);
+        var background = FloatingThemes.Color(appearance.Selected.Bar).ToArgb();
+        check(Enumerable.Range(4, (int)bounds.Left - 6).Any(px => Enumerable.Range(size.Height / 2 - 6, 12)
+            .Any(py => plain.GetPixel(px, py).ToArgb() != background)), "The left grip is visible beside an untitled standalone.");
         int x = (int)(bounds.Left + (bounds.Width - 24) / 2), y = (int)bounds.Top + ((int)bounds.Height - 24) / 2;
         check(Enumerable.Range(x, 24).Any(px => Enumerable.Range(y, 24).Any(py => plain.GetPixel(px, py) != withArt.GetPixel(px, py))),
-            "Nameless floating buttons and groups center the artwork inside the clickable button.");
+            "A nameless standalone centers the artwork inside the clickable button beside its movement handle.");
         return true;
     }
 }

@@ -135,7 +135,8 @@ internal sealed partial class GameViewSession : IDisposable
             if (GameViewWindows.Available((nint)c.Window, c.ProcessId))
                 homes[i] = new((nint)c.Window, c.ProcessId, c.StartedUtcTicks,
                     c.IdentifiedCharacterName ?? (string.IsNullOrWhiteSpace(layout.Characters[i]) ? $"EQ window {c.ProcessId}" : layout.Characters[i]),
-                    ScreenInstallation.Same(ScreenInstallation.Current, ScreenInstallation.Original));
+                    current.Installation is { Channel: "Live" } installation &&
+                    ScreenInstallation.Same(installation.Directory, ScreenInstallation.Original));
         }
         Configure(layout, slots, homes, background);
     }
@@ -411,7 +412,9 @@ internal sealed partial class GameViewSession : IDisposable
 
     private GameViewTile OpenPreview(Client client, Plan view, int slot, Size reference)
     {
-        string? hint = view.FixedMatching ? $"Click to interact with {client.Name} in this slot." : null;
+        string? hint = view.FixedMatching ? client.SupportsPreviewInput
+            ? $"Click to interact with {client.Name} in this slot."
+            : $"Use the master slot or this slot's native resolution to interact with {client.Name}." : null;
         bool nativeSlot = !view.Layout.MatchMasterResolution;
         var tile = new GameViewTile(this, client.Handle, client.Pid, client.Name, nativeSlot, hint);
         try { tile.Open(view.Slots[slot], reference); return tile; }

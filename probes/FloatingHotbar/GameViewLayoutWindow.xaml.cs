@@ -5,9 +5,7 @@ namespace TeamBar;
 
 public partial class GameViewLayoutWindow : W.Window
 {
-    public static string FixedPreviewClickHint => ScreenInstallation.Same(ScreenInstallation.Current, ScreenInstallation.Original)
-        ? "A single left or right click goes to the game in that preview. The pointer may move briefly. Use the master slot to drag."
-        : "For this EQ folder, use the master slot for clicks or turn off resolution matching to play directly in each slot.";
+    public static string FixedPreviewClickHint => "Use the master slot to drag. Where preview input is available, a single click goes to the game and the pointer may move briefly. For direct input in each slot, turn off resolution matching.";
 
     private sealed record ArrangementChoice(GameViewKind Kind, string Label)
     {

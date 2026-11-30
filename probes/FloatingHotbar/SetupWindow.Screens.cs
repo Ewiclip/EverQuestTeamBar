@@ -12,33 +12,39 @@ public partial class SetupWindow
     private string? fixedSlotOffer;
     private readonly Func<GameSession, bool> requiresWindowedMode;
 
-    private void ShowScreenFolder(string selected)
+    private void RefreshScreenFolder(GameSession[]? snapshot = null)
     {
-        ScreenFolderPath.Text = selected;
-        var notices = new List<string>();
-        try { ScreenInstallation.Validate(selected); }
-        catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException)
-        { notices.Add(error.Message); }
-        if (!ScreenInstallation.Same(ScreenInstallation.Current, selected))
-            notices.Add("Exit Team Bar from the tray and reopen it to use this folder for layouts.");
-        if (!ScreenInstallation.Same(ScreenInstallation.Original, selected))
-            notices.Add($"Assign numbered windows to layout slots. Hotkeys, spell input and memory-based features require {ScreenInstallation.Original}.");
-        ScreenFolderNotice.Text = string.Join(" ", notices);
-        ScreenFolderNotice.Visibility = notices.Count == 0 ? W.Visibility.Collapsed : W.Visibility.Visible;
+        if (!ScreensView.IsVisible) return;
+        var running = review ? [] : ClientSessions.RunningInstallations(snapshot ?? layoutWindows());
+        bool offline = running.Length == 0;
+        ChooseEqShortcut.Visibility = offline ? W.Visibility.Visible : W.Visibility.Collapsed;
+        ChooseEqShortcut.IsEnabled = !review && settingsStore is LocalUserSettingsStore;
+        ScreenFolderPath.Text = offline ? "Waiting for EverQuest Live" : string.Join(Environment.NewLine,
+            running.OrderBy(i => i.Directory, StringComparer.OrdinalIgnoreCase)
+                .Select(i => $"{i.Channel} · {i.Directory}"));
+        var files = offline && !review ? EqDesktopShortcuts.Offline(settings) : null;
+        ScreenFolderNotice.Text = files is null ? "" : $"Offline files · {files.Channel} · {files.Directory}";
+        ScreenFolderNotice.Visibility = files is null ? W.Visibility.Collapsed : W.Visibility.Visible;
     }
 
-    private void ChooseScreenFolder_Click(object sender, W.RoutedEventArgs e)
+    private void ChooseEqShortcut_Click(object sender, W.RoutedEventArgs e)
     {
         if (review || settingsStore is not LocalUserSettingsStore localStore) return;
         try
         {
-            var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Choose your EverQuest Live folder" };
-            if (Directory.Exists(ScreenFolderPath.Text)) dialog.InitialDirectory = ScreenFolderPath.Text;
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Choose your EverQuest Live desktop shortcut",
+                Filter = "Windows shortcuts (*.lnk)|*.lnk",
+                InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                DereferenceLinks = false,
+                CheckFileExists = true
+            };
             if (dialog.ShowDialog(this) != true) return;
-            var folder = ScreenInstallation.Normalize(dialog.FolderName);
-            localStore.SaveScreenDirectory(folder);
+            localStore.SaveEqShortcut(dialog.FileName);
             settings = localStore.Load();
-            ShowScreenFolder(folder);
+            RefreshScreenFolder();
+            EqIconArtwork.RefreshDirectory();
             ScreenFeedback("");
         }
         catch (Exception error) { ScreenFeedback(error.Message, error: true); }
@@ -62,9 +68,7 @@ public partial class SetupWindow
         screensHost = null;
         SetScreenWindowedWarning("");
         if (!ScreensView.IsVisible) return;
-        ChooseScreenFolder.IsEnabled = !review && settingsStore is LocalUserSettingsStore;
-        string? saved = settings.ScreenGameDirectory;
-        ShowScreenFolder(EqIconInstallation.IsLocalPath(saved) ? saved! : ScreenInstallation.Current);
+        RefreshScreenFolder();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DisplaysChanged;
         screensHost = review ? null : TeamBarApplication.Current;
         if (screensHost is not null) screensHost.GameViewChanged += ScreenLayoutStateChanged;

@@ -13,16 +13,16 @@ internal sealed class CollectorBuild
     internal static readonly CollectorBuild Live = new("Live", MemoryReader.LiveExecutablePath, Identity.BuildHash,
         Identity.LiveLayout, CollectorCapability.Identity | CollectorCapability.Inventory | CollectorCapability.Recipes
             | CollectorCapability.Inspection | CollectorCapability.Target | CollectorCapability.TargetBuffs | CollectorCapability.AdvancedLoot);
-    // Exact 2d97... identity verified from static code and repeated, bounded
-    // observations from a level 130 Berserker. Passive surfaces have separate layouts;
-    // targets, effects and advanced loot remain disabled pending validation.
+    // Historical format for saved captures and offline decoder fixtures only.
     internal static readonly CollectorBuild Beta = new("Beta", @"C:\Everquest-Beta\eqgame.exe", BetaBuildHash,
         new(0xf351d8, 0xf37a78, 0xfb6530, 0x5e4, 0x2890, 0x135, 0xb4, 0x2fe8, 0x2f58, 0x2f50, 0xfbc, 0x17cc, 0x17e8),
-        CollectorCapability.Identity | CollectorCapability.Recipes | CollectorCapability.Inventory | CollectorCapability.Inspection);
+        CollectorCapability.None);
 
     internal string Channel { get; }
     internal string ExecutablePath { get; }
     internal string InstallationPath => Path.GetDirectoryName(ExecutablePath)!;
+    internal bool RosterOnlyInstallation =>
+        !MemoryReader.MatchesExecutablePath(ExecutablePath, Live.ExecutablePath);
     internal string BuildSha256 { get; }
     private readonly IdentityLayout identityLayout;
     internal bool UsesResolvedIdentity { get; private init; }
@@ -35,23 +35,46 @@ internal sealed class CollectorBuild
     internal bool Supports(CollectorCapability capability) => capability != CollectorCapability.None && (Capabilities & capability) == capability;
     internal void Require(CollectorCapability capability)
     {
-        if (!Supports(capability)) throw new InvalidDataException($"{Channel} {capability} collection is not validated for this build. Nothing was read.");
+        if (!Supports(capability))
+            throw new InvalidDataException(RosterOnlyInstallation ? $"{Channel} character detection is available for this installation. Data capture requires a supported installation."
+                : $"{Channel} {capability} collection is not validated for this build. Nothing was read.");
     }
     internal static CollectorBuild ForPath(string path)
     {
         if (MemoryReader.MatchesExecutablePath(path, Live.ExecutablePath)) return Live;
-        if (MemoryReader.MatchesExecutablePath(path, Beta.ExecutablePath)) return Beta;
         throw new InvalidDataException("This installation has no registered passive collector build.");
     }
+#if TEAMBAR_APPLICATION
+    internal static CollectorBuild ForInstallation(TeamBar.EqInstallation installation)
+    {
+        if (installation.Channel != "Live") throw new InvalidDataException("Data collection requires EverQuest Live.");
+        if (MemoryReader.MatchesExecutablePath(Live.ExecutablePath, installation.Executable)) return Live;
+        // Individual capture readers and their resource files still use the registered installations.
+        return new("Live", installation.Executable, Live.BuildSha256, Live.identityLayout, CollectorCapability.Identity);
+    }
+#endif
     internal static CollectorBuild ForClient(DetectedClient client)
     {
-        var build = client.ClientChannel switch { "Live" => Live, "Beta" => Beta, _ => null };
-        if (build == Live && !client.UserAssigned && client.BuildSha256 != Live.BuildSha256)
+        if (client.ClientChannel != "Live" || client.UserAssigned)
+            throw new InvalidDataException("This client has no validated passive collector identity. Refresh the character list.");
+        var build = Live;
+#if TEAMBAR_APPLICATION
+        if (client.ExecutablePath is { } path)
         {
-            var resolved = IdentityResolver.FileLayout(Live.ExecutablePath);
-            if (client.BuildSha256 == resolved.Hash) build = ResolvedLive(resolved);
+            var installation = TeamBar.EqInstallationDiscovery.FromExecutable(path);
+            if (installation.Channel != client.ClientChannel)
+                throw new InvalidDataException("The installation channel changed. Refresh the character list.");
+            build = ForInstallation(installation);
         }
-        if (build is null || client.BuildSha256 != build.BuildSha256 || client.UserAssigned)
+#endif
+        if (client.BuildSha256 != build.BuildSha256)
+        {
+            var resolved = IdentityResolver.FileLayout(build.ExecutablePath);
+            if (client.BuildSha256 == resolved.Hash)
+                build = build == Live ? ResolvedLive(resolved) : new("Live", build.ExecutablePath, resolved.Hash,
+                    Live.identityLayout, CollectorCapability.Identity) { UsesResolvedIdentity = true };
+        }
+        if (client.BuildSha256 != build.BuildSha256)
             throw new InvalidDataException("This client has no validated passive collector identity. Refresh the character list.");
         return build;
     }

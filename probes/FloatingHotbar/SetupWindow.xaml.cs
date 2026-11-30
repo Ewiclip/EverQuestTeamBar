@@ -35,10 +35,8 @@ public partial class SetupWindow : W.Window
     {
         profilePath = Path.GetFullPath(profile); controllerPath = Path.GetFullPath(controller);
         discover = discovery ?? ScanClients; review = reviewOnly;
-        inputWindows = windowProvider ?? ClientSessions.ListWindows;
-        bool layoutUsesInputFolder = windowProvider is not null || ScreenInstallation.Same(ScreenInstallation.Current, ScreenInstallation.Original);
-        layoutWindows = layoutUsesInputFolder ? inputWindows : ClientSessions.ListScreenWindows;
-        layoutRoster = layoutUsesInputFolder ? discover : () => new Discovery([], []);
+        layoutWindows = windowProvider is null ? ClientSessions.ListWindows : () => ClientSessions.LiveWindows(windowProvider());
+        layoutRoster = discover;
         this.requiresWindowedMode = requiresWindowedMode ?? (session =>
             GameViewWindows.SameOwner((nint)session.Window, session.ProcessId) &&
             GameViewPlacements.RequiresWindowedMode((nint)session.Window));
@@ -149,8 +147,9 @@ public partial class SetupWindow : W.Window
         {
             var scan = await Task.Run(discover); if (closed) return;
             if (!review && !GameDataAccess.IsEnabled(MemoryFeature.ScreenDetection)) scan = new(scan.Clients.Where(c => c.UserAssigned).ToArray(), []);
-            if (background && (applying || (scan.Clients.Length == clients.Count &&
+            if (background && (applying || (scan.Clients.Length == clients.Count && scan.Errors.SequenceEqual(lastScanErrors) &&
                 scan.Clients.All(f => clients.Any(c => c.Client.UserAssigned == f.UserAssigned && Identity.Same(c.Client, f)))))) return;
+            lastScanErrors = scan.Errors;
             updateControls = true;
             RememberClientSelections();
             // A character keeps its selection across logout, missing scans and a new process.
@@ -162,7 +161,7 @@ public partial class SetupWindow : W.Window
             }
             if (ScreensView.IsVisible) RefreshScreenWindowedWarning();
             NoClients.Visibility = clients.Count == 0 ? W.Visibility.Visible : W.Visibility.Collapsed;
-            Status(scan.Errors.Length > 0 ? string.Join(" ", scan.Errors) + " You can assign windows yourself."
+            Status(scan.Errors.Length > 0 ? string.Join(" ", scan.Errors.Distinct())
                 : scan.Clients.Any(c => c.UserAssigned) ? "Using your assignments. Assign again before clicking after character or persona switches."
                 : "Edits save automatically. Connect hot keys when you want to show your floating buttons.", scan.Errors.Length > 0);
             LoadButton();
@@ -173,7 +172,7 @@ public partial class SetupWindow : W.Window
     }
     private void RememberClientSelections()
     {
-        foreach (var group in clients.GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase))
+        foreach (var group in clients.Where(c => c.CanConnect).GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase))
             clientSelections[group.Key] = group.All(c => c.Included);
     }
     private void ValidateDraft(TeamDefinition current, ClientBinding[] bindings)

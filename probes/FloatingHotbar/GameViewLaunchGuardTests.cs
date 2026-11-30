@@ -70,5 +70,32 @@ internal static class GameViewLaunchGuardTests
         guard.Poll(force: true);
         check(File.ReadAllText(ini) == Settings(right.X, right.SafeY, "last game closed") && !File.Exists(journal),
             "The last game closing leaves a reachable launch position and clears the completed recovery journal.");
+
+        File.WriteAllText(Path.Combine(install, "LaunchPad.ini"), "[Settings]\nid=eq\nappName=EverQuest\n");
+        string secondInstall = Directory.CreateDirectory(Path.Combine(directory, "other game")).FullName;
+        File.Copy(Path.Combine(install, "LaunchPad.ini"), Path.Combine(secondInstall, "LaunchPad.ini"));
+        File.WriteAllBytes(Path.Combine(secondInstall, "eqgame.exe"), []);
+        string secondIni = Path.Combine(secondInstall, "eqclient.ini");
+        string firstJournal = Path.Combine(directory, ScreenInstallation.RecoveryName("game-view-launch-recovery", install));
+        string secondJournal = Path.Combine(directory, ScreenInstallation.RecoveryName("game-view-launch-recovery", secondInstall));
+        var firstGuard = new GameViewLaunchGuard(firstJournal, (_, _) => false, installationScoped: true);
+        var secondGuard = new GameViewLaunchGuard(secondJournal, (_, _) => false, installationScoped: true);
+        firstGuard.Record(ini, firstPid, firstStart, left);
+        secondGuard.Record(secondIni, secondPid, secondStart, left with { SafeY = 20 });
+        bool otherFolderRejected = false;
+        try { firstGuard.Record(secondIni, secondPid, secondStart, left); }
+        catch (InvalidDataException) { otherFolderRejected = true; }
+        check(otherFolderRejected, "Launch recovery rejects another running installation's INI even for an identical parked slot.");
+        File.WriteAllText(Path.Combine(directory, "game-view-launch-recovery-backup.json"), "untouched");
+        check(ScreenInstallation.RecoveryFiles(directory, "game-view-launch-recovery").ToHashSet(StringComparer.OrdinalIgnoreCase)
+            .SetEquals([firstJournal, secondJournal]), "Restart locates both installation journals and skips backup files.");
+        File.WriteAllText(ini, Settings(left.X, left.ParkedY));
+        File.WriteAllText(secondIni, Settings(left.X, left.ParkedY));
+        firstGuard.Poll(force: true);
+        check(File.ReadAllText(ini) == Settings(left.X, left.SafeY) && File.ReadAllText(secondIni) == Settings(left.X, left.ParkedY),
+            "Restoring the first installation leaves the second installation's launch settings alone.");
+        secondGuard.Poll(force: true);
+        check(File.ReadAllText(secondIni) == Settings(left.X, 20) && !File.Exists(firstJournal) && !File.Exists(secondJournal),
+            "The second installation recovers its own saved position and removes only its own completed journal.");
     }
 }

@@ -20,7 +20,7 @@ internal sealed partial class AppInputSession : IDisposable
     {
         identityFeature = live.IdentityFeature;
         VerifyRecoveryClient = expected => ClientSessions.Verify(expected, identityFeature);
-        DiscoverRecoveryClients = () => Identity.Discover(feature: identityFeature);
+        DiscoverRecoveryClients = () => Identity.Discover(feature: identityFeature).ForNativeInput();
         Profile = Path.GetFullPath(profile);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(log))!);
         journal = new(new FileStream(log, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { AutoFlush = true };

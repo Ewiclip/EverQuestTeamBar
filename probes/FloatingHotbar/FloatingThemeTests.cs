@@ -36,11 +36,11 @@ internal static class FloatingThemeTests
         foreach (bool hide in new[] { false, true })
         {
             var look = new FloatingAppearance { HideHeaders = hide };
-            bool header = FloatingPainter.ShowsHeader("Named bar", look);
+            var header = FloatingPainter.HandleFor("Named bar", look);
             var size = FloatingPainter.LogicalSize(2, header);
             var firstAction = FloatingPainter.ActionBounds(0, header);
             var action = FloatingPainter.ActionBounds(1, header);
-            Check(!FloatingPainter.ShowsHeader("", look) && firstAction.Left == 3 && firstAction.Top == (header ? 24 : 3) &&
+            Check(FloatingPainter.HandleFor("", look) == FloatingHandle.None && firstAction.Left == 3 && firstAction.Top == (header == FloatingHandle.Top ? 24 : 3) &&
                 size.Width - action.Right == 3 && size.Height - action.Bottom == 3 && action.Width == 206 && action.Height == 42 &&
                 action.Left - firstAction.Right == 18, "Floating buttons retain their size and gutter with three-pixel outer edges and room for the optional title.");
             Check(FloatingPainter.ActionAt(2, new(2, 30), header) == -1 && FloatingPainter.ActionAt(2, new(220, 30), header) == -1 &&
@@ -48,13 +48,20 @@ internal static class FloatingThemeTests
             Check(FloatingPainter.ActionAt(2, new(250, 30), header) == 1 && FloatingPainter.ActionAt(2, new(40, firstAction.Top + 1), header) == 0,
                 "Painted button and hit region disagree.");
             Check(FloatingPainter.ActionAt(1, new(40, 12), header) == (hide ? 0 : -1), "Hidden header leaves a stale hit region.");
+            var side = FloatingPainter.HandleFor(" ", look, standalone: true);
+            var face = FloatingPainter.ActionBounds(0, side);
+            Check(side == (hide ? FloatingHandle.None : FloatingHandle.Left) && face.Left == (hide ? 3 : 21) && face.Top == 3
+                && face.Size == firstAction.Size && FloatingPainter.LogicalSize(1, side).Width == face.Right + 3
+                && FloatingPainter.ActionAt(1, new(10, 24), side) == (hide ? 0 : -1)
+                && FloatingPainter.ActionAt(1, new(face.Left, 24), side) == 0,
+                "An untitled standalone reserves only its visible left grip and keeps the full button face clickable.");
         }
         foreach (var preset in FloatingThemes.Presets)
         {
             using var image = FloatingPainter.Preview(new() { ThemeId = preset.Id });
             Check(image.Width == 1440, "Preset failed to render.");
             var look = new FloatingAppearance { ThemeId = preset.Id };
-            var size = FloatingPainter.LogicalSize(1, FloatingPainter.ShowsHeader("BUTTON", look));
+            var size = FloatingPainter.LogicalSize(1, FloatingPainter.HandleFor("BUTTON", look));
             using var surface = new System.Drawing.Bitmap(size.Width, size.Height);
             using (var graphics = System.Drawing.Graphics.FromImage(surface))
             {

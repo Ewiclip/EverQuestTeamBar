@@ -25,6 +25,8 @@ internal sealed record UserSettings
     public string? IconGameDirectory { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ScreenGameDirectory { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EqShortcut { get; init; }
 
 
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
@@ -85,6 +87,11 @@ internal sealed class LocalUserSettingsStore(string path) : IUserSettingsStore
     public void SaveSpellBarData(bool enabled) => Update(latest => latest with { EnableSpellBarData = enabled });
     public void SaveDataCollection(bool enabled) => Update(latest => latest with { EnableDataCollection = enabled });
     internal void SaveIconDirectory(string directory) => Update(latest => latest with { IconGameDirectory = directory });
+    internal void SaveEqShortcut(string path)
+    {
+        EqDesktopShortcuts.FromShortcut(path);
+        Update(latest => latest with { EqShortcut = Path.GetFullPath(path) });
+    }
     internal void SaveScreenDirectory(string directory) => Update(latest => latest with { ScreenGameDirectory = ScreenInstallation.Validate(directory) });
 
 

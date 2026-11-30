@@ -14,21 +14,23 @@ internal sealed partial class GameViewPlacements
         bool RefreshOnRestore = false, bool RestoreDefaultRegion = false, bool AddedCaption = false,
         bool ChangedPopup = false, bool OffscreenCaption = false, bool PinnedByLayout = false,
         bool SuppressedFrameRendering = false, bool NativeEqFullscreen = false, Rectangle? ParkedNormal = null,
-        bool OwnsFittedMaximum = false, NativeSlotClip? SlotClip = null);
+        bool OwnsFittedMaximum = false, NativeSlotClip? SlotClip = null, string? InstallationDirectory = null);
     private sealed record SavedState(uint Flags, uint Show, Point Min, Point Max);
     private sealed record SavedFrame(uint Styles, uint ExtendedStyles);
     private readonly List<Entry> entries = [];
     private readonly bool persist;
+    private const string journalName = "game-view-recovery";
+    private readonly string? recoveredJournal;
 #if !TEAMBAR_PUBLIC_RELEASE
     internal static string? EditorFixtureDirectory { get; set; }
-    private static string Journal => EditorFixtureDirectory is { } fixture ? Path.Combine(fixture, "game-view-recovery.json") : InstallationJournal;
+    private static string JournalDirectory => EditorFixtureDirectory ?? InstalledAppData.DataDirectory;
 #else
-    private static string Journal => InstallationJournal;
+    private static string JournalDirectory => InstalledAppData.DataDirectory;
 #endif
-    private static string InstallationJournal => Path.Combine(InstalledAppData.DataDirectory,
-        ScreenInstallation.RecoveryName("game-view-recovery", ScreenInstallation.Current));
+    private string Journal => recoveredJournal ?? Path.Combine(JournalDirectory, journalName + ".json");
 
     internal GameViewPlacements(bool persist) => this.persist = persist;
+    private GameViewPlacements(string journal) : this(true) => recoveredJournal = journal;
 
     internal static bool RequiresWindowedMode(nint window) =>
         ClientSessions.IsEverQuestWindow(window) && (ReadStyle(window, styleIndex) & caption) != caption;
@@ -105,13 +107,22 @@ internal sealed partial class GameViewPlacements
         if ((frame.Styles & caption) != caption && ClientSessions.IsEverQuestWindow(h))
             throw new GameViewWindowedModeException([character]);
         using var process = Process.GetProcessById(pid);
+        string? directory = null;
+        if (persist)
+        {
+            var current = ClientSessions.ReadScreenWindow(pid);
+            if (current.Installation is not { Channel: "Live" } installation ||
+                current.Window != h || current.StartedUtcTicks != process.StartTime.ToUniversalTime().Ticks)
+                throw new InvalidOperationException("The EQ window changed before its placement could be saved.");
+            directory = installation.Directory;
+        }
         var screen = Screen.FromRectangle(target);
         // Normal placements for tool windows already use physical screen coordinates.
         var offset = WorkOffset(h, screen);
         if (!HasDefaultRegion(h, pid, ReadRegion(h)))
             throw new InvalidOperationException($"{character}'s window shape changed before the layout was applied.");
-        if (persist && saved.Show != 3 && (frame.Styles & caption) == caption &&
-            GameViewLaunchGuard.Shared.TryFind(ClientSessions.LaunchSettings, original, client.Size, out int safeTop))
+        if (directory is not null && saved.Show != 3 && (frame.Styles & caption) == caption &&
+            GameViewLaunchGuard.ForDirectory(directory).TryFind(Path.Combine(directory, "eqclient.ini"), original, client.Size, out int safeTop))
         {
             (original, normal) = ReachableRestoreBounds(original, normal, client, safeTop, Screen.AllScreens.Select(s => s.Bounds));
         }
@@ -119,7 +130,7 @@ internal sealed partial class GameViewPlacements
         // New layouts move the native frame. Older journals can still own a style, clip or DWM override.
         var entry = new Entry(pid, process.StartTime.ToUniversalTime().Ticks, h.ToInt64(), original, target,
             placement, offset, state, Positioning: true, Frame: frame, OriginalClientSize: client.Size,
-            RetainedFrame: true, RestoreDefaultRegion: false);
+            RetainedFrame: true, RestoreDefaultRegion: false, InstallationDirectory: directory);
         return entry;
     }
 
@@ -518,7 +529,18 @@ internal sealed partial class GameViewPlacements
 
     internal static void RecoverPending()
     {
-        if (!File.Exists(Journal)) return;
+        Exception? failure = null;
+        foreach (string file in ScreenInstallation.RecoveryFiles(JournalDirectory, journalName).ToArray())
+        {
+            try { new GameViewPlacements(file).RecoverJournal(); }
+            catch (Exception error) when (error is IOException or InvalidDataException or JsonException or
+                InvalidOperationException or UnauthorizedAccessException) { failure ??= error; }
+        }
+        if (failure is not null) throw new InvalidOperationException($"Could not recover a saved window layout. {failure.Message}", failure);
+    }
+
+    private void RecoverJournal()
+    {
         Entry[] saved;
         using (var stream = File.OpenRead(Journal))
         {
@@ -529,9 +551,8 @@ internal sealed partial class GameViewPlacements
         if (saved.Any(e => e is null || e.OriginalPlacement is null || e.Window == 0 || e.Pid <= 0
             || e.Original.Width <= 0 || e.Original.Height <= 0 || e.Parked.Width <= 0 || e.Parked.Height <= 0))
             throw new InvalidDataException("The layout recovery file contains an invalid game window.");
-        var recovery = new GameViewPlacements(true);
-        recovery.entries.AddRange(saved);
-        recovery.Restore();
+        entries.AddRange(saved);
+        Restore();
     }
 
     internal void Restore()
@@ -561,7 +582,13 @@ internal sealed partial class GameViewPlacements
         if (persist)
         {
             var actual = ClientSessions.ReadScreenWindow(entry.Pid);
-            if (actual.Window != entry.Window || actual.StartedUtcTicks != entry.Started) return;
+            if (actual.Window != entry.Window || actual.StartedUtcTicks != entry.Started ||
+                actual.Installation is not { Channel: "Live" } installation) return;
+            // Older entries identify their installation via the journal filename.
+            if (entry.InstallationDirectory is { } directory
+                ? !ScreenInstallation.Same(directory, installation.Directory)
+                : !Path.GetFileName(Journal).Equals(ScreenInstallation.RecoveryName(journalName, installation.Directory), StringComparison.OrdinalIgnoreCase))
+                return;
         }
         if (entry.SlotClip is not null)
         {

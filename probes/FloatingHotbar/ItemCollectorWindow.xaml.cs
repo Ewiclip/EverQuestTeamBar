@@ -10,6 +10,9 @@ public partial class ItemCollectorWindow : W.Window
     private InventoryCapture? baseline, current;
     private CollectionRow[] rows = [];
     private bool busy, closed, paused, initialized, loadingClients, review;
+    private bool checkingWindows, preservingClient;
+    private GameViewWindow[]? lastWindows;
+    private long nextRosterRetry;
     private int generation;
     private string? currentFingerprint;
     private RecipeSnapshot? recipeSnapshot;
@@ -25,7 +28,7 @@ public partial class ItemCollectorWindow : W.Window
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException) { }
         ThemePalette.Apply(Resources, theme);
         initialized = true;
-        timer.Tick += async (_, _) => await ReadNow();
+        timer.Tick += async (_, _) => { await WatchWindows(); await ReadNow(); };
         targetTimer.Tick += async (_, _) => await ReadTargetNow();
         Loaded += async (_, _) => await InitializeRuntime();
         Closed += (_, _) => { closed = true; generation++; timer.Stop(); targetTimer.Stop(); CloseContributions(); };
@@ -57,33 +60,59 @@ public partial class ItemCollectorWindow : W.Window
     }
     private void Status(string value, bool error = false)
     { StatusText.Text = value; StatusText.SetResourceReference(C.TextBlock.ForegroundProperty, error ? "Error" : "Muted"); }
-    private async Task Discover()
+    private async Task WatchWindows()
     {
-        if (loadingClients || closed || !DataCollectionAccess.CanCollect) return;
-        loadingClients = true; RefreshControl.IsEnabled = false;
+        if (closed || paused || review || loadingClients || checkingWindows || ClientChoice.IsDropDownOpen || !DataCollectionAccess.CanCollect) return;
+        checkingWindows = true;
         try
         {
-            var previous = ClientChoice.SelectedItem as DetectedClient;
+            var windows = await Task.Run(() => ClientSessions.ListWindows().Select(GameViewWindow.From).OrderBy(w => w.ProcessId).ToArray());
+            if (closed || paused || loadingClients || ClientChoice.IsDropDownOpen || !DataCollectionAccess.CanCollect) return;
+            bool changed = lastWindows is null || !lastWindows.SequenceEqual(windows);
+            bool waiting = windows.Any(w => !ClientChoice.Items.OfType<DetectedClient>().Any(w.Matches));
+            if ((changed || waiting && Environment.TickCount64 >= nextRosterRetry) && await Discover(background: true))
+            {
+                lastWindows = windows;
+                nextRosterRetry = Environment.TickCount64 + 5000;
+            }
+        }
+        catch (Exception error) { if (!closed && DataCollectionAccess.CanCollect) ShowDiscoveryErrors([error.Message]); }
+        finally { checkingWindows = false; }
+    }
+    private async Task<bool> Discover(bool background = false)
+    {
+        if (loadingClients || closed || !DataCollectionAccess.CanCollect) return false;
+        loadingClients = true;
+        if (!background) RefreshControl.IsEnabled = false;
+        try
+        {
             var scan = await Task.Run(() => DataCollectionAccess.Read(() => CollectorIdentity.Discover()));
-            if (closed || !DataCollectionAccess.CanCollect) return;
-            ApplyDiscovery(scan, previous);
+            if (closed || !DataCollectionAccess.CanCollect || background && (paused || ClientChoice.IsDropDownOpen)) return false;
+            ApplyDiscovery(scan, ClientChoice.SelectedItem as DetectedClient);
         }
         catch (Exception error)
         {
             if (!closed) { ShowDiscoveryErrors([error.Message]); Status(error.Message, true); }
+            return false;
         }
-        finally { loadingClients = false; if (!closed) RefreshControl.IsEnabled = true; }
-        await Task.WhenAll(ReadNow(), ReadTargetNow());
+        finally { loadingClients = false; if (!closed && !background) RefreshControl.IsEnabled = true; }
+        if (!background) await Task.WhenAll(ReadNow(), ReadTargetNow());
+        return true;
     }
     private void ApplyDiscovery(Discovery scan, DetectedClient? previous)
     {
-        ClientChoice.ItemsSource = scan.Clients;
-        ClientChoice.SelectedItem = scan.Clients.FirstOrDefault(c => previous is not null && Identity.Same(previous, c))
-            ?? scan.Clients.FirstOrDefault();
-        // Keep discovery failures independent of the selected client's status:
-        // successful Live polling must not erase an unavailable Beta explanation.
+        if (ClientChoice.ItemsSource is not DetectedClient[] currentClients || !currentClients.SequenceEqual(scan.Clients))
+        {
+            var next = scan.Clients.FirstOrDefault(c => previous is not null && Identity.Same(previous, c)) ?? scan.Clients.FirstOrDefault();
+            // Replacing the ComboBox source briefly clears its selection. A different game
+            // opening or closing must not clear this character's accumulated observations.
+            preservingClient = next is not null && ClientChoice.SelectedItem is DetectedClient selected && Identity.Same(selected, next);
+            try { ClientChoice.ItemsSource = scan.Clients; ClientChoice.SelectedItem = next; }
+            finally { preservingClient = false; }
+        }
+        // Keep a discovery error visible while other characters are being polled.
         ShowDiscoveryErrors(scan.Errors);
-        if (scan.Clients.Length == 0) Status(scan.Errors.FirstOrDefault() ?? "No supported clients found. Enter the game, then refresh.", true);
+        if (scan.Clients.Length == 0) Status(scan.Errors.FirstOrDefault() ?? "No supported clients found. Waiting for a character to enter the game.", scan.Errors.Length > 0);
     }
     private void ShowDiscoveryErrors(string[] errors)
     {
@@ -227,7 +256,7 @@ public partial class ItemCollectorWindow : W.Window
     private void Filter_Changed(object sender, W.RoutedEventArgs e) => Filter();
     private async void Client_Changed(object sender, C.SelectionChangedEventArgs e)
     {
-        if (!initialized) return;
+        if (!initialized || preservingClient) return;
         generation++; baseline = current = null; currentFingerprint = null; rows = []; Filter();
         recipeSnapshot = null; recipeFingerprint = null; FilterRecipes();
         history = new(); inspectionCapture = null; lootCapture = null;

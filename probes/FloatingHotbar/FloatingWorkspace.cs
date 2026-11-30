@@ -284,17 +284,18 @@ internal sealed partial class FloatingWorkspace : Form
     }
     private Surface? At(Point screen) => surfaces.LastOrDefault(s => s.Visible && s.Bounds.Contains(screen));
     private float SurfaceScale(Surface surface) => scale * (float)(surface.Group?.Scale ?? 1);
+    private FloatingHandle MovementHandle(Surface surface) => FloatingPainter.HandleFor(surface.Heading, appearance, standalone: surface.Condition is not null);
     private PointF Local(Surface surface, Point screen) => new((screen.X - surface.Bounds.X) / SurfaceScale(surface), (screen.Y - surface.Bounds.Y) / SurfaceScale(surface));
     private int ActionAt(Surface surface, PointF point)
     {
-        if (surface.Group is null) return FloatingPainter.ActionAt(surface.Actions.Length, point, FloatingPainter.ShowsHeader(surface.Heading, appearance));
+        if (surface.Group is null) return FloatingPainter.ActionAt(surface.Actions.Length, point, MovementHandle(surface));
         var cells = GroupCells(surface);
         for (int i = 0; i < cells.Length; i++) if (cells[i].Contains(point)) return i;
         return -1;
     }
     private Size SurfaceSize(Surface surface)
     {
-        var size = surface.Group is null ? FloatingPainter.LogicalSize(surface.Actions.Length, FloatingPainter.ShowsHeader(surface.Heading, appearance)) : GroupCanvas(surface);
+        var size = surface.Group is null ? FloatingPainter.LogicalSize(surface.Actions.Length, MovementHandle(surface)) : GroupCanvas(surface);
         return new((int)Math.Ceiling(size.Width * SurfaceScale(surface)), (int)Math.Ceiling(size.Height * SurfaceScale(surface)));
     }
     private void RefreshAppearance()
@@ -332,7 +333,7 @@ internal sealed partial class FloatingWorkspace : Form
             var state = g.Save(); g.TranslateTransform(surface.Bounds.X - Left, surface.Bounds.Y - Top); g.ScaleTransform(SurfaceScale(surface), SurfaceScale(surface));
             FloatingPainter.Draw(g, surface.Heading, surface.Actions, appearance,
                 busy, pressed == surface ? pressedAction : -1, hovered == surface ? hoveredAction : -1,
-                surface.Group is null ? null : GroupCells(surface), surface.Group is null ? null : GroupCanvas(surface));
+                surface.Group is null ? null : GroupCells(surface), surface.Group is null ? null : GroupCanvas(surface), standalone: surface.Condition is not null);
             g.Restore(state);
         }
     }
@@ -355,8 +356,10 @@ internal sealed partial class FloatingWorkspace : Form
         ClearActionTooltip();
         var screen = PointToScreen(e.Location); var surface = At(screen); if (surface is null) return;
         downForeground = Native.GetForegroundWindow(); downBounds = surface.Bounds; var point = Local(surface, screen);
-        // An untitled surface keeps its top padding as a drag handle above the first action.
-        if (!appearance.Locked && !appearance.HideHeaders && point.Y < FloatingPainter.ActionBounds(0, FloatingPainter.ShowsHeader(surface.Heading, appearance)).Top)
+        var handle = MovementHandle(surface);
+        var firstAction = FloatingPainter.ActionBounds(0, handle);
+        bool onHandle = handle == FloatingHandle.Left ? point.X < firstAction.Left : point.Y < firstAction.Top;
+        if (!appearance.Locked && !appearance.HideHeaders && onHandle)
         { dragged = surface; dragOffset = new(screen.X - surface.Bounds.X, screen.Y - surface.Bounds.Y); }
         else { pressed = surface; pressedAction = ActionAt(surface, point); }
         Capture = true; Invalidate();
@@ -564,6 +567,17 @@ internal sealed partial class FloatingWorkspace : Form
         Point Position(Surface s, int x, int y) => PointToClient(new(s.Bounds.Left + (int)(x * scale), s.Bounds.Top + (int)(y * scale)));
         void Edge(int message, Point p) => Native.SendMessageW(Handle, (uint)message, message == 0x201 ? 1 : 0, (nint)((p.Y << 16) | (p.X & 0xffff)));
         void Click(Surface s, int x, int y) { var p = Position(s, x, y); Edge(0x201, p); Edge(0x202, p); Application.DoEvents(); }
+        void Drag(Surface s, int x, int y, Size offset)
+        {
+            var from = Position(s, x, y);
+            var to = from + offset;
+            Edge(0x201, from); Edge(0x200, to); Edge(0x202, to); Application.DoEvents();
+        }
+        Native.Point ActionPoint(Surface s)
+        {
+            var p = PointToScreen(Position(s, 50, 24));
+            return new Native.Point { X = p.X, Y = p.Y };
+        }
         nint foreground = Native.GetForegroundWindow(); Check(foreground != 0, "Interactive desktop required for native window test.");
         Start(); Wait(() => Ready);
         using (var bitmap = new Bitmap(Width, Height))
@@ -576,24 +590,34 @@ internal sealed partial class FloatingWorkspace : Form
         Check(Ready && foreground == Native.GetForegroundWindow(), "Standalone startup must be ready and nonactivating.");
         Check(surfaces.Count == 2 && surfaces.All(s => s.Heading != "TEAM BAR"), "Standalone workspace must contain only the two saved buttons.");
         var always = surfaces.Single(s => s.Condition?.Id == "always"); var conditional = surfaces.Single(s => s.Condition?.Id == "conditional");
-        var center = new Native.Point { X = conditional.Bounds.Left + 50, Y = conditional.Bounds.Top + 55 };
+        var center = ActionPoint(conditional);
         Check(Region!.IsVisible(center.X - Left, center.Y - Top) && Native.WindowFromPoint(center) == Handle, "Visible standalone island was not registered to the protected HWND.");
         var gap = new Native.Point { X = always.Bounds.Right + 3, Y = always.Bounds.Top + 50 };
         Check(!Region.IsVisible(gap.X - Left, gap.Y - Top) && Native.WindowFromPoint(gap) != Handle, "Empty space between buttons blocks the underlying window.");
         Check(Native.SendMessageW(Handle, 0x21, 0, 0) == 3, "Standalone controls must refuse activation while keeping clicks.");
-        var down = Position(always, 40, 60); Edge(0x201, down); Edge(0x202, Position(conditional, 40, 60)); Application.DoEvents();
+        var down = Position(always, 40, 60); Edge(0x201, down); Edge(0x202, Position(conditional, 50, 24)); Application.DoEvents();
         Check(sequence == 0, "Releasing over another button must cancel.");
         Click(always, 40, 60); Wait(() => sequence == 1 && !busy);
         Check(foreground == Native.GetForegroundWindow(), "Standalone tap changed foreground.");
-        var untouched = conditional.Bounds; var drag = Position(always, 40, 12);
-        Edge(0x201, drag); Edge(0x200, new(drag.X + 20, drag.Y + 20)); Edge(0x202, new(drag.X + 20, drag.Y + 20)); Application.DoEvents();
+        var untouched = conditional.Bounds;
+        Drag(always, 40, 12, new(20, 20));
         Check(conditional.Bounds == untouched && WindowLayouts.LoadBar(always.Path) == always.Bounds.Location && sequence == 1, "Dragging must save only its own button and send no tap.");
+        var namedBounds = always.Bounds;
+        var sideDrag = new Size(0, -12);
+        Drag(conditional, 10, 24, sideDrag);
+        Check(conditional.Bounds.Location == untouched.Location + sideDrag && WindowLayouts.LoadBar(conditional.Path) == conditional.Bounds.Location
+            && always.Bounds == namedBounds && sequence == 1 && !busy && foreground == Native.GetForegroundWindow(),
+            "Dragging the blank button's left grip must move and save only that button without activating it or stealing focus.");
         var originalAppearance = appearance; var originalSize = always.Bounds.Size; var protectedHandle = Handle;
         void ChangeLook(FloatingAppearance next) { preferences.SaveFloating(next, preferences.Load().Floating); RefreshAppearance(); Application.DoEvents(); }
         ChangeLook(appearance with { ThemeId = "everquest", Locked = true, Opacity = .55 });
-        var lockedBounds = always.Bounds; drag = Position(always, 40, 12);
-        Edge(0x201, drag); Edge(0x200, new(drag.X + 35, drag.Y + 25)); Edge(0x202, new(drag.X + 35, drag.Y + 25)); Application.DoEvents();
+        var lockedBounds = always.Bounds;
+        Drag(always, 40, 12, new(35, 25));
         Check(always.Bounds == lockedBounds && sequence == 1, "A locked header moved a button or sent input.");
+        var lockedBlank = conditional.Bounds;
+        Drag(conditional, 10, 24, sideDrag);
+        Check(conditional.Bounds == lockedBlank && WindowLayouts.LoadBar(conditional.Path) == lockedBlank.Location && sequence == 1 && !busy,
+            "A locked blank button's grip must leave the position untouched and send no tap.");
         var protectedPoint = new Native.Point { X = always.Bounds.Left + 40, Y = always.Bounds.Top + 60 };
         Check(Handle == protectedHandle && Opacity == .55 && Native.WindowFromPoint(protectedPoint) == Handle, "Opacity changed the protected HWND or made it click-through.");
         down = Position(always, 40, 60); Edge(0x201, down);
@@ -602,10 +626,15 @@ internal sealed partial class FloatingWorkspace : Form
         CancelPendingInput("Deferred appearance fixture"); Wait(() => !cancelInFlight);
         Edge(0x202, down); RefreshAppearance();
         Check(appearance.HideHeaders && always.Bounds.Size == SurfaceSize(always) && always.Bounds.Width > originalSize.Width, "Resize/header preference did not apply after release.");
-        var hiddenBounds = always.Bounds; drag = Position(always, 40, 12);
-        Edge(0x201, drag); Edge(0x200, new(drag.X + 400, drag.Y + 25)); Edge(0x202, new(drag.X + 400, drag.Y + 25)); Application.DoEvents();
+        var hiddenBounds = always.Bounds;
+        Drag(always, 40, 12, new(400, 25));
         Check(always.Bounds == hiddenBounds && sequence == 1 && foreground == Native.GetForegroundWindow(), "Hidden headers retained a drag region or changed focus.");
         ChangeLook(originalAppearance);
+        var beforeAction = conditional.Bounds;
+        Click(conditional, 50, 24); Wait(() => sequence == 2 && !busy);
+        Check(conditional.Bounds == beforeAction && foreground == Native.GetForegroundWindow(),
+            "The blank button's action area must still activate once per click without moving the button or changing focus.");
+        center = ActionPoint(conditional);
         Write("floating_themes_runtime_pass", new { opacityInterceptsClicks = true, locked = true, deferredResize = true, headerRemoved = true, foregroundKept = true, gameInput = false });
         var originalPersona = live.Identities!.Single();
         ReadIdentity = expected => expected with { Character = new("Runa", 2, 130) }; CheckIdentities();
@@ -613,7 +642,7 @@ internal sealed partial class FloatingWorkspace : Form
         Wait(() => !cancelInFlight);
         ReadIdentity = _ => originalPersona; CheckIdentities(); Check(conditional.Visible, "A matching persona must restore button visibility.");
         Wait(() => !cancelInFlight);
-        Click(always, 40, 60); Wait(() => !busy); Check(sequence == 2 && !identityBlocked, "Persona change must allow a fresh click without reapplying.");
+        Click(always, 40, 60); Wait(() => !busy); Check(sequence == 3 && !identityBlocked, "Persona change must allow a fresh click without reapplying.");
         ReadIdentity = _ => throw new InvalidDataException("Fixture loading"); CheckIdentities();
         Check(!conditional.Visible && always.Visible, "Unavailable identity must hide conditional buttons and keep Always visible.");
         backend!.Send("stop-test"); Wait(() => Failed && !Visible);

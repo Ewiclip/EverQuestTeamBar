@@ -52,9 +52,9 @@ internal static class IdentityResolver
         }
     }
 
-    private sealed record Cached(string Path, long Length, DateTime WriteTime, Resolved Value);
+    private sealed record Cached(long Length, DateTime WriteTime, Resolved Value);
     private static readonly object CacheLock = new();
-    private static Cached? cache;
+    private static readonly Dictionary<string, Cached> FileCache = new(StringComparer.OrdinalIgnoreCase);
     internal static readonly Pattern[] Patterns = LoadPatterns();
     private static Pattern[] LoadPatterns()
     {
@@ -69,13 +69,16 @@ internal static class IdentityResolver
         lock (CacheLock)
         {
             var info = new FileInfo(path);
-            if (cache is not null && string.Equals(cache.Path, info.FullName, StringComparison.OrdinalIgnoreCase)
-                && cache.Length == info.Length && cache.WriteTime == info.LastWriteTimeUtc) return cache.Value;
+            if (FileCache.TryGetValue(info.FullName, out var cached) &&
+                cached.Length == info.Length && cached.WriteTime == info.LastWriteTimeUtc) return cached.Value;
             if (info.Length is < 4096 or > 64 * 1024 * 1024) throw new InvalidDataException("Unsupported EQ executable size.");
             var length = info.Length; var time = info.LastWriteTimeUtc;
             var resolved = Resolve(File.ReadAllBytes(path)); info.Refresh();
             if (length != info.Length || time != info.LastWriteTimeUtc) throw new InvalidDataException("The EQ executable changed during resolution.");
-            cache = new(info.FullName, length, time, resolved); return resolved;
+            // Keep simultaneous installs independent while bounding retained executable images.
+            if (cached is null && FileCache.Count >= 6) FileCache.Remove(FileCache.Keys.First());
+            FileCache[info.FullName] = new(length, time, resolved);
+            return resolved;
         }
     }
     internal static DetectedClient Read(MemoryReader memory)

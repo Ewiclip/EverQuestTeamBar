@@ -50,7 +50,7 @@ internal static class StandaloneTests
         var live = new LiveSetup(Path.Combine(AppContext.BaseDirectory, "BarUiTestController.exe"), team, TeamEditing.Bind(team, [fixtureClient]), [fixtureClient]);
         string runtimeProfile = Path.Combine(directory, "runtime", "team.json");
         Directory.CreateDirectory(Path.GetDirectoryName(runtimeProfile)!);
-        var conditionalRuntime = button with { Id = "conditional", ShowFor = [new(Class: "Shadowknight")] };
+        var conditionalRuntime = button with { Id = "conditional", Label = "", Icon = "swords", ShowFor = [new(Class: "Shadowknight")] };
         var alwaysRuntime = button with { Id = "always" };
         foreach (var doc in new[] { conditionalRuntime, alwaysRuntime }) StandaloneButtons.Save(StandaloneButtons.PathFor(runtimeProfile, doc.Id), doc, null);
         using var journal = new StreamWriter(new FileStream(output + ".runtime.jsonl", FileMode.CreateNew, FileAccess.Write)) { AutoFlush = true };

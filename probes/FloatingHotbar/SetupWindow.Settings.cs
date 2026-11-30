@@ -109,8 +109,9 @@ public partial class SetupWindow
         RefreshCharactersButton.IsEnabled = detect || assignedClients.Length > 0;
         RefreshCharactersButton.Opacity = RefreshCharactersButton.IsEnabled ? 1 : .42;
         RefreshCharactersButton.ToolTip = detect ? "Detect loaded characters" : "Check manually assigned EQ windows.";
-        NoClients.Text = detect ? "No characters detected. Load your team and refresh, or assign windows yourself."
-            : "Open EverQuest, then choose Assign characters to match each window to a name and class.";
+        NoClients.Text = openWindowKeys.Length == 0 ? "Waiting for EverQuest Live. Game windows appear automatically."
+            : detect ? "Live windows detected. Enter the world to see your characters here, or choose Assign characters."
+            : "Live windows detected. Choose Assign characters to match a window to a name and class.";
         if ((!spells && SpellOverlaysTab.IsChecked == true) || (!collect && DataCollectionTab.IsChecked == true)) ShowHotKeys();
     }
 

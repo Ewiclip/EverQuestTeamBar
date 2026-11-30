@@ -22,6 +22,14 @@ internal sealed class MemoryReader : IDisposable
 #if TEAMBAR_APPLICATION
         this.feature = feature;
         using var permission = TeamBar.GameDataAccess.EnterRead(feature);
+        bool validateChannel = feature == MemoryFeature.DataCollection;
+#if !TEAMBAR_PUBLIC_RELEASE
+        // The privacy test reads a buffer allocated in its own process.
+        if (processId == Environment.ProcessId && Environment.ProcessPath is { } self && MatchesExecutablePath(expectedExecutablePath, self))
+            validateChannel = false;
+#endif
+        if (validateChannel && TeamBar.EqInstallationDiscovery.FromExecutable(expectedExecutablePath).Channel != "Live")
+            throw new InvalidDataException("Data collection requires EverQuest Live.");
 #endif
         string expectedPath = System.IO.Path.GetFullPath(expectedExecutablePath);
         ProcessId = processId;

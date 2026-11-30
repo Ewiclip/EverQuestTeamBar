@@ -5,6 +5,7 @@ internal static class CollectorIdentityTests
 {
     internal static void Run(string output)
     {
+        using var access = TeamBar.GameDataAccess.FixtureScope(true);
         var checks = new List<string>();
         void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); checks.Add(message); }
         void Reject(Action action, string message)
@@ -56,35 +57,58 @@ internal static class CollectorIdentityTests
         DetectedClient ReadClient(int pid) => pid == 1 ? live : beta;
         var collected = CollectorIdentity.Discover([1, 2], ReadClient);
         var input = Identity.DiscoverInput([1, 2], ReadClient);
-        Check(collected.Clients.SequenceEqual(new[] { live, beta }) && collected.Errors.Length == 0,
-            "collector discovery distinguishes same-name Live and Beta characters");
+        Check(collected.Clients.SequenceEqual(new[] { live }) && collected.Errors.Length == 0,
+            "collector silently skips Beta while retaining a same-name Live character");
         var partial = CollectorIdentity.Discover([1, 80420], pid => pid == 1 ? live
-            : throw new InvalidDataException("Beta client: This EQ build needs a detector update."));
+            : throw new InvalidDataException("This EQ build needs a detector update."));
         Check(partial.Clients.SequenceEqual(new[] { live }) && partial.Errors.Length == 1
-            && partial.Errors[0].Contains("PID 80420") && partial.Errors[0].Contains("Beta")
+            && partial.Errors[0].Contains("PID 80420")
             && partial.Errors[0].Contains("detector update"),
-            "a rejected Beta client retains process and failure context alongside valid Live clients");
-        Check(input.Clients.SequenceEqual(new[] { live }) && input.Errors.Length == 1,
-            "input discovery excludes Beta even when a supplied detector returns its validated passive identity");
+            "unsupported Live builds retain process and failure context alongside valid Live clients");
+        Check(input.Clients.SequenceEqual(new[] { live }) && input.Errors.Length == 0,
+            "input discovery silently excludes a supplied Beta identity");
         Check(!Identity.Same(live, live with { ClientChannel = "Beta" }) && !Identity.Same(live, live with { BuildSha256 = CollectorBuild.BetaBuildHash }),
             "session identity includes channel and executable build");
-        Check(CollectorBuild.ForPath(@"c:\everquest-beta\EQGAME.EXE") == CollectorBuild.Beta
-            && !MemoryReader.MatchesExecutablePath(CollectorBuild.Beta.ExecutablePath, MemoryReader.LiveExecutablePath),
-            "registered installation paths are case-insensitive but never interchange Live and Beta");
+        Reject(() => CollectorBuild.ForPath(CollectorBuild.Beta.ExecutablePath), "the former Beta installation is no longer registered");
         Reject(() => CollectorBuild.ForPath(@"C:\OtherEQ\eqgame.exe"), "unregistered installation is rejected");
         Reject(() => CollectorBuild.ForClient(beta with { BuildSha256 = Identity.BuildHash }), "Beta identity with a Live build hash is rejected");
         var staleBeta = beta with { BuildSha256 = "ca05079325390770ba58390d78d52424d5fe6de15b78786c19255a453ca875a1" };
         Reject(() => CollectorBuild.ForClient(staleBeta), "previous ca050 Beta identity cannot authorize the current 2d97 collector layout");
         var staleScan = CollectorIdentity.Discover([staleBeta.ProcessId], _ => staleBeta);
-        Check(staleScan.Clients.Length == 0 && staleScan.Errors.Length == 1
-            && staleScan.Errors[0].Contains($"PID {staleBeta.ProcessId}"),
-            "discovery rejects a stale Beta identity instead of displaying it as a currently supported client");
+        Check(staleScan.Clients.Length == 0 && staleScan.Errors.Length == 0,
+            "an obsolete Beta identity produces neither a client nor a warning");
         Reject(() => CollectorBuild.ForClient(beta with { UserAssigned = true }), "manual input assignments cannot stand in for passive identity validation");
-        foreach (var capability in new[] { CollectorCapability.Inventory, CollectorCapability.Recipes, CollectorCapability.Inspection, CollectorCapability.Target,
-            CollectorCapability.TargetBuffs, CollectorCapability.AdvancedLoot }.Where(capability => !CollectorBuild.Beta.Supports(capability)))
+        foreach (var capability in Enum.GetValues<CollectorCapability>())
             Reject(() => CollectorBuild.Beta.Open(-1, null, capability), $"Beta {capability} is rejected before any process is opened");
 
         string area = Path.GetFullPath(output) + ".files"; Directory.CreateDirectory(area);
+        string activeFolder = Directory.CreateDirectory(Path.Combine(area, "Game installation")).FullName;
+        string activeFile = Path.Combine(activeFolder, "eqgame.exe");
+        File.WriteAllBytes(activeFile, []);
+        foreach (var session in new[] { live, beta })
+        {
+            File.WriteAllText(Path.Combine(activeFolder, "LaunchPad.ini"), $"[Settings]\nid=eq\nappName=EverQuest\nenvironment={session.ClientChannel}\n");
+            var portable = session with { ExecutablePath = activeFile };
+            if (session.ClientChannel == "Beta")
+            {
+                Reject(() => CollectorBuild.ForClient(portable), "a custom-folder Beta client cannot be selected for collection");
+                Reject(() => CollectorBuild.ForClient(live with { ExecutablePath = activeFile }),
+                    "a previously Live client cannot authorize collection after the launcher's channel changes");
+                Reject(() => new MemoryReader(-1, activeFile, MemoryFeature.DataCollection).Dispose(),
+                    "the final data reader rejects a Beta installation before opening a process handle");
+                continue;
+            }
+            var bound = CollectorBuild.ForClient(portable);
+            Check(bound.ExecutablePath == activeFile && bound.Channel == session.ClientChannel && bound.BuildSha256 == session.BuildSha256 &&
+                bound.RosterOnlyInstallation && bound.Capabilities == CollectorCapability.Identity,
+                $"A {session.ClientChannel} client from another install retains its channel and exact build with only roster capabilities.");
+            Reject(() => CollectorBuild.ForClient(portable with { ClientChannel = session.ClientChannel == "Live" ? "Beta" : "Live" }),
+                "An installation cannot supply a passive identity for a different channel.");
+            Reject(() => CollectorBuild.ForClient(portable with { UserAssigned = true }),
+                "Manual assignments cannot authorize data reads at an alternate installation.");
+            Reject(() => bound.Open(-1, null, CollectorCapability.Inventory),
+                "Unsupported data capture for an alternate installation is rejected before opening its process.");
+        }
         string first = Path.Combine(area, "first.exe"), second = Path.Combine(area, "second.exe");
         File.WriteAllBytes(first, [1, 2, 3, 4]); File.WriteAllBytes(second, [4, 3, 2, 1]);
         DateTime timestamp = new(2026, 10, 15, 12, 0, 0, DateTimeKind.Utc);

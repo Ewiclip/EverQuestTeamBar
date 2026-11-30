@@ -76,6 +76,12 @@ internal static class IdentityResolverTests
         string file = Path.GetFullPath(output) + ".fixture.exe";
         File.WriteAllBytes(file, f.File); var cached = IdentityResolver.FileLayout(file);
         Check(ReferenceEquals(cached, IdentityResolver.FileLayout(file)), "An unchanged file reuses static resolution");
+        string otherFile = Path.GetFullPath(output) + ".second.fixture.exe";
+        File.WriteAllBytes(otherFile, shifted.File);
+        var otherCached = IdentityResolver.FileLayout(otherFile);
+        Check(cached.Hash != otherCached.Hash && ReferenceEquals(cached, IdentityResolver.FileLayout(file))
+            && ReferenceEquals(otherCached, IdentityResolver.FileLayout(otherFile)),
+            "Checking a second installation preserves the exact resolution for each active game file.");
         copy = (byte[])f.File.Clone(); copy[f.At("game-state")] = 0;
         File.WriteAllBytes(file, copy); File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(1));
         Reject(() => IdentityResolver.FileLayout(file), "A changed file invalidates the cached resolution and cannot reuse its approval");

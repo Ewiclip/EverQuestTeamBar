@@ -7,37 +7,46 @@ public partial class ItemCollectorWindow
     private static void TestCollectorDiscoveryWarnings(ItemCollectorWindow window, Action<bool, string> check)
     {
         var live = new DetectedClient(1, 100, 11, 0, new("Fellwort", 16, 130));
-        var beta = live with { ProcessId = 80420, Window = 22, ClientChannel = "Beta", BuildSha256 = CollectorBuild.BetaBuildHash };
-        const string unavailable = "Client PID 80420 unavailable: Beta client: This EQ build needs a detector update.";
+        var other = live with { ProcessId = 80420, Window = 22, Character = new("Rowan", 4, 120) };
+        var beta = live with { ProcessId = 80421, Window = 23, ClientChannel = "Beta", BuildSha256 = CollectorBuild.BetaBuildHash };
+        Discovery Scan(params DetectedClient[] running) => CollectorIdentity.Discover(running.Select(c => c.ProcessId),
+            pid => running.Single(c => c.ProcessId == pid));
+        const string unavailable = "Client PID 80420 unavailable: This EQ build needs a detector update.";
 
         window.ApplyDiscovery(new([live], [unavailable]), null);
         check(window.ClientChoice.Items.Count == 1 && Equals(window.ClientChoice.SelectedItem, live)
             && window.DiscoveryWarning.Visibility == W.Visibility.Visible
             && window.DiscoveryWarningText.Text == unavailable,
-            "valid Live selection does not hide the rejected Beta client's process and build-update explanation");
+            "one Live character can be selected while another requires a detector update");
         window.UpdateSummary();
         window.DataTabs.SelectedItem = window.RecipesTab;
         window.UpdateSummary();
         check(window.DiscoveryWarning.Visibility == W.Visibility.Visible && window.DiscoveryWarningText.Text == unavailable,
             "discovery warning survives successful-client summary updates and tab changes");
 
-        window.ApplyDiscovery(new([live, beta], []), live);
+        int activeGeneration = window.generation;
+        window.ApplyDiscovery(Scan(live, other, beta), live);
         check(window.DiscoveryWarning.Visibility == W.Visibility.Collapsed && window.DiscoveryWarningText.Text.Length == 0
-            && window.ClientChoice.Items.Count == 2 && Equals(window.ClientChoice.SelectedItem, live),
-            "a successful refresh clears obsolete failures without switching the existing selected client");
-        window.ClientChoice.SelectedItem = beta;
-        window.ApplyDiscovery(new([live, beta], []), beta);
-        check(Equals(window.ClientChoice.SelectedItem, beta),
-            "refresh preserves selected Beta when a same-name Live character is also present");
+            && window.ClientChoice.Items.Count == 2 && Equals(window.ClientChoice.SelectedItem, live) && window.generation == activeGeneration,
+            "a newly connected character clears obsolete failures while preserving the selected client's collection history");
+        window.ClientChoice.SelectedItem = other;
+        window.ApplyDiscovery(Scan(live, other), other);
+        check(Equals(window.ClientChoice.SelectedItem, other),
+            "a Beta game closing preserves the selected Live character");
+        activeGeneration = window.generation;
+        window.ApplyDiscovery(Scan(other), other);
+        check(window.ClientChoice.Items.Count == 1 && Equals(window.ClientChoice.SelectedItem, other) && window.generation == activeGeneration,
+            "a different game closing preserves the selected character and the pending collection generation");
 
-        window.ApplyDiscovery(new([], [unavailable]), beta);
+        window.ApplyDiscovery(new([], [unavailable]), other);
         check(window.ClientChoice.Items.Count == 0 && window.ClientChoice.SelectedItem is null
             && window.DiscoveryWarning.Visibility == W.Visibility.Visible
             && window.DiscoveryWarningText.Text.Contains("detector update"),
             "an unsupported-only scan shows its failure without manufacturing a selectable character");
-        window.ApplyDiscovery(new([], []), null);
-        check(window.DiscoveryWarning.Visibility == W.Visibility.Collapsed && window.StatusText.Text.Contains("No supported clients"),
-            "an empty refresh clears stale failures and explains that no supported clients were found");
+        window.ApplyDiscovery(Scan(beta), null);
+        check(window.ClientChoice.Items.Count == 0 && window.DiscoveryWarning.Visibility == W.Visibility.Collapsed
+            && window.StatusText.Text.Contains("No supported clients"),
+            "an open Beta client produces an empty roster with no warnings");
         window.DataTabs.SelectedItem = window.InventoryTab;
     }
 }

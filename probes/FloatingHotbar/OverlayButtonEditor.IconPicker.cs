@@ -39,6 +39,7 @@ internal partial class OverlayButtonEditor
     private void OpenIconBrowser(C.Button opener, string? icon, Action<string?> select)
     {
         StopRecording();
+        EqIconArtwork.RefreshDirectory();
         iconOpener = opener;
         currentIcon = icon;
         chooseIcon = select;

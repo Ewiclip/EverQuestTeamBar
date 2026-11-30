@@ -4,7 +4,7 @@ public partial class SetupWindow
 {
     private DetectedClient[] assignedClients = [];
     private GameViewWindow[] openWindowKeys = [];
-    private readonly Func<GameSession[]> inputWindows;
+    private string[] lastScanErrors = [];
     private void MonitorOpenWindows()
     {
         var timer = new W.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -17,12 +17,17 @@ public partial class SetupWindow
             try
             {
                 var windows = await Task.Run(layoutWindows);
-                var inputCandidates = layoutWindows == inputWindows ? windows : await Task.Run(inputWindows);
                 if (closed || !IsVisible || applying || refreshing) return;
-                var keys = inputCandidates.Select(GameViewWindow.From).OrderBy(w => w.ProcessId).ToArray();
+                var keys = windows.Select(GameViewWindow.From).OrderBy(w => w.ProcessId).ToArray();
                 bool changed = !keys.SequenceEqual(openWindowKeys);
                 openWindowKeys = keys;
-                bool checkFullscreenNames = ScreensView.IsVisible && RefreshScreenWindowedWarning(windows) && layoutWindows == inputWindows;
+                if (changed)
+                {
+                    EqIconArtwork.RefreshDirectory();
+                    if (ScreensView.IsVisible) RefreshScreenFolder(windows);
+                    ApplyMemoryPreference();
+                }
+                bool checkFullscreenNames = ScreensView.IsVisible && RefreshScreenWindowedWarning(windows);
                 bool recheckIdentity = GameDataAccess.IsEnabled(MemoryFeature.ScreenDetection) &&
                     (checkFullscreenNames || keys.Any(k => !clients.Any(c => k.Matches(c.Client))));
                 if (changed || (recheckIdentity && Environment.TickCount64 >= nextIdentityAttempt))
@@ -43,7 +48,7 @@ public partial class SetupWindow
     {
         int unassigned = openWindowKeys.Count(k => !clients.Any(c => k.Matches(c.Client)));
         TeamCount.Text = $"{clients.Count(c => c.Included)} of {clients.Count} selected"
-            + (unassigned > 0 ? $" · {unassigned} unassigned EQ window{(unassigned == 1 ? "" : "s")}" : "");
+            + (unassigned > 0 ? $" · {unassigned} unassigned Live window{(unassigned == 1 ? "" : "s")}" : "");
     }
     private void RestoreManualAssignments()
     {
@@ -54,15 +59,17 @@ public partial class SetupWindow
     }
     private Discovery ScanClients()
     {
-        var auto = GameDataAccess.IsEnabled(MemoryFeature.ScreenDetection) ? Identity.Discover(assignedClients.Select(c => c.ProcessId)) : new Discovery([], []);
-        var found = auto.Clients.ToList(); var errors = auto.Errors.ToList();
+        var windows = layoutWindows().ToDictionary(w => w.ProcessId);
+        var manual = new List<DetectedClient>();
         foreach (var client in assignedClients)
-            try { found.Add(ClientSessions.Verify(client)); }
-            catch (Exception e) { errors.Add(e.Message); }
-        // An automatic discovery must not compete with an explicitly assigned character.
-        var manualNames = assignedClients.Select(c => c.Character.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        found.RemoveAll(c => !c.UserAssigned && manualNames.Contains(c.Character.Name));
-        return new(found.OrderBy(c => c.Left).ToArray(), errors.ToArray());
+            if (windows.TryGetValue(client.ProcessId, out var w) && GameViewWindow.From(w).Matches(client))
+                manual.Add(client with { Left = w.Left, ExecutablePath = w.Installation?.Executable });
+        if (!GameDataAccess.IsEnabled(MemoryFeature.ScreenDetection)) return new(manual.OrderBy(c => c.Left).ToArray(), []);
+        var auto = Identity.DiscoverInput(windows.Keys, pid => Identity.Read(windows[pid], MemoryFeature.ScreenDetection),
+            manual.Select(c => c.ProcessId));
+        // Only a still-open manual assignment takes precedence after a relaunch or PID reuse.
+        var manualNames = manual.Select(c => c.Character.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return new(manual.Concat(auto.Clients.Where(c => !manualNames.Contains(c.Character.Name))).OrderBy(c => c.Left).ToArray(), auto.Errors);
     }
     private async void AssignWindows_Click(object sender, W.RoutedEventArgs e)
     {
@@ -72,7 +79,7 @@ public partial class SetupWindow
 #endif
         try
         {
-            var dialog = new WindowAssignments(this, CurrentTeam(), ClientSessions.ListWindows(), assignedClients);
+            var dialog = new WindowAssignments(this, CurrentTeam(), layoutWindows(), assignedClients, windowProvider: layoutWindows);
             dialog.ShowDialog();
             if (dialog.Result is null) return;
             bool reconnect = string.Equals(AppInputSession.ActiveProfile, profilePath, StringComparison.OrdinalIgnoreCase);

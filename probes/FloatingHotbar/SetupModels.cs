@@ -41,12 +41,14 @@ internal sealed class ButtonDraft(TeamButton value) : Observable
 internal sealed class ClientOption(DetectedClient client, bool included) : Observable
 {
     public DetectedClient Client { get; private set; } = client;
-    internal void Observe(DetectedClient value) { Client = value; Notify(nameof(Client)); Notify(nameof(Details)); }
+    internal void Observe(DetectedClient value) { Client = value; Notify(nameof(Client)); Notify(nameof(Details)); Notify(nameof(CanConnect)); Notify(nameof(Included)); }
     public string Name => Client.Character.Name;
-    public string Details => Client.UserAssigned ? $"{Client.Character.Class} · Assigned by you" : $"{Client.Character.Class} · Level {Client.Character.Level}";
+    public bool CanConnect => Client.SupportsNativeInput;
+    public string Details => !CanConnect ? $"{Client.Character.Class} · Hotkeys unavailable for this folder"
+        : Client.UserAssigned ? $"{Client.Character.Class} · Assigned by you" : $"{Client.Character.Class} · Level {Client.Character.Level}";
     public string Initial => Name[..1];
     private bool selected = included;
-    public bool Included { get => selected; set { if (selected == value) return; selected = value; Notify(); } }
+    public bool Included { get => CanConnect && selected; set { if (selected == value) return; selected = value; Notify(); } }
 }
 internal sealed record RecipientChoice(string Id, string Label, string Detail, TargetSelector Target);
 internal sealed class RuleRow(RecipientChoice choice, string key) : Observable

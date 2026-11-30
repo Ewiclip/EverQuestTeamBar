@@ -6,50 +6,42 @@ public partial class ItemCollectorWindow
     {
         var live = new DetectedClient(1, 100, 11, 0, new("Fellwort", 16, 130));
         var beta = live with { ProcessId = 2, Window = 22, ClientChannel = "Beta", BuildSha256 = CollectorBuild.BetaBuildHash };
-        window.ClientChoice.ItemsSource = new[] { live, beta };
+        var second = live with { ProcessId = 3, Window = 33, Character = new("Rowan", 4, 120) };
+        window.ClientChoice.ItemsSource = new[] { live, second };
         window.ClientChoice.SelectedItem = live;
         var fixture = new RecipeSnapshot(1, DateTimeOffset.UtcNow, "Fellwort", Identity.BuildHash,
             "loaded-tradeskill-window-results", "Fixture container", 1, 30,
             [new(30, "Patchwork Boots", 26, 1, 1, 0, true, [new(0, 1, 10, "Fixture ingredient")])], "Synthetic fixture");
         window.AcceptRecipes(fixture);
-        window.ClientChoice.SelectedItem = beta;
+        window.ClientChoice.SelectedItem = second;
         check(window.recipeSnapshot is null && window.current is null && window.targetCapture is null && window.history.Inspections.Length == 0,
-            "switching same-name Live and Beta clients clears prior snapshots and history");
-        check(live.CollectorLabel.Contains("Live") && beta.CollectorLabel.Contains("Beta")
-            && window.SourceState.Text.Contains("Beta") && window.SourceState.Text.Contains(CollectorBuild.BetaBuildHash[..12]),
+            "switching Live clients clears prior snapshots and history");
+        check(live.CollectorLabel.Contains("Live")
+            && window.SourceState.Text.Contains("Live") && window.SourceState.Text.Contains(Identity.BuildHash[..12]),
             "collector selection and status distinguish channel and exact build");
-        check(window.InventoryTab.IsEnabled == CollectorBuild.Beta.Supports(CollectorCapability.Inventory)
-            && window.InspectedTab.IsEnabled == CollectorBuild.Beta.Supports(CollectorCapability.Inspection)
-            && window.DropsTab.IsEnabled == CollectorBuild.Beta.Supports(CollectorCapability.AdvancedLoot)
+        check(window.InventoryTab.IsEnabled && window.InspectedTab.IsEnabled && window.DropsTab.IsEnabled
             && !window.MerchantsTab.IsEnabled
-            && window.TargetTab.IsEnabled == CollectorBuild.Beta.Supports(CollectorCapability.Target | CollectorCapability.TargetBuffs)
+            && window.TargetTab.IsEnabled
             && window.CapabilityNotice.Text.Contains("will not be read")
-            && window.RecipesTab.IsEnabled == CollectorBuild.Beta.Supports(CollectorCapability.Recipes),
-            "Beta enables only independently validated surfaces and explains disabled tabs");
+            && window.RecipesTab.IsEnabled,
+            "Live enables only validated surfaces and explains disabled tabs");
         int attempted = 0; bool rejected = false;
-        try { ReadSupported(CollectorBuild.Beta, CollectorCapability.TargetBuffs, () => ++attempted); }
+        try { ReadSupported(CollectorBuild.Beta, CollectorCapability.Inventory, () => ++attempted); }
         catch (InvalidDataException) { rejected = true; }
-        check(rejected && attempted == 0, "unsupported Beta target effects never call the Live capture function");
+        check(rejected && attempted == 0, "the formerly supported Beta inventory cannot call the capture function");
         rejected = false;
         try { ReadSupported(CollectorBuild.Beta, CollectorCapability.Merchants, () => ++attempted); }
         catch (InvalidDataException) { rejected = true; }
         check(rejected && attempted == 0, "unsupported Beta merchants never call the Live capture function");
         rejected = false;
-        try { RequireCaptureSource(beta, "Live", Identity.BuildHash); }
+        try { RequireCaptureSource(live, "Beta", CollectorBuild.BetaBuildHash); }
         catch (InvalidDataException) { rejected = true; }
-        check(rejected, "collector rejects a Live-stamped result for the selected Beta client");
-        RequireCaptureSource(beta, "Beta", CollectorBuild.BetaBuildHash);
-        if (window.RecipesTab.IsEnabled)
-        {
-            window.DataTabs.SelectedItem = window.RecipesTab;
-            window.AcceptRecipes(fixture with { ClientChannel = "Beta", BuildSha256 = CollectorBuild.BetaBuildHash, Decoder = "beta-recipe-window-2" });
-            window.UpdateSummary();
-            check(window.SelectedSnapshot() is RecipeSnapshot { ClientChannel: "Beta", BuildSha256: CollectorBuild.BetaBuildHash }
-                && window.SourceState.Text.Contains("Beta"), "Beta recipe preview and saved snapshot retain channel and build provenance");
-        }
-        window.ClientChoice.SelectedItem = live;
-        check(window.InventoryTab.IsEnabled && window.InspectedTab.IsEnabled && window.DropsTab.IsEnabled && window.TargetTab.IsEnabled
-            && window.recipeSnapshot is null, "returning to Live restores supported tabs without retaining Beta snapshots");
+        check(rejected, "a Beta result cannot enter the Live session");
+        rejected = false;
+        try { RequireCaptureSource(beta, "Beta", CollectorBuild.BetaBuildHash); }
+        catch (InvalidDataException) { rejected = true; }
+        check(rejected, "a stale Beta selection cannot accept new Beta captures");
+        RequireCaptureSource(live, "Live", Identity.BuildHash);
         window.ClientChoice.ItemsSource = null;
     }
 }

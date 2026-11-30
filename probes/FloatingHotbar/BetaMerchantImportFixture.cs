@@ -1,16 +1,9 @@
-using System.Text.Json;
-
 namespace TeamBar;
 
-// Explicit, one-shot research command for LOCAL API verification. It is not a
-// polling capability, never initializes contribution settings, and has no sender.
+// Offline decoder fixture for previously captured Beta merchant data.
 internal static class BetaMerchantImportFixture
 {
-    internal const string Decoder = "beta-merchant-item-definition-research-1";
     internal const string ValidatedBuildHash = "ca05079325390770ba58390d78d52424d5fe6de15b78786c19255a453ca875a1";
-    internal const string ExecutablePath = @"C:\Everquest-Beta\eqgame.exe";
-    // This one-off research surface is independent of the collector's current
-    // Beta registry. A later supported patch must not inherit these old roots.
     internal static readonly IdentityLayout ValidatedIdentityLayout = new(0xf341d8, 0xf36a78, 0xfb5530,
         0x5e4, 0x2890, 0x135, 0xb4, 0x2fe8, 0x2f58, 0x2f50, 0xfdc, 0x17cc, 0x17e8);
     internal static readonly ItemMemoryLayout ValidatedItemLayout = new(0xa4, 0x120, 0x18, 0x97e2e0);
@@ -99,51 +92,5 @@ internal static class BetaMerchantImportFixture
     {
         verifyExecutable(ValidatedBuildHash);
         return read();
-    }
-
-    internal static void Capture(int pid, string baselinePath, string outputPath)
-    {
-        string output = Path.GetFullPath(outputPath);
-        string fixturesPath = Path.Combine(Path.GetDirectoryName(output)!, Path.GetFileNameWithoutExtension(output) + ".fixtures");
-        if (File.Exists(output) || Directory.Exists(fixturesPath)) throw new IOException("Use a new report filename; previous import fixtures are preserved.");
-        using var baseline = JsonDocument.Parse(File.ReadAllText(baselinePath));
-        if (baseline.RootElement.GetProperty("buildSha256").GetString() != ValidatedBuildHash)
-            throw new InvalidDataException("The baseline does not belong to the validated Beta build.");
-        if (baseline.RootElement.GetProperty("processId").GetInt32() != pid)
-            throw new InvalidDataException("The baseline belongs to a different client process.");
-        long started = baseline.RootElement.GetProperty("StartedUtcTicks").GetInt64();
-        var expected = baseline.RootElement.GetProperty("evidence").GetProperty("observation").GetProperty("itemDefinitions").EnumerateArray()
-            .Select(item => (Id: item.GetProperty("itemId").GetInt32(), Name: item.GetProperty("name").GetString(), Icon: item.GetProperty("iconId").GetInt32()))
-            .Distinct().OrderBy(item => item.Id).ToArray();
-        ItemData[] items;
-        using (var memory = new MemoryReader(pid, ExecutablePath, MemoryFeature.DataCollection))
-        {
-            if (memory.StartedUtcTicks != started)
-                throw new InvalidDataException("The selected Beta process restarted. This fixture requires the original baseline session.");
-            items = ReadVerified(hash => Identity.VerifyFile(memory.Path, hash), () => ReadStable(memory.Read, memory.Base));
-        }
-        if (items.Length == 0 || !items.Select(item => (item.ItemId, (string?)item.Name, item.CandidateDetails.IconId)).SequenceEqual(expected))
-            throw new InvalidDataException("The open item list differs from the selected baseline. No import fixtures were written.");
-        var source = new ContributionSource("Team Bar", "Beta", "1", ValidatedBuildHash, Decoder);
-        var rejected = new List<ContributionRejection>();
-        var records = ContributionPayload.Items(items, source, rejected.Add);
-        if (rejected.Count != 0 || records.Length != items.Length) throw new InvalidDataException("Not every observed definition could be represented by the import schema.");
-        var batches = ContributionPayload.Batches(records);
-        Directory.CreateDirectory(fixturesPath);
-        var fixtures = new List<object>();
-        foreach (var batch in batches)
-        {
-            string file = $"batch-{fixtures.Count + 1:000}.json";
-            using (var stream = new FileStream(Path.Combine(fixturesPath, file), FileMode.CreateNew)) stream.Write(batch.Body);
-            fixtures.Add(new { file, bytes = batch.Body.Length, source = batch.Records[0].Source,
-                records = batch.Records.Select(record => new { record.Kind, record.EntityId, record.Fingerprint }).ToArray() });
-        }
-        CollectorFormat.WriteNew(Path.Combine(fixturesPath, "observed-items.json"), new { source, items,
-            scope = "item-definitions-only", limitation = "Beta observations are not evidence of any seller, price, stock, availability or Live content." });
-        CollectorFormat.WriteNew(output, new { passed = true, fixtureCaptured = true, expectedKinds = new[] { "item" },
-            tests = new[] { "exact Beta executable", "two complete matching reads", "baseline identities match", "all declared definition fields read individually", "no rejected definitions" },
-            fixtures, fixtureDirectory = fixturesPath, privateSentinels = Array.Empty<string>(), itemCount = items.Length,
-            processMemoryRead = true, gameplayInput = false, networkRequests = false, deployedApiRequests = false,
-            limitation = "Fixture generation only. API verification is reported separately; no merchant collection capability is enabled." });
     }
 }

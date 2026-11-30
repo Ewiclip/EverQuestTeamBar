@@ -259,14 +259,14 @@ internal sealed partial class GameViewPlacements
                     GameViewWindows.FlushComposition();
                 }
                 var outer = OuterForSlot(window, pid, target, hideTitleBars);
-                if (hideTitleBars && persist && ClientSessions.IsEverQuestWindow(window))
+                if (hideTitleBars && entries[index].InstallationDirectory is { } directory && ClientSessions.IsEverQuestWindow(window))
                 {
                     // EQ can save the parked position at logout. Claim only this
                     // exact normal placement when its caption is outside all screens.
                     var reachable = ReachableRestoreBounds(outer, outer, target, target.Top,
                         Screen.AllScreens.Select(s => s.Bounds));
                     if (reachable.Frame != outer)
-                        GameViewLaunchGuard.Shared.Record(ClientSessions.LaunchSettings, pid, started,
+                        GameViewLaunchGuard.ForDirectory(directory).Record(Path.Combine(directory, "eqclient.ini"), pid, started,
                             new GameViewLaunchPosition(outer.X, outer.Y, target.Width, target.Height, reachable.Frame.Y));
                 }
                 if (Bounds(window) != outer) PositionOuter(window, character, outer, exactSize);

@@ -52,7 +52,7 @@ internal static class SpellOverlayInputHost
         var overlays = SpellOverlayStore.Load(SpellOverlayStore.DefaultPath).Library.Overlays
             .Where(d => d.Enabled && d.HasClickMappings).ToArray();
         if (overlays.Length == 0) throw new InvalidOperationException("Save a spell key before connecting spell buttons.");
-        var discovery = Identity.Discover(feature: MemoryFeature.SpellBarData);
+        var discovery = Identity.Discover(feature: MemoryFeature.SpellBarData).ForNativeInput();
         var owners = overlays.Select(d => d.Character).Distinct(StringComparer.OrdinalIgnoreCase).Select(name =>
         {
             var matches = discovery.Clients.Where(c => c.Character.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();

@@ -1,5 +1,17 @@
 # Team Bar release history
 
+## 0.1.0-beta.15
+
+- Team Bar uses EverQuest Live for character discovery, Screens, desktop shortcuts, and Data Collection. Opening a Beta client alongside Live no longer adds it to Settings or the collector.
+- With only Beta running, the same Live shortcut options are available as when the game is closed.
+- Custom Live installations support character discovery and screen layouts. Background hotkeys still require the original `C:\EverQuest-Live` installation path.
+
+## 0.1.0-beta.14
+
+- Team Bar detects EverQuest Live and Beta windows from their local installation folders as clients open and close. Screens can use Live windows from multiple installations.
+- With EQ closed, Team Bar can find offline game files through an EverQuest desktop shortcut. Use **Choose EQ shortcut…** in Screens to choose between installations.
+- Hot Keys identifies characters from custom Live installations and shows when their folder is unsupported for sending hotkeys.
+
 ## 0.1.0-beta.13
 
 - Fixed an “incompatible thumbnail bounds” error that could prevent a Screens layout from applying when Windows included part of a hidden title bar in a game preview.

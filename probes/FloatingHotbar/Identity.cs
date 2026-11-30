@@ -11,10 +11,16 @@ internal sealed record CharacterIdentity(string Name, int ClassId, int Level)
 internal sealed record DetectedClient(int ProcessId, long StartedUtcTicks, long Window, int Left, CharacterIdentity Character, bool UserAssigned = false,
     string ClientChannel = "Live", string BuildSha256 = Identity.BuildHash)
 {
+    internal string? ExecutablePath { get; init; }
+    internal bool SupportsNativeInput => ClientChannel == "Live" && (ExecutablePath is null ||
+        MemoryReader.MatchesExecutablePath(ExecutablePath, MemoryReader.LiveExecutablePath));
     public override string ToString() => $"{Character.Name} — {Character.Class}" + (ClientChannel == "Live" ? "" : $" · {ClientChannel}");
     public string CollectorLabel => $"{Character.Name} — {Character.Class} · {ClientChannel}";
 }
-internal sealed record Discovery(DetectedClient[] Clients, string[] Errors);
+internal sealed record Discovery(DetectedClient[] Clients, string[] Errors)
+{
+    internal Discovery ForNativeInput() => this with { Clients = Clients.Where(c => c.SupportsNativeInput).ToArray() };
+}
 internal sealed record IdentityLayout(ulong PlayerRoot, ulong PcRoot, ulong GameRoot,
     ulong GameState, ulong PcPlayer, ulong PlayerType, ulong PlayerName, ulong PcName,
     ulong PcProfileType, ulong PcProfileList, ulong PlayerClass, ulong ProfileClass, ulong ProfileLevel,
@@ -48,9 +54,27 @@ internal static class Identity
     internal static DetectedClient Read(int pid) => Read(pid, MemoryFeature.ScreenDetection);
     internal static DetectedClient Read(int pid, MemoryFeature feature)
     {
+#if TEAMBAR_APPLICATION
+        return Read(ClientSessions.ReadWindow(pid), feature);
+#else
         using var memory = new MemoryReader(pid, feature);
         return IdentityResolver.Read(memory);
+#endif
     }
+#if TEAMBAR_APPLICATION
+    internal static DetectedClient Read(GameSession window, MemoryFeature feature)
+    {
+        if (window.Installation is not { Channel: "Live" } installation)
+            throw new InvalidDataException("Live character detection requires an EverQuest Live window.");
+        using var memory = new MemoryReader(window.ProcessId, installation.Executable, feature);
+        if (memory.StartedUtcTicks != window.StartedUtcTicks)
+            throw new InvalidDataException("The game restarted during character detection.");
+        var client = IdentityResolver.Read(memory);
+        if (client.Window != window.Window || client.StartedUtcTicks != window.StartedUtcTicks)
+            throw new InvalidDataException("The game window changed during character detection.");
+        return client with { ExecutablePath = installation.Executable };
+    }
+#endif
     internal static DetectedClient Read(MemoryReader memory, IdentityLayout layout, string channel, string buildHash)
     {
         var first = Decode(memory.Read, memory.Base, layout); var second = Decode(memory.Read, memory.Base, layout);
@@ -113,8 +137,11 @@ internal static class Identity
     {
 #if TEAMBAR_APPLICATION
         if (!TeamBar.GameDataAccess.IsEnabled(feature)) return new([], []);
-#endif
+        var windows = ClientSessions.ListWindows().ToDictionary(window => window.ProcessId);
+        return DiscoverInput(windows.Keys, pid => Read(windows[pid], feature), assignedPids);
+#else
         return DiscoverInput(ProcessIds(), pid => Read(pid, feature), assignedPids);
+#endif
     }
     internal static int[] ProcessIds()
     {
@@ -127,16 +154,14 @@ internal static class Identity
         var found = new List<DetectedClient>(); var errors = new List<string>(); var assigned = assignedPids?.ToHashSet() ?? [];
         foreach (int pid in processIds)
         {
-                if (!assigned.Contains(pid))
-                try
-                {
-                    var client = read(pid);
-                    if (client.ClientChannel != "Live")
-                        throw new InvalidDataException("This client is available only for passive collection, not Team Bar input.");
-                    found.Add(client);
-                }
-                catch (Exception e) when (e is InvalidDataException or Win32Exception or InvalidOperationException or ArgumentException or IOException)
-                { errors.Add($"Client PID {pid} could not be identified: {e.Message}"); }
+            if (assigned.Contains(pid)) continue;
+            try
+            {
+                var client = read(pid);
+                if (client.ClientChannel == "Live") found.Add(client);
+            }
+            catch (Exception e) when (e is InvalidDataException or Win32Exception or InvalidOperationException or ArgumentException or IOException)
+            { errors.Add($"Client PID {pid} could not be identified: {e.Message}"); }
         }
         return new(found.OrderBy(c => c.Left).ToArray(), errors.ToArray());
     }
