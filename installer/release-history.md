@@ -1,5 +1,35 @@
 # Team Bar release history
 
+## 0.1.0-beta.28
+
+- Fixed repeats stopping when a background profile operation briefly held the profile migration lock.
+- Input uses settings kept in memory, loaded initially and refreshed on saves, deletions, or imports. Repeat checks no longer reopen settings files on every timer tick.
+- Brief settings refreshes defer input without disconnecting the sender. Changed or invalid mappings still stop old sequences without automatically restarting them.
+- Preserves hold-to-repeat feedback, manual buttons during repeats, custom game folders, and window-layout fixes.
+
+## 0.1.0-beta.27
+
+- Holding a button for 0.6 seconds starts repeat and shows its indicator before mouse release. Releasing leaves the repeat running; a second click stops it.
+- Other buttons remain usable during repetition. Manual actions get priority after the current key releases, while each sequence retains its own action pauses and target checks.
+- Target-change monitoring continues during other buttons' actions. Stopping a repeat preserves unrelated manual sequences; disconnecting or cancelling clears all pending work.
+- Preserves custom game folders, bundled icons, and the existing window-layout fixes.
+
+## 0.1.0-beta.26
+
+- Click a button once to run its actions once, or hold for 0.6 seconds and release to repeat. Click the repeating button again to stop.
+- Repeats run every configured action and pause, then wait a fresh random interval before the next cycle. The default interval is 1–2 seconds; custom ranges cannot be faster than one second.
+- Running buttons show a repeating indicator across floating buttons and spell bars. Saved buttons retain their target filters and optional target-change cancellation; watched spell rows always stop when their target changes.
+- Repetition stops on cancellation, editing, disconnection or unavailable required target data, and never starts automatically on reload or reconnect.
+- Includes the pause and player-pet filtering features from beta 25, along with the existing custom-folder and window-layout fixes.
+
+## 0.1.0-beta.25
+
+- Saved buttons can pause between keypresses, with separate timing for each recipient. Configure Pause after in seconds beside each action.
+- Added target choices for players and player pets, or NPCs excluding player pets. Each recipient's own target is checked before sending; unavailable or nonmatching targets are skipped.
+- Added Stop when target changes or dies to discard remaining actions when that recipient loses or changes its target. This does not interrupt a spell already casting or replay cancelled actions.
+- Target checks require Spell Bar Data and use validated readers from the running game's installation. Player-pet ownership is checked independently of NPC faction.
+- Preserved the custom-folder sender, bundled icons and release 24 window layout recovery fixes, with new regression checks for sequence timing, cancellation, target guards and saved settings.
+
 ## 0.1.0-beta.24
 
 - Fixed layouts ending after EverQuest repeatedly discards a window's caption or edge crop while its position and size are unchanged.

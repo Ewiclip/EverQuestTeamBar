@@ -3,7 +3,7 @@ using System.Text.Json;
 
 internal static class DirectInputTests
 {
-    internal static void Run(string output)
+    internal static void Run(string output, bool sequencesOnly = false, bool repeatsOnly = false)
     {
         string directory = Path.GetFullPath(output) + ".fixtures";
         if (File.Exists(output) || Directory.Exists(directory)) throw new IOException("Direct-input test output must be new.");
@@ -22,6 +22,9 @@ internal static class DirectInputTests
         File.WriteAllText(Path.Combine(gameDirectory, "LaunchPad.ini"), "[Settings]\nid=eq\nappName=EverQuest\n");
         var installation = TeamBar.EqInstallationDiscovery.FromLiveDirectory(gameDirectory);
         using var process = Process.GetCurrentProcess();
+        using var otherProcess = repeatsOnly ? Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "BarUiTestController.exe"))
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true }) : null;
+        using var otherInput = otherProcess?.StandardInput;
         var client = new DetectedClient(Environment.ProcessId, process.StartTime.ToUniversalTime().Ticks, 1, 0, new("Runa", 5, 130))
             { ExecutablePath = installation.Executable };
         var recipients = new Discovery([client, client with { ClientChannel = "Beta" }], []).ForNativeInput().Clients;
@@ -29,6 +32,14 @@ internal static class DirectInputTests
             "Custom-folder Live discovery must reach the sender while Beta stays excluded, even at the same executable path.");
         var team = new TeamDefinition(1, [new("runa", "Runa")], [new("runa-sk", "runa", "Shadowknight")],
             [new("tap", "Direct tap", [new(new(CharacterId: "runa"), "1")])]);
+        if (repeatsOnly)
+        {
+            recipients = [client, client with { ProcessId = otherProcess!.Id,
+                StartedUtcTicks = otherProcess.StartTime.ToUniversalTime().Ticks, Character = new("Other", 10, 130) }];
+            team = team with { Characters = [.. team.Characters, new("other", "Other")],
+                Personas = [.. team.Personas, new("other-shm", "other", "Shaman")],
+                Buttons = [.. team.Buttons, new("manual", "Manual other character", [new(new(CharacterId: "other"), "2")])] };
+        }
         string profile = Path.Combine(directory, "team.json"); TeamEditing.Save(profile, team, []);
         var solo = new StandaloneButton(1, "solo", "Standalone direct tap", team.Characters, team.Personas, team.Buttons[0].Rules, []);
         StandaloneButtons.Save(StandaloneButtons.PathFor(profile, solo.Id), solo, null);
@@ -39,13 +50,35 @@ internal static class DirectInputTests
             using var workspace = new FloatingWorkspace(live, standalone ? StandaloneButtons.Load(profile) : [], profile + "." + name, journal);
             workspace.ReadIdentity = expected => expected; test(workspace);
         }
-        RunCase("bar", workspace => workspace.EditionOneTapSelfTest());
-        RunCase("standalone", workspace => workspace.StandaloneDirectInputSelfTest(), true);
-        RunCase("cancel-race", workspace => workspace.ControlRaceSelfTest());
-        RunCase("control-timeout", workspace => workspace.ControlTimeoutSelfTest());
-        RunCase("tap-timeout", workspace => workspace.TapTimeoutSelfTest());
+        if (repeatsOnly)
+        {
+            foreach (string scenario in new[] { "gesture", "held-cancel", "stop-in-flight", "configuration", "target-change", "target-unavailable", "source-change",
+                "manual-pause", "manual-in-flight", "manual-stop", "manual-target-change", "manual-cancel", "source-pending", "source-read-error" })
+                RunCase("repeat-" + scenario, workspace => workspace.RepeatSelfTest(scenario));
+            CollectorFormat.WriteNew(output, new { passed = true, gameplayInput = false, scenarios = 14,
+                tests = "hold activation before release, no release replay, fresh intervals, manual other-character input during repeats, serialized releases, independent target guards, stop and cancellation cleanup" });
+            return;
+        }
+        if (!sequencesOnly)
+        {
+            RunCase("bar", workspace => workspace.EditionOneTapSelfTest());
+            RunCase("standalone", workspace => workspace.StandaloneDirectInputSelfTest(), true);
+            RunCase("cancel-race", workspace => workspace.ControlRaceSelfTest());
+            RunCase("control-timeout", workspace => workspace.ControlTimeoutSelfTest());
+            RunCase("tap-timeout", workspace => workspace.TapTimeoutSelfTest());
+        }
         foreach (string scenario in new[] { "bar", "dock", "cancel", "persona", "failure", "timeout", "reject-key", "reject-modifiers", "reject-loading" })
             RunCase("sequence-" + scenario, workspace => workspace.SequenceSelfTest(scenario));
+        foreach (string scenario in new[] { "timing", "pause-cancel", "wrong-target", "target-change", "target-death" })
+            RunCase("timed-sequence-" + scenario, workspace => workspace.TimedSequenceSelfTest(scenario));
+        foreach (string scenario in new[] { "ack-before-release", "release-before-ack", "missing-release", "duplicate-release-in-pause", "read-before-release" })
+            RunCase("timed-cancellation-" + scenario, workspace => workspace.TimedCancellationSelfTest(scenario));
+        if (sequencesOnly)
+        {
+            CollectorFormat.WriteNew(output, new { passed = true, gameplayInput = false, scenarios = 19,
+                tests = "ordered delivery, pause deadlines, independent target gating, target change/death, cancellation reply ordering, missing releases, stale target reads and no automatic replay" });
+            return;
+        }
         var emptyTeam = team with { Buttons = [] };
         var hiddenLive = live with { Team = emptyTeam, Clients = TeamEditing.Bind(emptyTeam, [client]) };
         using (var workspace = new FloatingWorkspace(hiddenLive, [], profile + ".hidden-host", journal))

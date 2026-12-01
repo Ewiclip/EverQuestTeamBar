@@ -94,7 +94,9 @@ internal sealed partial class FloatingWorkspace
         static void Check(bool value, string message) => StandaloneTests.Check(value, message);
         long now = 5000; TapClock = () => now; Start(); EditionWait(() => Ready);
         // Model a missing reply without dispatching a command.
-        busy = true; pendingSince = now;
+        busy = tapInFlight = true; pendingSince = now;
+        remainingTaps = new(surfaces[0].Taps[0]);
+        remainingTaps.TakeReady(now);
         now += 2999; CheckDelivery(); Check(!Failed && sequence == 0, "Tap timeout fired too early or sent input.");
         now++; CheckDelivery();
         Check(Failed && !connected && !Ready && !deliveryTimer.Enabled && !Visible, "A missing tap acknowledgement did not close the input session.");

@@ -11,9 +11,14 @@ internal sealed partial class FloatingWorkspace
     }
     private void CancelPendingInput(string source)
     {
-        remainingTaps.Clear();
+        repeatingActionKey = null;
+        repeatSourceWindow = 0; repeatSourceValid = null;
+        bool awaitingTap = tapInFlight;
+        ClearSequences();
         ClearCapturedClick();
         if (busy) userCancelledTap = sequence;
+        // A pause has no native completion left to wait for.
+        if (!awaitingTap) busy = pendingSpellTap = false;
         if (!connected || cancelInFlight) return;
         controlPendingSince = ControlClock(); cancelInFlight = true;
         try { backend!.Send("cancel"); }
@@ -22,9 +27,12 @@ internal sealed partial class FloatingWorkspace
     }
     private void ReceiveCancelled()
     {
-        remainingTaps.Clear();
+        repeatingActionKey = null;
+        repeatSourceWindow = 0; repeatSourceValid = null;
+        ClearSequences();
         cancelInFlight = false;
         if (busy) userCancelledTap = sequence;
+        if (!tapInFlight) busy = pendingSpellTap = false;
         ClearCapturedClick(); status = BuildEdition.ReadyHint;
     }
     private bool CheckControlTimeout()

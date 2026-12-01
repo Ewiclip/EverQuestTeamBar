@@ -3,9 +3,23 @@ using System.Text.Json;
 internal sealed record CharacterProfile(string Id, string Name);
 internal sealed record PersonaProfile(string Id, string CharacterId, string? Class);
 internal sealed record TargetSelector(string? CharacterId = null, string? Class = null, string? PersonaId = null);
-internal sealed record ButtonRule(TargetSelector Target, string Key);
+internal enum TargetRequirement { Any, Beneficial, Detrimental }
+// Saved timing only. A long-click gesture explicitly opts a runtime request in;
+// neither this record nor deserializing it represents an active repeat session.
+internal sealed record RepeatInterval(int MinimumMilliseconds, int MaximumMilliseconds);
+internal sealed record ButtonRule(TargetSelector Target, string Key)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int PauseAfterMilliseconds { get; init; }
+}
 internal sealed record TeamButton(string Id, string Label, ButtonRule[] Rules)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public TargetRequirement TargetRequirement { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool StopOnTargetChange { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RepeatInterval? RepeatInterval { get; init; }
     [System.Text.Json.Serialization.JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
 }
 internal sealed record TeamDefinition(int Version, CharacterProfile[] Characters, PersonaProfile[] Personas, TeamButton[] Buttons,
@@ -15,7 +29,13 @@ internal sealed record TeamDefinition(int Version, CharacterProfile[] Characters
 }
 internal sealed record ClientBinding(string PersonaId, int ProcessId, long StartedUtcTicks);
 internal sealed record ClientFile(int Version, ClientBinding[] Clients, DetectedClient[]? Identities = null);
-internal sealed record RoutedTap(int ProcessId, string PersonaId, string Label, string Key, int Scan, int Modifiers = 0);
+internal sealed record RoutedTap(int ProcessId, string PersonaId, string Label, string Key, int Scan, int Modifiers = 0)
+{
+    public int PauseAfterMilliseconds { get; init; }
+    public TargetRequirement TargetRequirement { get; init; }
+    public bool StopOnTargetChange { get; init; }
+    public RepeatInterval? RepeatInterval { get; init; }
+}
 internal sealed record LiveSetup(string Controller, TeamDefinition Team, ClientBinding[] Clients, DetectedClient[]? Identities = null)
 {
     internal MemoryFeature IdentityFeature { get; init; } = MemoryFeature.ScreenDetection;
@@ -54,12 +74,17 @@ internal static class Routing
         {
 
 
-            Check(Id(button.Id) && buttons.Add(button.Id) && button.Label is { Length: <= 24 }
+            Check(button is not null && Id(button.Id) && buttons.Add(button.Id) && button.Label is { Length: <= 24 }
                 && button.Rules is { Length: <= 24 } && (
                     button.Rules.Length > 0), "Invalid or duplicate button.");
+            Check(Enum.IsDefined(button.TargetRequirement), "Choose any target, players and player pets, or NPCs excluding player pets.");
+            ActionSequenceSettings.ValidateRepeatInterval(button.RepeatInterval);
 
             foreach (var rule in button.Rules)
             {
+                Check(rule is not null, "A mapping needs a shortcut and recipient.");
+                Check(rule.PauseAfterMilliseconds is >= 0 and <= ActionSequenceSettings.MaxPauseAfterMilliseconds,
+                    "Enter a pause from 0 to 600 seconds, with up to three decimal places.");
                 TeamBar.SpellOverlayKey.Parse(rule.Key); var selector = rule.Target;
                 Check(selector is not null && (selector.CharacterId is not null || selector.Class is not null || selector.PersonaId is not null), "A mapping needs a target.");
                 Check(selector.CharacterId is null || characters.Contains(selector.CharacterId), "Unknown character in mapping.");
@@ -92,7 +117,13 @@ internal static class Routing
         {
             var chord = TeamBar.SpellOverlayKey.Parse(entry.Rule.Key);
             return new RoutedTap(client.ProcessId, persona.Id, label,
-                TeamBar.SpellOverlayKey.Format(chord.Key, chord.Modifiers), chord.Scan, chord.Modifiers);
+                TeamBar.SpellOverlayKey.Format(chord.Key, chord.Modifiers), chord.Scan, chord.Modifiers)
+            {
+                PauseAfterMilliseconds = entry.Rule.PauseAfterMilliseconds,
+                TargetRequirement = button.TargetRequirement,
+                StopOnTargetChange = button.StopOnTargetChange,
+                RepeatInterval = button.RepeatInterval
+            };
         }).ToArray();
     }
     private static (ButtonRule Rule, int Index)[] WinningRules(TeamButton button, PersonaProfile persona)

@@ -95,7 +95,7 @@ public partial class SetupWindow : W.Window
     private void CaptureRules()
     {
         if (loading || selected is null) return;
-        selected.Rules = rows.Select(r => new ButtonRule(r.Target.Target, r.Chord)).ToArray();
+        selected.Rules = rows.Select(r => new ButtonRule(r.Target.Target, r.Chord) { PauseAfterMilliseconds = r.PauseAfterMilliseconds }).ToArray();
     }
     private void LoadButton()
     {
@@ -118,18 +118,22 @@ public partial class SetupWindow : W.Window
                 string detail = target.PersonaId is not null ? "Only while this persona is active" : target.CharacterId is not null ? target.Class is null ? "Any active persona" : "Only while this class is active" : "Class default · all matching characters";
                 choices.Add(new(TeamEditing.SelectorKey(target), label, detail, target));
             }
-            foreach (var rule in selected.Rules) AddRow(choices.Single(c => c.Id == TeamEditing.SelectorKey(rule.Target)), rule.Key);
+            foreach (var rule in selected.Rules) AddRow(choices.Single(c => c.Id == TeamEditing.SelectorKey(rule.Target)), rule.Key, rule.PauseAfterMilliseconds);
+            SequenceTargetRequirement.SelectedIndex = (int)selected.TargetRequirement;
+            StopSequenceOnTargetChange.IsChecked = selected.StopOnTargetChange;
+            RepeatMinimumSeconds.Text = selected.RepeatMinimumSeconds;
+            RepeatMaximumSeconds.Text = selected.RepeatMaximumSeconds;
             FloatButton.IsChecked = selected.Floating;
         }
         finally { loading = false; }
         UpdatePreview();
     }
-    private void AddRow(RecipientChoice target, string key)
+    private void AddRow(RecipientChoice target, string key, int pauseAfterMilliseconds = 0)
     {
-        var row = new RuleRow(target, key);
+        var row = new RuleRow(target, key, pauseAfterMilliseconds);
         row.PropertyChanged += (_, change) =>
         {
-            if (loading || change.PropertyName is not (nameof(RuleRow.Target) or nameof(RuleRow.Key) or nameof(RuleRow.Modifiers))) return;
+            if (loading || change.PropertyName is not (nameof(RuleRow.Target) or nameof(RuleRow.Key) or nameof(RuleRow.Modifiers) or nameof(RuleRow.PauseSeconds))) return;
             CaptureRules(); MarkChanged();
         };
         rows.Add(row);
@@ -365,6 +369,7 @@ public partial class SetupWindow : W.Window
         Check(clients.Count == 2 && clients.All(c => c.Included), "Modern editor discovery failed.");
         AssignmentSelfTest();
         KeyPickerSelfTest(Check);
+        SequenceEditorSelfTest(Check);
         Check(drafts.Count == 0 && standaloneDrafts.Count == 2 && groupDrafts.Single().Buttons.Length == 2,
             "Legacy bar did not migrate to shared button references.");
         string id = selected!.Id;

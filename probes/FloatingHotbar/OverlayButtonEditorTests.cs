@@ -27,8 +27,9 @@ internal partial class OverlayButtonEditor
         CharacterProfile[] characters = [new("oak", "Oak"), new("birch", "Birch")];
         PersonaProfile[] personas = [new("oak-shaman", "oak", "Shaman")];
         var value = new StandaloneButton(1, "assist", "Assist & Attack", characters, personas,
-            [new(new(CharacterId: "birch"), "Ctrl+Shift+Y"), new(new(PersonaId: "oak-shaman"), "Alt+3")],
-            [new(Class: "Shaman")], FollowCharacterId: "oak", Floating: false) { Icon = "swords" };
+            [new(new(CharacterId: "birch"), "Ctrl+Shift+Y") { PauseAfterMilliseconds = 5000 }, new(new(PersonaId: "oak-shaman"), "Alt+3")],
+            [new(Class: "Shaman")], FollowCharacterId: "oak", Floating: false)
+        { Icon = "swords", TargetRequirement = TargetRequirement.Beneficial, StopOnTargetChange = true, RepeatInterval = new(1500, 2500) };
         SavedButton[] saved = [new("fixture", value, []), new("fixture2", value with { Id = "follow", Label = "Follow Oak", Icon = "follow" }, [])];
         List<W.DependencyObject> Descendants(W.DependencyObject root)
         {
@@ -100,8 +101,10 @@ internal partial class OverlayButtonEditor
             Click(editor, "Done");
             check(result?.Rules[1].Key == "Ctrl+Shift+Alt+Y" && result.Id == value.Id && result.Rules[0] == value.Rules[0]
                 && result.Rules[1].Target == value.Rules[1].Target && result.Icon == "melody" && result.Label == "" && result.ShowFor == value.ShowFor
-                && result.FollowCharacterId == value.FollowCharacterId && !result.Floating && value.Rules[1].Key == "Alt+3",
-                "An icon-only edit keeps the saved button ID, other recipients, visibility and anchor.");
+                && result.FollowCharacterId == value.FollowCharacterId && !result.Floating && value.Rules[1].Key == "Alt+3"
+                && result.TargetRequirement == value.TargetRequirement && result.StopOnTargetChange == value.StopOnTargetChange
+                && result.Rules[0].PauseAfterMilliseconds == 5000 && result.RepeatInterval == value.RepeatInterval,
+                "An icon-only edit keeps the saved button ID, other recipients, visibility, anchor, pauses, repeat range and target guards.");
             foreach (string key in InputKeys.Names)
             {
                 var row = new EditRow(new(new(Class: "Shaman"), "")) { Record = new() };
@@ -129,6 +132,89 @@ internal partial class OverlayButtonEditor
             check(saves == 0 && creating.ErrorMessage.Text.Contains("shortcut"), "Incomplete in-overlay drafts stay open and never reach persistence.");
         }
         finally { creating.Close(); }
+
+        StandaloneButton? sequenceResult = null;
+        var sequenceEditor = (OverlayButtonEditor)CreateEditor(theme, value, false, 1, edited => sequenceResult = edited);
+        try
+        {
+            Layout(sequenceEditor);
+            var pauses = Descendants(sequenceEditor.PanelRoot).OfType<C.TextBox>()
+                .Where(c => W.Automation.AutomationProperties.GetName(c) == "Pause after in seconds").ToArray();
+            check(pauses.Length == 2 && pauses[0].Text == "5" && pauses[1].Text == "0",
+                "The popup shows a pause for each ordered keypress, including saved pauses.");
+            foreach (string invalid in new[] { "", "-1", "NaN", "Infinity", "601", ActionSequenceSettings.FormatPauseSeconds(600001) })
+            {
+                pauses[1].Text = invalid; Click(sequenceEditor, "Done");
+                check(sequenceResult is null && sequenceEditor.ErrorMessage.Text.Contains("pause", StringComparison.OrdinalIgnoreCase),
+                    "The popup refuses an invalid pause before persistence: " + invalid);
+            }
+            pauses[1].Text = ActionSequenceSettings.FormatPauseSeconds(4250);
+            Find<C.ComboBox>(sequenceEditor, "Target requirement").SelectedIndex = (int)TargetRequirement.Detrimental;
+            Find<C.CheckBox>(sequenceEditor, "Stop when target changes or dies").IsChecked = false;
+            Click(sequenceEditor, "Done");
+            check(sequenceResult?.Rules[0].PauseAfterMilliseconds == 5000 && sequenceResult.Rules[1].PauseAfterMilliseconds == 4250
+                && sequenceResult.TargetRequirement == TargetRequirement.Detrimental && !sequenceResult.StopOnTargetChange
+                && sequenceResult.Rules.Select(rule => rule.Key).SequenceEqual(value.Rules.Select(rule => rule.Key)),
+                "The popup edits fractional pauses and target guards while preserving keypress order.");
+        }
+        finally { sequenceEditor.Close(); }
+
+        StandaloneButton? repeatResult = null;
+        var repeatEditor = (OverlayButtonEditor)CreateEditor(theme, value with { RepeatInterval = null }, false, 1, b => repeatResult = b);
+        try
+        {
+            var minimum = Find<C.TextBox>(repeatEditor, "Minimum repeat seconds");
+            var maximum = Find<C.TextBox>(repeatEditor, "Maximum repeat seconds");
+            check(minimum.Text == "1" && maximum.Text == "2" && minimum.IsEnabled && maximum.IsEnabled
+                && !Descendants(repeatEditor.PanelRoot).OfType<C.CheckBox>().Any(c => W.Automation.AutomationProperties.GetName(c) == "Repeat every"),
+                "Every button exposes editable hold-to-repeat bounds without a repeat checkbox or automatic start.");
+            foreach (var invalid in new[] { ("", "2"), ("0", "2"), ("-1", "2"), ("NaN", "2"), ("3", "2"), ("1", "601") })
+            {
+                minimum.Text = invalid.Item1; maximum.Text = invalid.Item2; Click(repeatEditor, "Done");
+                check(repeatResult is null && repeatEditor.ErrorMessage.Visibility == W.Visibility.Visible,
+                    "The popup refuses an invalid repeat range before persistence: " + invalid);
+            }
+            minimum.Text = ActionSequenceSettings.FormatPauseSeconds(1250);
+            maximum.Text = ActionSequenceSettings.FormatPauseSeconds(2250); Click(repeatEditor, "Done");
+            check(repeatResult?.RepeatInterval == new RepeatInterval(1250, 2250)
+                && repeatResult.Rules.SequenceEqual(value.Rules) && repeatResult.TargetRequirement == value.TargetRequirement
+                && repeatResult.StopOnTargetChange == value.StopOnTargetChange,
+                "A fractional repeat range saves without changing action order, pauses or target guards.");
+        }
+        finally { repeatEditor.Close(); }
+        var repeatDefault = (OverlayButtonEditor)CreateEditor(theme, value with { RepeatInterval = null }, false, 1, b => repeatResult = b);
+        try
+        {
+            Click(repeatDefault, "Done");
+            check(repeatResult?.RepeatInterval is null && repeatResult?.Rules.SequenceEqual(value.Rules) == true,
+                "Saving a default interval preserves absent legacy configuration and all existing actions.");
+        }
+        finally { repeatDefault.Close(); }
+
+        var sequenceExample = value with
+        {
+            Label = "DoT sequence", TargetRequirement = TargetRequirement.Detrimental, StopOnTargetChange = true, RepeatInterval = null,
+            Rules = [new(new(PersonaId: "oak-shaman"), "Alt+1") { PauseAfterMilliseconds = 5000 },
+                new(new(PersonaId: "oak-shaman"), "Alt+2") { PauseAfterMilliseconds = 4000 }]
+        };
+        var sequencePreview = (OverlayButtonEditor)CreateEditor(theme, sequenceExample, false, 1, _ => { });
+        try
+        {
+            Layout(sequencePreview);
+            GroupEditorTests.Screenshot(sequencePreview.PanelRoot, output + ".sequence-editor.png");
+        }
+        finally { sequencePreview.Close(); }
+        var repeatPreview = (OverlayButtonEditor)CreateEditor(theme, sequenceExample with
+        {
+            Label = "Spam 1 & 2", RepeatInterval = new(1000, 2000),
+            Rules = [new(new(PersonaId: "oak-shaman"), "1"), new(new(PersonaId: "oak-shaman"), "2")]
+        }, false, 1, _ => { });
+        try
+        {
+            Layout(repeatPreview);
+            GroupEditorTests.Screenshot(repeatPreview.PanelRoot, output + ".repeat-editor.png");
+        }
+        finally { repeatPreview.Close(); }
 
         // Exercise the real HWND-scoped WPF filter with messages raised only in
         // this fixture dispatcher. These messages never enter the OS input queue.

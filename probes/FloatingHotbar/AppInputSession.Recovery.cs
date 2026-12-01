@@ -252,7 +252,8 @@ internal sealed partial class AppInputSession
                 Report("Waiting for your selected characters to return. Buttons will reconnect automatically.");
                 return;
             }
-            if (Owner is not null && !Owner.workspace.CanReconnect) return;
+            if (Owner is not null && !Owner.workspace.CanReconnect)
+            { Owner.workspace.StopRepeatForReconfiguration(); return; }
             using var acquired = transition();
             if (acquired is null) return;
             Rebuilding = true;

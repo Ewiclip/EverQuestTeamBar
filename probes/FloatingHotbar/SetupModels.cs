@@ -23,6 +23,29 @@ internal sealed class ButtonDraft(TeamButton value) : Observable
     }
     internal void RefreshIconPreview() => Notify(nameof(Icon));
     private ButtonRule[] rules = value.Rules;
+    public TargetRequirement TargetRequirement { get; set; } = value.TargetRequirement;
+    public bool StopOnTargetChange { get; set; } = value.StopOnTargetChange;
+    private bool repeatIntervalWasSaved = value.RepeatInterval is not null;
+    public string RepeatMinimumSeconds { get; set; } = ActionSequenceSettings.FormatPauseSeconds(value.RepeatInterval?.MinimumMilliseconds ?? 1000);
+    public string RepeatMaximumSeconds { get; set; } = ActionSequenceSettings.FormatPauseSeconds(value.RepeatInterval?.MaximumMilliseconds ?? 2000);
+    public RepeatInterval? RepeatInterval
+    {
+        get
+        {
+            try
+            {
+                var interval = ActionSequenceSettings.ParseRepeatInterval(RepeatMinimumSeconds, RepeatMaximumSeconds);
+                return !repeatIntervalWasSaved && interval == ActionSequenceSettings.DefaultRepeatInterval ? null : interval;
+            }
+            catch (InvalidDataException) { return new(-1, -1); } // Preserve unfinished text; routing validation refuses the draft.
+        }
+        set
+        {
+            repeatIntervalWasSaved = value is not null;
+            RepeatMinimumSeconds = ActionSequenceSettings.FormatPauseSeconds(value?.MinimumMilliseconds ?? 1000);
+            RepeatMaximumSeconds = ActionSequenceSettings.FormatPauseSeconds(value?.MaximumMilliseconds ?? 2000);
+        }
+    }
     internal StandaloneButton? Document { get; set; }
     internal byte[]? SavedBytes { get; set; }
     internal bool Dirty { get; set; }
@@ -41,10 +64,13 @@ internal sealed class ButtonDraft(TeamButton value) : Observable
 
     public ButtonRule[] Rules { get => rules; set { rules = value; Notify(nameof(Description)); Notify(nameof(ManagementName)); } }
     public string Description =>
-        Rules.Length == 0 ? "Add a recipient to get started" : Document is null ? $"{Rules.Length} mapping{(Rules.Length == 1 ? "" : "s")} · runs once per click"
+        Rules.Length == 0 ? "Add a recipient to get started" : Document is null ? $"{Rules.Length} mapping{(Rules.Length == 1 ? "" : "s")} · click once or hold to repeat"
             : (Floating ? "Floating" : "Groups only") + (!PersonaSpecific ? " · always visible" : ShowFor.Length == 0 ? " · choose visibility" : $" · {ShowFor.Length} visibility condition{(ShowFor.Length == 1 ? "" : "s")}");
     internal void VisibilityChanged() => Notify(nameof(Description));
-    public TeamButton Build() => new(Id, Label, Rules) { Extra = value.Extra };
+    public TeamButton Build() => new(Id, Label, Rules)
+    {
+        Extra = value.Extra, TargetRequirement = TargetRequirement, StopOnTargetChange = StopOnTargetChange, RepeatInterval = RepeatInterval
+    };
 }
 internal sealed class ClientOption(DetectedClient client, bool included) : Observable
 {
@@ -59,7 +85,7 @@ internal sealed class ClientOption(DetectedClient client, bool included) : Obser
     public bool Included { get => CanConnect && selected; set { if (selected == value) return; selected = value; Notify(); } }
 }
 internal sealed record RecipientChoice(string Id, string Label, string Detail, TargetSelector Target);
-internal sealed class RuleRow(RecipientChoice choice, string key) : Observable
+internal sealed class RuleRow(RecipientChoice choice, string key, int pauseAfterMilliseconds = 0) : Observable
 {
     private RecipientChoice target = choice;
     public RecipientChoice Target { get => target; set { if (value is null || value == target) return; target = value; Notify(); } }
@@ -68,6 +94,16 @@ internal sealed class RuleRow(RecipientChoice choice, string key) : Observable
     private int modifiers = key.Length == 0 ? 0 : SpellOverlayKey.Parse(key).Modifiers;
     public int Modifiers { get => modifiers; set { if (value < 0 || value == modifiers) return; modifiers = value; Notify(); } }
     internal string Chord => Key.Length == 0 ? "" : SpellOverlayKey.Format(Key, Modifiers);
+    private string pauseSeconds = ActionSequenceSettings.FormatPauseSeconds(pauseAfterMilliseconds);
+    public string PauseSeconds { get => pauseSeconds; set { if (value == pauseSeconds) return; pauseSeconds = value; Notify(); } }
+    internal int PauseAfterMilliseconds
+    {
+        get
+        {
+            try { return ActionSequenceSettings.ParsePauseSeconds(PauseSeconds); }
+            catch (InvalidDataException) { return -1; } // Keep an invalid edit visible; validation prevents saving it.
+        }
+    }
     private string conflictMessage = "";
     public string ConflictMessage => conflictMessage;
     public bool HasConflict => conflictMessage.Length > 0;

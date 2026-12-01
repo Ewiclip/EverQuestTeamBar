@@ -24,6 +24,7 @@ public partial class SpellOverlayManagerWindow
             var buttons = await Task.Run(ReadDockButtons);
             if (revision == dockReadGeneration) { savedDockButtons = buttons; dockLibraryError = null; }
         }
+        catch (InputSettingsPendingException) { /* Keep the roster while an atomic save is being published. */ }
         catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException or UnauthorizedAccessException)
         { if (revision == dockReadGeneration) { savedDockButtons = []; dockLibraryError = e.Message; } }
     }

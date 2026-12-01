@@ -51,7 +51,7 @@ public partial class SetupWindow
     private static ButtonDraft DraftFromSavedButton(SavedButton saved)
     {
         var doc = saved.Value;
-        return new(new(doc.Id, doc.Label, doc.Rules))
+        return new(new(doc.Id, doc.Label, doc.Rules) { TargetRequirement = doc.TargetRequirement, StopOnTargetChange = doc.StopOnTargetChange, RepeatInterval = doc.RepeatInterval })
         {
             Document = doc, ShowFor = doc.ShowFor, PersonaSpecific = doc.ShowFor.Length > 0, SavedBytes = saved.Bytes,
             FollowCharacterId = doc.FollowCharacterId, Floating = doc.Floating
@@ -73,7 +73,11 @@ public partial class SetupWindow
         finally { filteringLibrary = false; }
         FilterLibrary();
     }
-    private StandaloneButton DocumentFor(ButtonDraft draft) => new(1, draft.Id, draft.Label, team.Characters, team.Personas, draft.Build().Rules, draft.ShowFor, draft.FollowCharacterId, draft.Floating) { Extra = draft.Document?.Extra, Icon = draft.Document?.Icon };
+    private StandaloneButton DocumentFor(ButtonDraft draft) => new(1, draft.Id, draft.Label, team.Characters, team.Personas, draft.Build().Rules, draft.ShowFor, draft.FollowCharacterId, draft.Floating)
+    {
+        Extra = draft.Document?.Extra, Icon = draft.Document?.Icon,
+        TargetRequirement = draft.TargetRequirement, StopOnTargetChange = draft.StopOnTargetChange, RepeatInterval = draft.RepeatInterval
+    };
     private void Library_Changed(object sender, W.RoutedEventArgs e)
     {
         if (!initialized) return;
@@ -157,6 +161,7 @@ public partial class SetupWindow
         AddButton_Click(this, new()); NameField.Text = "Persona action"; AddRecipient_Click(this, new());
         StandaloneTests.Check(SaveControl.IsEnabled && selected?.Document is not null, "Standalone creation failed.");
         KeyPickerSelfTest(StandaloneTests.Check);
+        SequenceEditorSelfTest(StandaloneTests.Check);
         StandaloneTests.Check(selected!.ShowFor.Length == 0 && !selected.PersonaSpecific, "New buttons must not require a second persona selection.");
         // Simulate a saved button from an older editor: unrelated edits must preserve its existing rules.
         selected.ShowFor = [new(Class: "Cleric"), new(PersonaId: "runa-sk")]; selected.PersonaSpecific = true;

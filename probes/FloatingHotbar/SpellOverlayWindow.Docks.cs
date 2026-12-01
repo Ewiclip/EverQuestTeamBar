@@ -125,7 +125,44 @@ internal sealed partial class SpellOverlayWindow
             dockSides[group.Side].Children.Add(panel); dockPanels[group.Id] = (panel, grip);
         }
         RefreshEditorSource();
+        RefreshRepeatAppearance();
         measureNeeded = true;
+    }
+
+    private void SetRepeatingAction(string? actionKey)
+    {
+        if (repeatingActionKey == actionKey) return;
+        repeatingActionKey = actionKey;
+        RefreshRepeatAppearance();
+    }
+
+    private void RefreshRepeatAppearance()
+    {
+        foreach (var row in dockRows)
+        {
+            if (editingButtons || row.Button.HasConflict) continue;
+            bool repeating = IsRepeatingDock(row.Button.Id);
+            var fill = FloatingThemes.Color(theme.Button);
+            if (repeating) fill = FloatingPainter.Mix(fill, FloatingThemes.Color(theme.Accent), .16f);
+            row.Border.Background = new M.SolidColorBrush(M.Color.FromRgb(fill.R, fill.G, fill.B));
+            row.Border.BorderBrush = Brush(repeating ? theme.Accent : theme.ButtonBorder);
+            row.Border.BorderThickness = new(repeating ? 2 : 1);
+            row.Border.Opacity = repeating || row.Button.Available && dockError is null ? 1 : .5;
+            row.Border.Cursor = repeating || row.Button.Available ? I.Cursors.Hand : I.Cursors.Arrow;
+            row.Border.ToolTip = repeating ? "Repeating · click to stop" : dockError
+                ?? (row.Button.Available ? "Click once · hold to repeat\n" + row.Button.Hint : row.Button.Hint);
+            W.Automation.AutomationProperties.SetItemStatus(row.Border, repeating ? "Repeating · click to stop" : "");
+        }
+        foreach (var row in clickRows)
+        {
+            bool repeating = IsRepeatingSpell(row.Parent);
+            if (normalSpellRepeatBorders.TryGetValue(row.Border, out var normal))
+                row.Border.BorderBrush = repeating ? Brush(theme.Accent) : normal;
+            row.Border.BorderThickness = new(repeating ? 2 : 1);
+            W.Automation.AutomationProperties.SetItemStatus(row.Border, repeating ? "Repeating · click to stop" : "");
+            string detail = normalSpellRepeatHints.GetValueOrDefault(row.Border) ?? SpellActionHint(row.Parent);
+            row.Border.ToolTip = repeating ? "Repeating · click to stop\n" + detail : detail;
+        }
     }
 
     private C.Grid DockTitleField(SpellDockGroup group)

@@ -1,6 +1,6 @@
 # Arrange buttons and groups
 
-A group holds references to your saved buttons. Adding a saved button to another group reuses its shortcuts.
+A group holds references to your saved buttons. Adding a saved button to another group reuses its shortcuts, pauses, repeat interval, and target checks.
 
 ## Build a floating group
 
@@ -16,7 +16,7 @@ A group holds references to your saved buttons. Adding a saved button to another
 1. Select the **pencil** on a spell overlay. Click a group’s title to rename it, or clear the field to hide the title during play. Press **Enter** to save or **Esc** to cancel.
 2. Use **+** on an empty edge to place its first button. Inside a group, click **+** in the row and column you want. For example, click the **+** to the right of the third button to start a new column on row three. The two spaces above it stay empty until you fill them. The **+** below each column adds a button on the next row of the group.
 3. Pick a saved button to add it to the bar. Its name, icon, and shortcuts stay in sync everywhere you use it. Choose **Create button…** if you want a different button.
-4. To edit a placed button, click it. Select the shortcut beside each recipient and press the keys together. Click the icon beside the name to search the built-in item and spell artwork by icon ID or spell name. No EQ folder is required. **Game artwork…** optionally uses an installation's newer artwork and spell names; built-in icons remain available. Builds that include item names also let you search by item name. Clear the name for a centered icon.
+4. To edit a placed button, click it. Select the shortcut beside each recipient and press the keys together. Set **Pause after** in seconds to wait before that recipient's next keypress. Use **Cast on** and **Stop when target changes or dies** to configure target checks. [How pauses and target checks work](first-button.md#add-pauses-and-target-checks). **Repeat every** sets the random interval used when you long-click the button during play. A short click runs it once; a long click starts repeating all its actions; another click on any placement of that saved button stops it. [How repeat works](first-button.md#repeat-a-button-until-you-stop-it). Click the icon beside the name to search the built-in item and spell artwork by icon ID or spell name. No EQ folder is required. **Game artwork…** optionally uses an installation's newer artwork and spell names; built-in icons remain available. Builds that include item names also let you search by item name. Clear the name for a centered icon.
 5. Select **Done** to save the button, then the bar’s checkmark to finish editing. Removing the last button in a column collapses it. If the whole group is empty, use the **+** on that edge to add its first button again.
 
 Drag the **Edit shortcuts** heading to move the editor. The editor and the button you clicked both glow gold, and a gold line connects them while you edit. A pencil marks the selected button even if the same saved button appears on another bar.

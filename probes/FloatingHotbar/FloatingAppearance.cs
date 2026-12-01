@@ -88,9 +88,11 @@ internal static class FloatingPainter
     internal static RectangleF ActionBounds(int column, FloatingHandle handle, int row = 0) =>
         new(OuterPadding + (handle == FloatingHandle.Left ? HeaderHeight : 0) + column * (ActionWidth + ColumnGap),
             OuterPadding + (handle == FloatingHandle.Top ? HeaderHeight + OuterPadding : 0) + row * (ActionHeight + RowGap), ActionWidth, ActionHeight);
-    internal static string ActionHint(ButtonMapping action)
+    internal static string ActionHint(ButtonMapping action, bool repeating = false)
     {
         string detail = action.DisabledReason ?? string.Join("\n", action.Targets.Select(t => t.Character + " · " + t.Key));
+        if (repeating) detail = "Repeating · click to stop\n" + detail;
+        else if (action.DisabledReason is null) detail = "Click once · hold to repeat\n" + detail;
         return string.IsNullOrWhiteSpace(action.Label) ? detail : action.Label + "\n" + detail;
     }
     internal static Color ConflictColor(FloatingTheme theme) => FloatingThemes.Color(theme.Button).GetBrightness() > .5f
@@ -129,7 +131,8 @@ internal static class FloatingPainter
         }
     }
     internal static void Draw(Graphics g, string heading, ButtonMapping[] actions, FloatingAppearance appearance,
-        bool busy = false, int pressed = -1, int hovered = -1, RectangleF[]? cells = null, Size? canvas = null, bool standalone = false)
+        bool busy = false, int pressed = -1, int hovered = -1, RectangleF[]? cells = null, Size? canvas = null, bool standalone = false,
+        int repeating = -1)
     {
         if (actions.Length == 0 && canvas is null) return;
         var handle = HandleFor(heading, appearance, standalone);
@@ -157,11 +160,12 @@ internal static class FloatingPainter
         {
             var r = cells?[i] ?? ActionBounds(i, handle); var action = actions[i];
             bool disabled = action.DisabledReason is not null;
+            bool running = i == repeating;
             var color = FloatingThemes.Color(theme.Button);
             if (disabled) color = Mix(color, conflictColor, .16f);
-            else if (i == pressed) color = Mix(color, accent, .24f); else if (i == hovered) color = Mix(color, accent, .1f);
+            else if (i == pressed) color = Mix(color, accent, .24f); else if (running) color = Mix(color, accent, .16f); else if (i == hovered) color = Mix(color, accent, .1f);
             using var buttonFill = new SolidBrush(color);
-            using var buttonBorder = new Pen(disabled ? conflictColor : i == pressed || i == hovered ? accent : FloatingThemes.Color(theme.ButtonBorder), disabled || i == pressed ? 2 : 1);
+            using var buttonBorder = new Pen(disabled ? conflictColor : i == pressed || i == hovered || running ? accent : FloatingThemes.Color(theme.ButtonBorder), disabled || i == pressed || running ? 2 : 1);
             using var labelBrush = new SolidBrush(disabled ? conflictColor : fg);
             using var shape = Shape(r, 5);
             g.FillPath(buttonFill, shape); g.DrawPath(buttonBorder, shape);
@@ -179,8 +183,9 @@ internal static class FloatingPainter
                 g.DrawString(glyph, iconFont, labelBrush, new RectangleF(hasLabel ? r.X + inset : centerX - 13, r.Y, 26, r.Height), glyphFormat);
                 inset += 26;
             }
-            if (hasLabel) g.DrawString(action.Label, labelFont, labelBrush, new RectangleF(r.X + inset, r.Y, r.Width - inset - 9, r.Height), labelFormat);
-            if (busy) g.FillEllipse(muted, r.Right - 8, r.Y + 5, 3, 3);
+            if (hasLabel) g.DrawString(action.Label, labelFont, labelBrush, new RectangleF(r.X + inset, r.Y, r.Width - inset - (running ? 23 : 9), r.Height), labelFormat);
+            if (running) g.FillRectangle(accentBrush, r.Right - 17, r.Y + (r.Height - 7) / 2, 7, 7);
+            else if (busy) g.FillEllipse(muted, r.Right - 8, r.Y + 5, 3, 3);
         }
     }
     internal static readonly ButtonMapping[] Samples = [new("invis", "Invisibility", [new("Runa", "5"), new("Fellwort", "5")]), new("assist", "Assist", [new("Runa", "1"), new("Fellwort", "2")])];

@@ -96,12 +96,38 @@ internal sealed record DockButtonMove(SpellDockGroup SourceGroup, string ButtonI
 }
 internal sealed record SpellDockButton(string Id, string Label, string Revision, string Recipients, bool Available, string Hint, bool Visible = true, bool HasConflict = false);
 internal sealed class InputRosterChangedException(string message) : IOException(message);
+// Resolve/initialize the profile once, then read fresh button definitions without
+// rerunning profile migration and its exclusive lock on every input/status poll.
+internal sealed class SpellDockButtonReader(Func<string> resolveProfile) : IDisposable
+{
+    private readonly object gate = new();
+    private SavedInputSnapshot<SavedButton[]>? snapshot;
+    internal SavedButton[] Load()
+    {
+        lock (gate)
+        {
+            if (snapshot is null)
+            {
+                string profile = Path.GetFullPath(resolveProfile());
+                string folder = Path.GetDirectoryName(profile)!;
+                string buttons = Path.Combine(folder, "buttons");
+                snapshot = new(Path.GetDirectoryName(folder)!, file =>
+                    string.Equals(file, folder, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(file, buttons, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(Path.GetDirectoryName(file), buttons, StringComparison.OrdinalIgnoreCase)
+                        && file.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                        && Path.GetFileNameWithoutExtension(file).All(c => char.IsAsciiLetterOrDigit(c) || c == '-'),
+                    () => StandaloneButtons.Load(profile));
+            }
+            return snapshot.Read();
+        }
+    }
+    public void Dispose() { lock (gate) { snapshot?.Dispose(); snapshot = null; } }
+}
 internal static class SpellDockRules
 {
-    internal static SavedButton[] LoadButtons()
-    {
-        return StandaloneButtons.Load(TeamBarApplication.DefaultProfile());
-    }
+    private static readonly SpellDockButtonReader buttonReader = new(TeamBarApplication.DefaultProfile);
+    internal static SavedButton[] LoadButtons() => buttonReader.Load();
     internal static void Validate(SpellDockGroup[]? groups)
     {
         if (groups is null) return;

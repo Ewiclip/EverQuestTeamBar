@@ -28,7 +28,7 @@
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
   <Target Name="ValidateSingleVersion" BeforeTargets="PrepareForBuild">
-    <Error Condition="'$(TeamBarEdition)' != ''" Text="Team Bar has one version. Remove TeamBarEdition from the build command; looping is no longer supported." />
+    <Error Condition="'$(TeamBarEdition)' != ''" Text="Team Bar has one version. Remove TeamBarEdition from the build command; separate editions are no longer supported." />
     <Error Condition="$([System.String]::Copy(';$(DefineConstants);').Contains(';LOOPING;'))" Text="The LOOPING build flag is no longer supported." />
   </Target>
   <ItemGroup>
@@ -55,6 +55,7 @@
     <Compile Include="..\ItemCollectorProbe\AdvancedLootDecoder.cs" Link="AdvancedLootDecoder.cs" />
     <Compile Include="..\ItemCollectorProbe\LootContextDecoder.cs" Link="LootContextDecoder.cs" />
     <Compile Include="..\ItemCollectorProbe\TargetDecoder.cs" Link="TargetDecoder.cs" />
+    <Compile Include="..\ItemCollectorProbe\ActionTargetReader.cs" Link="ActionTargetReader.cs" />
     <Compile Include="..\ItemCollectorProbe\TargetBuffDecoder.cs" Link="TargetBuffDecoder.cs" />
     <Compile Include="..\ItemCollectorProbe\TargetLayoutResolver.cs" Link="TargetLayoutResolver.cs" />
     <Compile Include="..\ItemCollectorProbe\TargetBuffDecoderTests.cs" Link="TargetBuffDecoderTests.cs" Condition="'$(TeamBarReleaseBuild)' != 'true'" />

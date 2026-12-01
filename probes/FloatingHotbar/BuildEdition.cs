@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 internal static class BuildEdition
 {
     internal const string Id = "team-bar", Label = "Team Bar";
-    internal const string ReadyHint = "Ready · one tap per click";
+    internal const string ReadyHint = "Ready · click once; long click to repeat";
     internal static JsonSerializerOptions JsonOptions()
     {
         var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
@@ -14,8 +14,9 @@ internal static class BuildEdition
     }
 }
 
-// Legacy files may still contain repeats. Import them as one-tap mappings and
-// discard loop controls before deserializing: no runtime model can repeat input.
+// Retired loop fields must not reactivate on import. RepeatInterval configures
+// the timing of a future deliberate long click; loading it never starts a
+// running repeat session. Old loop-control buttons still have no action.
 internal sealed class OneTapProfileConverter : JsonConverterFactory
 {
     public override bool CanConvert(Type type) => type == typeof(TeamDefinition) || type == typeof(TeamButton)

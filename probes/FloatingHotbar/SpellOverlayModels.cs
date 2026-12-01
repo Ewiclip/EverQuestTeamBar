@@ -222,6 +222,7 @@ internal static class SpellOverlayStore
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try { using (var stream = new FileStream(temp, FileMode.CreateNew)) { stream.Write(bytes); stream.Flush(true); } File.Move(temp, path, true); }
         finally { if (File.Exists(temp)) File.Delete(temp); }
+        SavedInputSettings.NotifySaved(path);
         return bytes;
     }
 }

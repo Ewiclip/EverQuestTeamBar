@@ -10,6 +10,7 @@ internal partial class OverlayButtonEditor
     {
         internal TargetSelector Target = rule.Target;
         internal string Chord = rule.Key;
+        internal string PauseSeconds = ActionSequenceSettings.FormatPauseSeconds(rule.PauseAfterMilliseconds);
         internal C.Button Record = null!;
     }
 

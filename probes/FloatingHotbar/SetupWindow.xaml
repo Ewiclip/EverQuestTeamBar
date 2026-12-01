@@ -565,7 +565,29 @@
       <TextBlock Text="Turn this off to use the button only in groups. Its mappings stay in your library." Style="{StaticResource Hint}" Margin="0,5,0,0"/>
       <StackPanel x:Name="RecipientPanel">
       <TextBlock Text="Send to" FontWeight="SemiBold" Margin="0,18,0,8"/>
-      <TextBlock Text="One click runs these keypresses in order." ToolTip="Hold multiple modifiers for combinations such as Ctrl+Shift+H. Keys can be reused: E and Alt+E are different chords." Style="{StaticResource Hint}" Margin="0,0,0,10"/>
+      <TextBlock Text="Each character's keypresses run in order. Add a pause after a keypress to wait before the next." ToolTip="Hold multiple modifiers for combinations such as Ctrl+Shift+H. Keys can be reused: E and Alt+E are different chords." Style="{StaticResource Hint}" Margin="0,0,0,10"/>
+      <StackPanel Margin="0,0,0,14">
+       <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+        <TextBlock Text="Repeat every" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,10,0"
+                   ToolTip="Hold the button to repeat every action in order. All action pauses are kept, then a fresh random wait is added within this range. Click again to stop. Loading or reconnecting never starts repeat."/>
+        <StackPanel Orientation="Horizontal">
+         <TextBox x:Name="RepeatMinimumSeconds" Width="57" MaxLength="12" TextChanged="RepeatSeconds_Changed" AutomationProperties.Name="Minimum repeat seconds" ToolTip="Shortest interval in seconds, at least 1."/>
+         <TextBlock Text="to" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="6,0"/>
+         <TextBox x:Name="RepeatMaximumSeconds" Width="57" MaxLength="12" TextChanged="RepeatSeconds_Changed" AutomationProperties.Name="Maximum repeat seconds" ToolTip="Longest interval in seconds, no more than 600."/>
+         <TextBlock Text="seconds" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+        </StackPanel>
+       </StackPanel>
+       <TextBlock Text="Click once to run all actions. Hold the button to repeat; click it again to stop. Each cycle adds a fresh random wait." Style="{StaticResource Hint}" Margin="0,0,0,12"/>
+       <TextBlock Text="Cast on" Style="{StaticResource Hint}" Margin="0,0,0,4"/>
+       <ComboBox x:Name="SequenceTargetRequirement" SelectedIndex="0" SelectionChanged="SequenceTargetRequirement_Changed" AutomationProperties.Name="Target requirement"
+                 ToolTip="Target filters require Settings → Memory Reading → Enable Spell Bar Data. NPC filtering includes friendly NPCs; it checks target type, not faction.">
+        <ComboBoxItem Content="Any target"/><ComboBoxItem Content="Players and player pets"/><ComboBoxItem Content="NPCs (excluding player pets)"/>
+       </ComboBox>
+       <CheckBox x:Name="StopSequenceOnTargetChange" Content="Stop when target changes or dies" Style="{StaticResource FloatingToggle}" Margin="0,10,0,0"
+                 Checked="StopSequenceOnTargetChange_Changed" Unchecked="StopSequenceOnTargetChange_Changed" AutomationProperties.Name="Stop when target changes or dies"
+                 ToolTip="Requires Enable Spell Bar Data. Cancels remaining keypresses for this recipient; a spell already casting continues."/>
+       <TextBlock Text="Uses each recipient's own target. Nonmatching targets are skipped. Stop cancels that recipient's remaining keypresses if its target changes, is lost or dies." Style="{StaticResource Hint}" Margin="0,6,0,0"/>
+      </StackPanel>
       <TextBlock x:Name="ButtonConflictMessage" Foreground="{DynamicResource Error}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
       <ItemsControl x:Name="RuleList" AllowDrop="True" PreviewMouseMove="Rule_MouseMove" PreviewMouseLeftButtonUp="Rule_MouseUp" DragOver="Rule_DragOver" Drop="Rule_Drop">
        <ItemsControl.ItemTemplate><DataTemplate>
@@ -573,7 +595,7 @@
          <Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="1"/>
          <Style.Triggers><DataTrigger Binding="{Binding HasConflict}" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource Error}"/><Setter Property="BorderThickness" Value="2"/></DataTrigger></Style.Triggers>
         </Style></Border.Style>
-        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/><ColumnDefinition Width="34"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/><ColumnDefinition Width="34"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
          <TextBlock Text="⠿" FontSize="22" Foreground="{DynamicResource Muted}" Cursor="SizeAll" VerticalAlignment="Center" HorizontalAlignment="Center" PreviewMouseLeftButtonDown="RuleGrip_MouseDown" ToolTip="Drag to reorder this keypress"/>
          <ComboBox IsSynchronizedWithCurrentItem="False" Grid.Column="1" ItemsSource="{Binding RecipientChoices, RelativeSource={RelativeSource AncestorType=Window}}" SelectedItem="{Binding Target, Mode=TwoWay}" TextSearch.TextPath="Label" AutomationProperties.Name="Recipient">
           <ComboBox.ItemTemplate><DataTemplate><StackPanel><TextBlock Text="{Binding Label}"/><TextBlock Text="{Binding Detail}" Foreground="{DynamicResource Muted}" FontSize="10" Margin="0,2,0,0"/></StackPanel></DataTemplate></ComboBox.ItemTemplate>
@@ -583,7 +605,12 @@
           <StackPanel><TextBlock Text="Hold Key(s)" Style="{StaticResource Hint}" Margin="0,0,0,4"/><local:ModifierPicker Value="{Binding Modifiers, Mode=TwoWay}" AutomationProperties.Name="Modifiers to hold"/></StackPanel>
           <StackPanel Grid.Column="2"><TextBlock Text="Click Key" Style="{StaticResource Hint}" Margin="0,0,0,4"/><ComboBox IsSynchronizedWithCurrentItem="False" ItemsSource="{Binding SupportedKeys, RelativeSource={RelativeSource AncestorType=Window}}" SelectedItem="{Binding Key, Mode=TwoWay}" FontSize="14" FontWeight="SemiBold" MaxDropDownHeight="320" IsTextSearchEnabled="True" AutomationProperties.Name="Key to send"/></StackPanel>
          </Grid>
-         <TextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding ConflictMessage}" Foreground="{DynamicResource Error}" FontSize="11" TextWrapping="Wrap"><TextBlock.Style><Style TargetType="TextBlock">
+         <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Margin="0,8,0,0">
+          <TextBlock Text="Pause after" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+          <TextBox Text="{Binding PauseSeconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="74" MaxLength="12" AutomationProperties.Name="Pause after in seconds" ToolTip="Wait 0–600 seconds after this keypress. Use 0 for no pause."/>
+          <TextBlock Text="seconds" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+         </StackPanel>
+         <TextBlock Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding ConflictMessage}" Foreground="{DynamicResource Error}" FontSize="11" TextWrapping="Wrap"><TextBlock.Style><Style TargetType="TextBlock">
           <Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding HasConflict}" Value="True"><Setter Property="Visibility" Value="Visible"/><Setter Property="Margin" Value="0,8,0,0"/></DataTrigger></Style.Triggers>
          </Style></TextBlock.Style></TextBlock>
         </Grid></Border>

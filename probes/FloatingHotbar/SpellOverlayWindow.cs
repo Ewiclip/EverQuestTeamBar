@@ -15,6 +15,8 @@ internal sealed partial class SpellOverlayWindow : W.Window
     private FloatingTheme theme;
     private readonly Dictionary<(int, int, bool), (C.TextBlock Time, C.Image Icon, C.TextBlock Present, C.TextBlock Detail, C.Border Border)> rows = [];
     private readonly Dictionary<int, int> seenIcons = [];
+    private readonly Dictionary<C.Border, M.Brush> normalSpellRepeatBorders = [];
+    private readonly Dictionary<C.Border, string> normalSpellRepeatHints = [];
     private string layoutKey = "";
     private W.Size naturalSize;
     private bool followsFrame, measureNeeded = true;
@@ -29,7 +31,7 @@ internal sealed partial class SpellOverlayWindow : W.Window
             if (currentDefinition is { } d) openSettings?.Invoke(d.Id);
         }, openSettings is not null);
         IsVisibleChanged += (_, _) => { if (!IsVisible) { EndButtonEditing(); CancelLayoutEdit(); CancelSpellClick(); layoutLock?.Hide(); } };
-        Closed += (_, _) => { autoLockTimer.Stop(); EndButtonEditing(); CancelLayoutEdit(); clickShield?.Dispose(); clickShield = null; layoutLock?.CloseWithDisplay(); };
+        Closed += (_, _) => { autoLockTimer.Stop(); CancelSpellClick(); EndButtonEditing(); CancelLayoutEdit(); clickShield?.Dispose(); clickShield = null; layoutLock?.CloseWithDisplay(); };
         Title = "Team Bar · Spell overlay"; ShowInTaskbar = false; ShowActivated = false; Topmost = true;
         WindowStyle = W.WindowStyle.None; ResizeMode = W.ResizeMode.NoResize; AllowsTransparency = true;
         Background = M.Brushes.Transparent; FontFamily = new("Segoe UI"); IsHitTestVisible = false;
@@ -112,7 +114,7 @@ internal sealed partial class SpellOverlayWindow : W.Window
         string key = string.Join("|", allRows.Select(r => $"{r.Row.Priority}:{r.Row.DisplayPriority}:{r.Row.Rule.SpellId}:{r.Row.State}:{r.Row.Name}:{r.Child}:{r.Row.Missing}:{r.Row.Rule.ClickKey}"));
         if (key != layoutKey || rows.Count != allRows.Length)
         {
-            CancelSpellClick(); layoutKey = key; body.Children.Clear(); rows.Clear(); clickRows.Clear(); measureNeeded = true;
+            CancelSpellClick(); layoutKey = key; body.Children.Clear(); rows.Clear(); clickRows.Clear(); normalSpellRepeatBorders.Clear(); normalSpellRepeatHints.Clear(); measureNeeded = true;
             foreach (var (row, child) in allRows)
             {
                 var grid = new C.Grid { Margin = new(0, 3, 0, 3) };
@@ -142,8 +144,9 @@ internal sealed partial class SpellOverlayWindow : W.Window
                     ToolTip = parent.ClickKey is { } mapped ? $"Press {mapped} on {definition.Character} · {parent.Name}" : "Display only" };
                 W.Automation.AutomationProperties.SetName(rowBorder, rowBorder.ToolTip.ToString());
                 var normalBorder = rowBorder.BorderBrush;
+                normalSpellRepeatBorders[rowBorder] = normalBorder;
                 rowBorder.MouseEnter += (_, _) => { if (ClickSurface && parent.ClickKey is not null) rowBorder.BorderBrush = Brush(theme.Accent); };
-                rowBorder.MouseLeave += (_, _) => rowBorder.BorderBrush = normalBorder;
+                rowBorder.MouseLeave += (_, _) => rowBorder.BorderBrush = IsRepeatingSpell(parent) ? Brush(theme.Accent) : normalBorder;
                 body.Children.Add(rowBorder); clickRows.Add((rowBorder, parent));
                 rows[(row.Priority, row.Rule.SpellId, child)] = (time, image, present, detail, rowBorder);
             }
@@ -167,13 +170,15 @@ internal sealed partial class SpellOverlayWindow : W.Window
             string detail = string.Join(" · ", new[] { child ? null : row.Rule.ClickKey, caster }.Where(s => !string.IsNullOrEmpty(s)));
             SetDetail(controls.Present, present); SetDetail(controls.Detail, detail);
             var parent = definition.Spells[row.Priority - 1];
-            string action = parent.ClickKey is { } mapped ? $"Press {mapped} on {definition.Character} · {parent.Name}" : "Display only";
+            string action = SpellActionHint(parent);
             string description = string.Join("\n", new[] { action, present, caster }.Where(s => s.Length > 0));
             controls.Border.ToolTip = description;
+            normalSpellRepeatHints[controls.Border] = description;
             W.Automation.AutomationProperties.SetName(controls.Border, description);
             var icon = icons.Get(IconFor(row));
             if (!ReferenceEquals(controls.Icon.Source, icon)) controls.Icon.Source = icon;
         }
+        RefreshRepeatAppearance();
         if (measureNeeded)
         {
             // Child invalidations normally bubble during the next layout pass. Resolve them now so
@@ -188,6 +193,8 @@ internal sealed partial class SpellOverlayWindow : W.Window
             if (!followsFrame) { Width = naturalSize.Width * definition.Scale; Height = naturalSize.Height * definition.Scale; }
         }
     }
+    private string SpellActionHint(SpellWatch parent) => parent.ClickKey is { } mapped
+        ? $"Click once · hold to repeat {mapped} on {currentDefinition?.Character} · {parent.Name}" : "Display only";
     internal void Place(SpellOverlayDefinition definition, GameFrame? frame)
     {
         if (frame is null) { CancelLayoutEdit(); currentFrame = null; if (IsVisible) Hide(); return; }

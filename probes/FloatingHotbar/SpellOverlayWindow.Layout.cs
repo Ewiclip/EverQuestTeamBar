@@ -56,6 +56,7 @@ internal sealed partial class SpellOverlayWindow
     }
     private void UpdateInputMode()
     {
+        if (CanEdit || editingButtons) StopRepeatFromUi();
         UpdateClickShield();
         IsHitTestVisible = editingButtons || CanEdit || ClickSurface; Cursor = CanEdit ? I.Cursors.SizeAll : I.Cursors.Arrow;
         resizeGrip.Visibility = CanEdit ? W.Visibility.Visible : W.Visibility.Collapsed;

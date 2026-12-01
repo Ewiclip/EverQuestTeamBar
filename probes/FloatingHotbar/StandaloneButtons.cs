@@ -5,12 +5,18 @@ internal sealed record StandaloneButton(int Version, string Id, string Label, Ch
     PersonaProfile[] Personas, ButtonRule[] Rules, TargetSelector[] ShowFor, string? FollowCharacterId = null, bool Floating = true
     )
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public TargetRequirement TargetRequirement { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool StopOnTargetChange { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RepeatInterval? RepeatInterval { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Icon { get; init; }
     internal string ManagementName => TeamBar.OverlayButtonIcons.ManagementName(Label, Icon, Rules.FirstOrDefault()?.Key);
     [System.Text.Json.Serialization.JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
-    internal TeamDefinition AsTeam() => new(1, Characters, Personas, [new(Id, Label, Rules
-        )]);
+    internal TeamDefinition AsTeam() => new(1, Characters, Personas, [new(Id, Label, Rules)
+        { TargetRequirement = TargetRequirement, StopOnTargetChange = StopOnTargetChange, RepeatInterval = RepeatInterval }]);
 }
 internal sealed record SavedButton(string Path, StandaloneButton Value, byte[] Bytes);
 
@@ -95,7 +101,8 @@ internal static class StandaloneButtons
     {
         Validate(value); Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         using var guard = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        CheckUnchanged(path, expected); WindowLayouts.SaveJson(path, value); return File.ReadAllBytes(path);
+        CheckUnchanged(path, expected); WindowLayouts.SaveJson(path, value);
+        byte[] bytes = File.ReadAllBytes(path); TeamBar.SavedInputSettings.NotifySaved(path); return bytes;
     }
     internal static void Remove(string path, byte[]? expected)
     {
@@ -105,5 +112,6 @@ internal static class StandaloneButtons
         // Retain a recoverable copy when the user removes a saved button.
         string archive = Path.Combine(Path.GetDirectoryName(path)!, "removed"); Directory.CreateDirectory(archive);
         File.Move(path, Path.Combine(archive, Path.GetFileNameWithoutExtension(path) + "-" + Guid.NewGuid().ToString("N") + ".json"));
+        TeamBar.SavedInputSettings.NotifySaved(path);
     }
 }

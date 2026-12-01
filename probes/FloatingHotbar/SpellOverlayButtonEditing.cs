@@ -84,6 +84,8 @@ internal static class SpellOverlayButtonEditing
     private static StandaloneButton Edit(StandaloneButton saved, StandaloneButton draft) => saved with
     {
         Label = draft.Label, Icon = draft.Icon, Rules = draft.Rules,
+        TargetRequirement = draft.TargetRequirement, StopOnTargetChange = draft.StopOnTargetChange,
+        RepeatInterval = draft.RepeatInterval,
         Characters = draft.Characters, Personas = draft.Personas
     };
 

@@ -8,9 +8,9 @@ namespace TeamBar;
 internal sealed record SpellClickRequest(string Kind, long Window = 0, string? OverlayId = null,
     int SpellId = 0, SpellTargetKind Target = SpellTargetKind.Npc, long Foreground = 0,
     int ProcessId = 0, long Started = 0, uint TargetId = 0, string? TargetName = null, string? Class = null, int ZoneId = 0, string? Key = null,
-    string? GroupId = null, string? ButtonId = null, string? ButtonRevision = null, string? Recipients = null);
+    string? GroupId = null, string? ButtonId = null, string? ButtonRevision = null, string? Recipients = null, bool Repeat = false);
 internal sealed record SpellClickReply(bool Ok, string Message, bool Paused = true, string? Session = null, bool ReconnectRequired = false,
-    bool RefreshCharactersRequired = false);
+    bool RefreshCharactersRequired = false, string? RepeatingActionKey = null);
 
 // One current-user endpoint belongs to the existing Team Bar session. It resolves
 // saved spell mappings itself; clients cannot supply arbitrary recipients or keys.

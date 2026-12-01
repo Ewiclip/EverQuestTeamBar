@@ -10,7 +10,7 @@ internal sealed partial class FloatingWorkspace
     private long spellRegistrationSequence;
     private readonly Dictionary<long, (int Process, string Overlay)> spellWindows = [];
     private readonly Dictionary<long, TaskCompletionSource<bool>> spellRegistrations = [];
-    internal Func<SpellOverlayLibrary> ReadSpellLibrary = () => SpellOverlayStore.Load(SpellOverlayStore.DefaultPath).Library;
+    internal Func<SpellOverlayLibrary> ReadSpellLibrary = SavedInputSettings.ReadOverlays;
     internal Func<int, long?, TargetCapture> ReadSpellTarget = (pid, started) => TargetDecoder.Capture(pid, started, MemoryFeature.SpellBarData);
     internal Func<SavedButton[]> ReadDockButtons = SpellDockRules.LoadButtons;
     internal string SpellPipeName = SpellOverlayInputPipe.Name;
@@ -64,7 +64,11 @@ internal sealed partial class FloatingWorkspace
                 spellWindows[request.Window] = (requester, definition.Id);
             }
             else if (spellWindows.TryGetValue(request.Window, out var prior)
-                && prior.Process == requester && prior.Overlay == request.OverlayId) spellWindows.Remove(request.Window);
+                && prior.Process == requester && prior.Overlay == request.OverlayId)
+            {
+                spellWindows.Remove(request.Window);
+                if (repeatSourceWindow == request.Window) CancelPendingInput("Repeating spell bar disconnected");
+            }
             long id = ++spellRegistrationSequence;
             var ack = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously); spellRegistrations.Add(id, ack);
             try
@@ -76,24 +80,48 @@ internal sealed partial class FloatingWorkspace
             }
             finally { spellRegistrations.Remove(id); }
         }
-        if (request.Kind is not ("tap" or "dock-tap")) return new(false, "Unknown spell button action.");
+        if (request.Kind is not ("tap" or "dock-tap" or "stop-repeat")) return new(false, "Unknown spell button action.");
         if (!HasSpellRegistration(request, requester))
         {
             Write("spell_overlay_registration_missing", new { request.Window, request.OverlayId, requester });
             return MissingSpellRegistration;
         }
         GetWindowThreadProcessId((nint)request.Window, out uint windowOwner);
-        if (windowOwner != requester || !IsWindowVisible((nint)request.Window)) return new(false, "The spell overlay is hidden or changed.");
-        if (cancelInFlight || busy) return new(false, "Previous request still finishing · click again");
-        if (!CheckIdentities()) return SpellStatus();
+        if (windowOwner != requester || request.Kind != "stop-repeat" && !IsWindowVisible((nint)request.Window)) return new(false, "The spell overlay is hidden or changed.");
+        string actionKey = request.ButtonId is not null ? RepeatActionKeys.Saved(request.ButtonId)
+            : RepeatActionKeys.Spell(request.OverlayId ?? "", request.SpellId, request.Target);
+        // Registered current-user overlay cleanup may only stop, even after
+        // losing focus or target data. It can never authorize new input.
+        if (request.Kind == "stop-repeat") return new(true, StopRepeating(actionKey) ? "Repeat stopped" : "Repeat already stopped", false,
+            RepeatingActionKey: repeatingActionKey);
         if (request.Foreground == 0 || Native.GetForegroundWindow().ToInt64() != request.Foreground || request.Foreground == request.Window)
             return new(false, "Click cancelled · focus changed.");
+        if (StopRepeating(actionKey)) return new(true, "Repeat stopped", false, RepeatingActionKey: null);
+        if (cancelInFlight || !CanStartSequence(request.Repeat)) return new(false, "Previous request still finishing · click again", false, RepeatingActionKey: repeatingActionKey);
+        if (!CheckIdentities()) return SpellStatus();
         var library = ReadSpellLibrary();
+        var sourceDefinition = library.Overlays.SingleOrDefault(d => d.Id == request.OverlayId);
+        string sourceRevision = JsonSerializer.Serialize(sourceDefinition, Program.Json);
+        bool SourceUnchanged()
+        {
+            if (!HasSpellRegistration(request, requester) || !IsWindowVisible((nint)request.Window)) return false;
+            if (JsonSerializer.Serialize(ReadSpellLibrary().Overlays.SingleOrDefault(d => d.Id == request.OverlayId), Program.Json) != sourceRevision) return false;
+            if (request.Kind != "dock-tap") return true;
+            var button = ReadDockButtons().SingleOrDefault(b => b.Value.Id == request.ButtonId);
+            return button is not null && SpellDockRules.Revision(button) == request.ButtonRevision;
+        }
+        TargetCapture? clickedTarget = null;
+        TargetCapture ReadClickedTarget(int pid, long? started)
+        {
+            var capture = ReadSpellTarget(pid, started);
+            if (request.Kind == "tap") clickedTarget = capture;
+            return capture;
+        }
         RoutedTap[] taps;
         try
         {
-            taps = request.Kind == "dock-tap" ? SpellDockRules.Resolve(library, ReadDockButtons(), request, live.Identities!, ReadSpellTarget)
-                : [SpellOverlayClickRules.Resolve(library, request, live.Identities!, ReadSpellTarget)];
+            taps = request.Kind == "dock-tap" ? SpellDockRules.Resolve(library, ReadDockButtons(), request, live.Identities!, ReadClickedTarget)
+                : [SpellOverlayClickRules.Resolve(library, request, live.Identities!, ReadClickedTarget)];
         }
         catch (InputRosterChangedException error)
         {
@@ -105,11 +133,16 @@ internal sealed partial class FloatingWorkspace
             return new(false, error.Message, RefreshCharactersRequired: true);
         }
         if (Native.GetForegroundWindow().ToInt64() != request.Foreground) return new(false, "Click cancelled · focus changed.");
-        busy = true; pendingSpellTap = true; pendingSince = TapClock();
-        try { BeginTapSequence(taps, spellChannel: request.Kind != "dock-tap"); }
+        // A watched row is tied to the clicked target even if it must wait for
+        // another key's release. Saved buttons retain their configured guards.
+        if (request.Kind == "tap" && (request.Repeat || busy)) taps = taps.Select(t => t with { StopOnTargetChange = true }).ToArray();
+        busy = true;
+        try { BeginTapSequence(taps, spellChannel: request.Kind != "dock-tap", actionKey: actionKey, repeat: request.Repeat,
+            sourceWindow: request.Window, sourceValid: SourceUnchanged, initialTarget: clickedTarget); }
         catch { busy = pendingSpellTap = false; FailSession("Spell click delivery failed · reconnect input controls"); throw; }
         Write("spell_click_requested", new { id = sequence, request.OverlayId, request.SpellId, request.GroupId, request.ButtonId, targets = taps.Select(t => new { t.Label, t.Key }) });
-        return new(true, "Requested " + string.Join(" · ", taps.Select(t => t.Key + " on " + t.Label)), false);
+        return new(true, (request.Repeat ? "Repeating · click to stop · " : "Requested ")
+            + string.Join(" · ", taps.Select(t => t.Key + " on " + t.Label)), false, RepeatingActionKey: repeatingActionKey);
     }
     private static SpellClickReply MissingSpellRegistration => new(false, "Reconnecting spell buttons · click again when ready", ReconnectRequired: true);
     private bool HasSpellRegistration(SpellClickRequest request, int requester)
@@ -124,7 +157,8 @@ internal sealed partial class FloatingWorkspace
             RefreshCharactersRequired: identityMismatchWaiting)
         : identityUnavailable ? new(false, IdentityWaitingMessage)
         : cancelInFlight ? new(false, "Input updating · wait for a new click")
-        : new(true, "Spell input ready · one keypress per click", false);
+        : new(true, repeatingActionKey is not null ? "Repeating · click the button to stop" : "Ready · click once; long click to repeat", false,
+            RepeatingActionKey: repeatingActionKey);
     private void ReceiveSpellRegistration(JsonElement data)
     {
         if (data.TryGetProperty("id", out var id) && spellRegistrations.TryGetValue(id.GetInt64(), out var ack))

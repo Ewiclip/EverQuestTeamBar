@@ -40,7 +40,9 @@ internal static class ButtonGroups
         var converted = old.Buttons.Select(button =>
         {
             string id = "bar-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(button.Id)))[..20];
-            return new StandaloneButton(1, id, button.Label, old.Characters, old.Personas, button.Rules, [], Floating: false) { Extra = button.Extra };
+            return new StandaloneButton(1, id, button.Label, old.Characters, old.Personas, button.Rules, [], Floating: false)
+                { Extra = button.Extra, TargetRequirement = button.TargetRequirement, StopOnTargetChange = button.StopOnTargetChange,
+                    RepeatInterval = button.RepeatInterval };
         }).ToArray();
         foreach (var button in converted)
         {

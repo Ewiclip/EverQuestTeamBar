@@ -34,6 +34,16 @@ jobs:
         env:
           TEAMBAR_GAME_VIEW_FIXTURE_CASE: repeated-crop
         run: dotnet artifacts/checks/app/TeamBar.dll --game-view-runtime-test artifacts/checks/repeated-crop.json
+      - name: Check action sequence routing and saved settings
+        run: dotnet artifacts/checks/app/TeamBar.dll --action-sequence-model-test artifacts/checks/action-sequence-model.json
+      - name: Check long-click repeat settings and timing
+        run: |
+          dotnet artifacts/checks/app/TeamBar.dll --repeat-settings-test artifacts/checks/repeat-settings.json
+          dotnet artifacts/checks/app/TeamBar.dll --repeat-scheduler-test artifacts/checks/repeat-scheduler.json
+      - name: Check pauses, target guards and player pet ownership
+        run: dotnet artifacts/checks/app/TeamBar.dll --action-sequence-runtime-test artifacts/checks/action-sequence-runtime.json
+      - name: Check saved input snapshots and profile lock contention
+        run: dotnet artifacts/checks/app/TeamBar.dll --saved-input-settings-test artifacts/checks/saved-input-settings.json
       - name: Check update verification
         run: dotnet artifacts/checks/app/TeamBar.dll --release-update-test artifacts/checks/updater
       - name: Check icon selection without the optional item index

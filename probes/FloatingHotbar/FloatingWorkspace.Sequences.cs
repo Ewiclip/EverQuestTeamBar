@@ -1,21 +1,195 @@
 internal sealed partial class FloatingWorkspace
 {
-    private Queue<RoutedTap[]> remainingTaps = new();
-    private bool sequenceUsesSpellChannel;
-
-    private void BeginTapSequence(RoutedTap[] taps, bool spellChannel = false)
+    private sealed class SequenceRun(ScheduledTapSequence plan, bool spellChannel = false, bool spellRequest = false,
+        Func<bool>? sourceValid = null)
     {
-        remainingTaps = TapSequence.Create(taps);
-        sequenceUsesSpellChannel = spellChannel;
+        internal readonly ScheduledTapSequence Plan = plan;
+        internal readonly bool SpellChannel = spellChannel, SpellRequest = spellRequest;
+        internal readonly Func<bool>? SourceValid = sourceValid;
+        internal readonly Dictionary<int, TargetCapture> Targets = [];
+    }
+    private readonly List<SequenceRun> sequenceRuns = [];
+    private SequenceRun activeRun = new(new());
+    private SequenceRun? repeatRun;
+    private ScheduledTapSequence remainingTaps
+    {
+        get => activeRun.Plan;
+        set { ClearSequences(); activeRun = new(value); sequenceRuns.Add(activeRun); }
+    }
+    // Native cancellation acceptance is separate from confirmation that keys
+    // have been released. This survives clearing the remaining managed steps.
+    private bool tapInFlight;
+    private bool sequenceReadPending;
+    private long nextSequenceCheck;
+    private Dictionary<int, TargetCapture> originalSequenceTargets => activeRun.Targets;
+    private bool sequenceRecipientsSkipped;
+    private string? repeatingActionKey;
+    private long pressedAt;
+    private bool heldRepeatStarted, pressedInside;
+    private long repeatSourceWindow;
+    private Func<bool>? repeatSourceValid;
+    private bool CanStartSequence(bool repeat) => !busy || repeatingActionKey is not null && !repeat && sequenceRuns.Count < 9;
+    private void ClearSequences()
+    {
+        foreach (var run in sequenceRuns) run.Plan.Clear();
+        activeRun.Plan.Clear(); sequenceRuns.Clear(); repeatRun = null;
+        repeatingActionKey = null; repeatSourceWindow = 0; repeatSourceValid = null;
+    }
+    internal Func<RepeatInterval, int>? ChooseRepeatDelay = null;
+    internal Func<DetectedClient, bool, TargetCapture> ReadActionTarget = (client, classifyPets) => classifyPets
+        ? TargetDecoder.CaptureForActions(client.ProcessId, client.StartedUtcTicks, MemoryFeature.SpellBarData)
+        : TargetDecoder.Capture(client.ProcessId, client.StartedUtcTicks, MemoryFeature.SpellBarData);
+
+    private void BeginTapSequence(RoutedTap[] taps, bool spellChannel = false, string? actionKey = null, bool repeat = false,
+        long sourceWindow = 0, Func<bool>? sourceValid = null, TargetCapture? initialTarget = null)
+    {
+        // Saving an interval never starts repetition. Only this explicit long
+        // click opts in, including for old buttons with no saved interval.
+        var interval = repeat ? taps[0].RepeatInterval ?? ActionSequenceSettings.DefaultRepeatInterval : null;
+        if (repeat && actionKey is null) throw new InvalidOperationException("A repeating button needs an action identity.");
+        var run = new SequenceRun(new(taps.Select(t => t with { RepeatInterval = interval }).ToArray(), ChooseRepeatDelay),
+            spellChannel, sourceWindow != 0, sourceValid);
+        if (sequenceRuns.Count == 0) { activeRun = run; sequenceRecipientsSkipped = false; }
+        sequenceRuns.Add(run);
+        if (repeat)
+        {
+            repeatRun = run; repeatingActionKey = actionKey;
+            repeatSourceWindow = sourceWindow; repeatSourceValid = sourceValid;
+        }
+        nextSequenceCheck = 0;
+        if (initialTarget is not null) run.Targets.Add(initialTarget.ProcessId, initialTarget);
         SendNextTap();
+        Invalidate();
+    }
+
+    private static string ActionKey(Surface surface, int action) => surface.Condition is not null || surface.Group is not null
+        ? RepeatActionKeys.Saved(surface.Actions[action].Id) : RepeatActionKeys.Team(surface.Actions[action].Id);
+    private bool IsRepeating(Surface surface, int action) => repeatingActionKey == ActionKey(surface, action);
+    private bool StopRepeating(string actionKey)
+    {
+        if (repeatingActionKey != actionKey) return false;
+        if (repeatRun is { } run)
+        {
+            // Discard future steps while allowing an already-sent tap to release.
+            // Its acknowledgement must not cancel unrelated manual actions.
+            foreach (int pid in run.Plan.ActiveRecipients.Select(t => t.ProcessId).ToArray()) run.Plan.Stop(pid, TapClock());
+            if (!run.Plan.InFlight) sequenceRuns.Remove(run);
+            repeatRun = null;
+            repeatingActionKey = null; repeatSourceWindow = 0; repeatSourceValid = null;
+            if (sequenceRuns.Count == 0 && !tapInFlight) FinishTapSequence();
+        }
+        else CancelPendingInput("Repeating button stopped by click");
+        status = "Repeat stopped"; Invalidate(); return true;
+    }
+    internal void StopRepeatForReconfiguration()
+    {
+        if (repeatingActionKey is not null) CancelPendingInput("Button configuration or connected characters changed");
     }
 
     private void SendNextTap()
     {
-        var batch = remainingTaps.Dequeue();
-        pendingSince = TapClock();
-        if (sequenceUsesSpellChannel) backend!.SpellTap(++sequence, batch.Single());
-        else backend!.Tap(++sequence, batch);
-        Write("sequence_step", new { id = sequence, remaining = remainingTaps.Count, targets = batch });
+        _ = AdvanceSequence();
+    }
+
+    private async Task AdvanceSequence()
+    {
+        if (sequenceReadPending || !busy || !connected || cancelInFlight || IsDisposed || Disposing) return;
+        var runs = sequenceRuns.ToArray();
+        bool readingBeforeRelease = tapInFlight;
+        sequenceReadPending = true;
+        try
+        {
+            if (repeatingActionKey is not null && repeatSourceValid is not null && !repeatSourceValid())
+            { CancelPendingInput("Repeating button configuration changed"); return; }
+            var guarded = runs.SelectMany(run => run.Plan.ActiveRecipients.Where(ActionSequenceTargetGuard.Required)
+                .Select(action => (Run: run, Action: action))).ToArray();
+            if (guarded.Length > 0)
+            {
+                // Read off the UI thread, with one worker at a time. Never reuse a
+                // displayed overlay snapshot to authorize a later game action.
+                var recipients = guarded.Select(item => (item.Run, item.Action,
+                    Client: current.SingleOrDefault(c => c.ProcessId == item.Action.ProcessId))).ToArray();
+                var readings = await Task.Run(() => recipients.Select(recipient =>
+                {
+                    TargetCapture? capture = null;
+                    try
+                    {
+                        if (recipient.Client is not null && TeamBar.GameDataAccess.IsEnabled(MemoryFeature.SpellBarData))
+                            capture = ReadActionTarget(recipient.Client, recipient.Action.TargetRequirement != TargetRequirement.Any);
+                    }
+                    catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException
+                        or ArgumentException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { }
+                    return (recipient.Run, recipient.Action, recipient.Client, Capture: capture);
+                }).ToArray());
+                if (!busy || !connected || cancelInFlight || IsDisposed || Disposing) return;
+                foreach (var reading in readings)
+                {
+                    if (!sequenceRuns.Contains(reading.Run)) continue;
+                    bool allowed = TeamBar.GameDataAccess.IsEnabled(MemoryFeature.SpellBarData)
+                        && reading.Client is not null && reading.Capture is not null
+                        && ActionSequenceTargetGuard.Matches(reading.Client, reading.Action, reading.Capture,
+                            reading.Run.Targets.GetValueOrDefault(reading.Action.ProcessId), DateTimeOffset.UtcNow);
+                    if (!allowed)
+                    {
+                        reading.Run.Plan.Stop(reading.Action.ProcessId, TapClock()); sequenceRecipientsSkipped = true;
+                        Write("sequence_recipient_stopped", new { reading.Action.ProcessId, reason = "Target changed, unavailable, or outside the selected target types" });
+                    }
+                    else reading.Run.Targets.TryAdd(reading.Action.ProcessId, reading.Capture!);
+                }
+            }
+            foreach (var run in runs.Where(sequenceRuns.Contains))
+                if (run.Plan.Count == 0 && !run.Plan.InFlight)
+                {
+                    sequenceRuns.Remove(run);
+                    if (run == repeatRun)
+                    { repeatRun = null; repeatingActionKey = null; repeatSourceWindow = 0; repeatSourceValid = null; Invalidate(); }
+                }
+            nextSequenceCheck = TapClock() + 100;
+            // A poll started before release may describe the target before the
+            // previous action changed it. Only a fresh post-release read can
+            // authorize another action; an older read can still stop one.
+            if (tapInFlight || readingBeforeRelease) return;
+            if (sequenceRuns.Count == 0) { FinishTapSequence(); return; }
+            // Manual clicks have priority after the current native key release.
+            // Paused runs keep their own deadlines and target baseline.
+            var ready = runs.Where(sequenceRuns.Contains).Where(r => r.Plan.NextReadyAt <= TapClock())
+                .OrderBy(r => r == repeatRun ? 1 : 0).FirstOrDefault();
+            if (ready is null) { status = repeatingActionKey is not null ? "Repeating · click the button to stop" : "Sequence paused…"; return; }
+            if (ready.SourceValid is not null && !ready.SourceValid())
+            { CancelPendingInput("Button configuration changed"); return; }
+            activeRun = ready; pendingSpellTap = ready.SpellRequest;
+            var plan = ready.Plan;
+            var batch = plan.TakeReady(TapClock());
+            if (batch.Length == 0) { status = repeatingActionKey is not null ? "Repeating · click the button to stop" : "Sequence paused…"; return; }
+            pendingSince = TapClock();
+            tapInFlight = true;
+            if (ready.SpellChannel) backend!.SpellTap(++sequence, batch.Single());
+            else backend!.Tap(++sequence, batch);
+            Write("sequence_step", new { id = sequence, remaining = plan.Count, targets = batch });
+        }
+        catch (TeamBar.InputSettingsPendingException)
+        {
+            nextSequenceCheck = TapClock() + 100;
+            status = "Saved settings updating…";
+        }
+        catch (TeamBar.InputSettingsReadException)
+        {
+            CancelPendingInput("Saved input settings are unavailable");
+            status = "Repeat stopped · saved settings could not be loaded";
+        }
+        catch (Exception error)
+        {
+            if (!IsDisposed && !Disposing) FailSession("Sequence delivery failed · " + error.Message);
+        }
+        finally { sequenceReadPending = false; }
+    }
+
+    private void FinishTapSequence()
+    {
+        ClearSequences(); originalSequenceTargets.Clear(); busy = pendingSpellTap = false;
+        repeatingActionKey = null;
+        repeatSourceWindow = 0; repeatSourceValid = null;
+        status = sequenceRecipientsSkipped ? "Sequence finished · unmatched or changed targets skipped" : "Tap delivered · foreground kept";
+        Invalidate();
     }
 }

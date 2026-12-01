@@ -282,6 +282,7 @@ internal sealed partial class SpellOverlayWindow
                 "the overlay and its active editor close together when the character's game disappears");
         }
         finally { display.Close(); }
+        await TestRepeatFeedback(check);
     }
 }
 

@@ -27,6 +27,14 @@ internal static class Program
             // These suites use only isolated fixture state, before even reading
             // real user preferences or setting up any UI/input service.
             if (args.Length == 2 && args[0] == "--game-view-layout-test") { GameViewLayoutTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--action-sequence-model-test") { ActionSequenceModelTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--repeat-settings-test") { RepeatSettingsTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--saved-input-settings-test") { TeamBar.SavedInputSettingsTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--repeat-feedback-test") { TeamBar.SpellOverlayWindow.RunRepeatFeedback(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--repeat-scheduler-test") { RepeatSchedulerTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--repeat-input-test") { DirectInputTests.Run(args[1], repeatsOnly: true); return 0; }
+            if (args.Length == 2 && args[0] == "--action-sequence-runtime-test") { ActionSequenceRuntimeTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--sequence-input-test") { DirectInputTests.Run(args[1], sequencesOnly: true); return 0; }
             if (args.Length == 2 && args[0] == "--eq-roster-ui-test") { TeamBar.SetupWindow.RunDiscoveryTest(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--eq-window-discovery")
             {

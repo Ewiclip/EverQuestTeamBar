@@ -12,6 +12,7 @@ internal sealed partial class FloatingWorkspace
         }
         live = live with { FloatingHotkeysCleared = false };
         pendingConfiguration = (profile, team, buttons);
+        StopRepeatForReconfiguration();
         ApplyPendingConfiguration();
     }
     private void ApplyPendingConfiguration()

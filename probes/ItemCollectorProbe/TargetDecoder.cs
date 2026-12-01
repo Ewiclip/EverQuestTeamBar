@@ -1,4 +1,10 @@
-internal sealed record ObservedTarget(uint SpawnId, string Name, int Level, byte RawType, string Type);
+internal sealed record ObservedTarget(uint SpawnId, string Name, int Level, byte RawType, string Type)
+{
+    // Only action captures resolve ownership. Unknown NPC ownership must never
+    // silently qualify a target for either player-pet or ordinary-NPC actions.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? IsPlayerPet { get; init; }
+}
 internal sealed record TargetState(CharacterIdentity Character, ObservedZone Zone, ObservedTarget? Target);
 internal sealed record TargetCapture(int SchemaVersion, Guid CaptureId, DateTimeOffset ObservedAtUtc,
     string ClientChannel, string BuildSha256, string Decoder, string SourceKind,
@@ -19,6 +25,32 @@ internal static class TargetDecoder
             "selected-target", memory.ProcessId, memory.StartedUtcTicks, state.Character.Name, state.Character.Class,
             state.Zone, state.Target,
             "Current selected spawn only. Spawn IDs are session-scoped, not NPC database IDs. NPC type may include pets or other non-player entities; corpse type does not identify the original player/NPC. No distance, coordinates, loot attribution or kill count is collected.");
+    }
+    internal static TargetCapture CaptureForActions(int pid, long? expectedStartedUtcTicks = null,
+        MemoryFeature feature = MemoryFeature.SpellBarData)
+    {
+        using var session = new TargetLayoutResolver.Session(pid, expectedStartedUtcTicks, feature);
+        var memory = session.Memory;
+        var ownership = ActionTargetReader.For(session.Resolved);
+        ownership.VerifyLoaded(memory.Read, memory.Base);
+        var state = ObservedSurfaceReader.Stable(() => DecodeForActions(memory.Read, memory.Base, session.Target, ownership.Layout));
+        session.Verify();
+        ownership.VerifyLoaded(memory.Read, memory.Base);
+        return new(1, Guid.NewGuid(), DateTimeOffset.UtcNow, "Live", session.Resolved.Image.Hash, "live-action-target-resolved-1",
+            "selected-target", memory.ProcessId, memory.StartedUtcTicks, state.Character.Name, state.Character.Class,
+            state.Zone, state.Target, "Current selected target and validated player-pet ownership only. No faction or spell legality is inferred.");
+    }
+    internal static TargetState DecodeForActions(Func<ulong, int, byte[]> read, ulong image,
+        TargetMemoryLayout targetLayout, ActionTargetMemoryLayout ownership)
+    {
+        var state = Decode(read, image, targetLayout);
+        if (state.Target is not { RawType: 1 } target) return state;
+        var local = Identity.Decode(read, image, targetLayout.Identity);
+        ulong selected = BitConverter.ToUInt64(read(image + targetLayout.TargetRoot, 8));
+        bool? playerPet = ActionTargetReader.IsPlayerPet(read, image, targetLayout, ownership, local.Player, selected);
+        if (Decode(read, image, targetLayout) != state || Identity.Decode(read, image, targetLayout.Identity) != local)
+            throw new InvalidDataException("Target or character changed while checking pet ownership.");
+        return state with { Target = target with { IsPlayerPet = playerPet } };
     }
     internal static TargetState Decode(Func<ulong, int, byte[]> read, ulong image, TargetMemoryLayout? layout = null, bool includeTarget = true)
     {

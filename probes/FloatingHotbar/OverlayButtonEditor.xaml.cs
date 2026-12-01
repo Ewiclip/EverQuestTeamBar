@@ -201,7 +201,41 @@ internal partial class OverlayButtonEditor : W.Window
         UpdateIcon(); info.Children.Add(iconButton); info.Children.Add(name); Body.Children.Add(info);
         if (placements > 1)
             Body.Children.Add(new C.TextBlock { Text = $"Shared across {placements} placements", Margin = new(0, 9, 0, 0) });
-        Body.Children.Add(new C.TextBlock { Text = "Recipients", FontWeight = W.FontWeights.SemiBold, Margin = new(0, 11, 0, 3) });
+        var repeatPanel = new C.StackPanel { Orientation = C.Orientation.Horizontal, Margin = new(0, 11, 0, 0) };
+        repeatPanel.Children.Add(new C.TextBlock { Text = "Repeat every", Foreground = Foreground,
+            VerticalAlignment = W.VerticalAlignment.Center, Margin = new(0, 0, 9, 0),
+            ToolTip = "Hold the button to repeat every action in order. All action pauses are kept, then a fresh random wait is added within this range. Click again to stop. Loading or reconnecting never starts repeat." });
+        var repeatRange = new C.StackPanel { Orientation = C.Orientation.Horizontal };
+        var repeatMinimum = new C.TextBox { Text = ActionSequenceSettings.FormatPauseSeconds(draft.RepeatInterval?.MinimumMilliseconds ?? 1000), Width = 57, MaxLength = 12,
+            ToolTip = "Shortest interval in seconds, at least 1." };
+        var repeatMaximum = new C.TextBox { Text = ActionSequenceSettings.FormatPauseSeconds(draft.RepeatInterval?.MaximumMilliseconds ?? 2000), Width = 57, MaxLength = 12,
+            ToolTip = "Longest interval in seconds, no more than 600." };
+        NameControl(repeatMinimum, "Minimum repeat seconds"); NameControl(repeatMaximum, "Maximum repeat seconds");
+        repeatRange.Children.Add(repeatMinimum);
+        repeatRange.Children.Add(new C.TextBlock { Text = "to", VerticalAlignment = W.VerticalAlignment.Center, Margin = new(6, 0, 6, 0) });
+        repeatRange.Children.Add(repeatMaximum);
+        repeatRange.Children.Add(new C.TextBlock { Text = "seconds", VerticalAlignment = W.VerticalAlignment.Center, Margin = new(6, 0, 0, 0) });
+        repeatPanel.Children.Add(repeatRange); Body.Children.Add(repeatPanel);
+        Body.Children.Add(new C.TextBlock { Text = "Click once to run all actions. Hold the button to repeat; click it again to stop. Each cycle adds a fresh random wait.",
+            TextWrapping = W.TextWrapping.Wrap, FontSize = 11, Margin = new(0, 5, 0, 0) });
+        Body.Children.Add(new C.TextBlock { Text = "Cast on", Margin = new(0, 11, 0, 3) });
+        var targetRequirement = new C.ComboBox
+        {
+            ItemsSource = new[] { "Any target", "Players and player pets", "NPCs (excluding player pets)" },
+            SelectedIndex = (int)draft.TargetRequirement, MinHeight = 30,
+            ToolTip = "Target filters require Settings → Memory Reading → Enable Spell Bar Data. NPC filtering includes friendly NPCs; it checks target type, not faction."
+        };
+        NameControl(targetRequirement, "Target requirement"); Body.Children.Add(targetRequirement);
+        var stopOnTargetChange = new C.CheckBox
+        {
+            Content = "Stop when target changes or dies", IsChecked = draft.StopOnTargetChange,
+            Margin = new(0, 8, 0, 0), Foreground = Foreground,
+            ToolTip = "Requires Enable Spell Bar Data. Cancels remaining keypresses for this recipient; a spell already casting continues."
+        };
+        NameControl(stopOnTargetChange, "Stop when target changes or dies"); Body.Children.Add(stopOnTargetChange);
+        Body.Children.Add(new C.TextBlock { Text = "Uses each recipient's own target. Nonmatching targets are skipped. Stop cancels that recipient's remaining keypresses if its target changes, is lost or dies.",
+            TextWrapping = W.TextWrapping.Wrap, FontSize = 11, Margin = new(0, 5, 0, 0) });
+        Body.Children.Add(new C.TextBlock { Text = "Keypresses", FontWeight = W.FontWeights.SemiBold, Margin = new(0, 11, 0, 3) });
         var list = new C.StackPanel();
         Body.Children.Add(Scroll(list, 240));
         var rules = new List<EditRow>();
@@ -210,6 +244,7 @@ internal partial class OverlayButtonEditor : W.Window
             var row = new EditRow(rule);
             rules.Add(row);
             var grid = new C.Grid { Margin = new(0, 2, 0, 2) };
+            grid.RowDefinitions.Add(new() { Height = W.GridLength.Auto }); grid.RowDefinitions.Add(new() { Height = W.GridLength.Auto });
             grid.ColumnDefinitions.Add(new()); grid.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto }); grid.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto });
             var recipient = new C.ComboBox { ItemsSource = options, DisplayMemberPath = nameof(RecipientChoice.Label),
                 SelectedItem = options.First(o => o.Target == rule.Target), MinHeight = 34, MaxDropDownHeight = 260,
@@ -225,10 +260,19 @@ internal partial class OverlayButtonEditor : W.Window
             delete.Content = "×"; delete.Width = 27; delete.Margin = new(4, 0, 0, 0); delete.Padding = new(0); delete.ToolTip = "Remove recipient";
             C.Grid.SetColumn(record, 1); C.Grid.SetColumn(delete, 2);
             grid.Children.Add(recipient); grid.Children.Add(record); grid.Children.Add(delete); list.Children.Add(grid);
+            var pause = new C.StackPanel { Orientation = C.Orientation.Horizontal, Margin = new(0, 5, 0, 6) };
+            pause.Children.Add(new C.TextBlock { Text = "Pause after", VerticalAlignment = W.VerticalAlignment.Center, Margin = new(0, 0, 7, 0), FontSize = 11 });
+            var pauseSeconds = new C.TextBox { Text = row.PauseSeconds, Width = 68, MaxLength = 12,
+                ToolTip = "Wait 0–600 seconds after this keypress. Use 0 for no pause." };
+            NameControl(pauseSeconds, "Pause after in seconds");
+            pauseSeconds.TextChanged += (_, _) => row.PauseSeconds = pauseSeconds.Text;
+            pause.Children.Add(pauseSeconds);
+            pause.Children.Add(new C.TextBlock { Text = "seconds", VerticalAlignment = W.VerticalAlignment.Center, Margin = new(7, 0, 0, 0), FontSize = 11 });
+            C.Grid.SetRow(pause, 1); C.Grid.SetColumnSpan(pause, 2); grid.Children.Add(pause);
             if (choose) { recipient.BringIntoView(); recipient.Focus(); recipient.IsDropDownOpen = true; }
         }
         foreach (var rule in draft.Rules) Add(rule);
-        var add = Button("+ Add recipient", () =>
+        var add = Button("+ Add keypress", () =>
         {
             if (rules.Count >= 24) { Error("A button supports up to 24 recipient rows."); return; }
             var choice = options.FirstOrDefault(c => rules.All(r => r.Target != c.Target)) ?? options[0];
@@ -245,7 +289,18 @@ internal partial class OverlayButtonEditor : W.Window
         {
             if (rules.Count == 0) throw new InvalidDataException("Add at least one recipient.");
             if (rules.Any(r => r.Chord.Length == 0)) throw new InvalidDataException("Record a shortcut for each recipient.");
-            var edited = draft with { Label = name.Text.Trim(), Icon = icon, Rules = rules.Select(r => new ButtonRule(r.Target, r.Chord)).ToArray() };
+            var interval = ActionSequenceSettings.ParseRepeatInterval(repeatMinimum.Text, repeatMaximum.Text);
+            var edited = draft with
+            {
+                Label = name.Text.Trim(), Icon = icon,
+                Rules = rules.Select(r => new ButtonRule(r.Target, r.Chord)
+                {
+                    PauseAfterMilliseconds = ActionSequenceSettings.ParsePauseSeconds(r.PauseSeconds)
+                }).ToArray(),
+                TargetRequirement = (TargetRequirement)targetRequirement.SelectedIndex,
+                StopOnTargetChange = stopOnTargetChange.IsChecked == true,
+                RepeatInterval = draft.RepeatInterval is null && interval == ActionSequenceSettings.DefaultRepeatInterval ? null : interval
+            };
             StandaloneButtons.Validate(edited); save(edited);
         }));
         done.MinWidth = 85; done.SetResourceReference(C.Control.BackgroundProperty, "Accent");
