@@ -212,6 +212,8 @@ internal sealed partial class GameViewPlacements
         }
 
         GameViewWindows.FlushComposition();
+        if (preserveHud && hideTitleBars && NativeMaximizedFrame(request, ClientBounds(h, pid)) is { } uncropped)
+            nativeCropClients[request] = uncropped.Client;
         bool ExactFit()
         {
             if (!IsZoomed(h) || !FitsSlot(h, pid, target, hideTitleBars)) return false;

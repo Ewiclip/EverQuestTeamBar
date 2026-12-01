@@ -546,6 +546,18 @@ internal static partial class GameViewRuntimeTests
             CollectorFormat.WriteNew(output, new { passed = true, checks, gameInputSent = false, processMemoryRead = false });
             return;
         }
+        if (Environment.GetEnvironmentVariable("TEAMBAR_GAME_VIEW_FIXTURE_CASE") == "maximized-crop")
+        {
+            TestMaximizedCropGeometry(Check);
+            CollectorFormat.WriteNew(output, new { passed = true, checks, gameInputSent = false, processMemoryRead = false });
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("TEAMBAR_GAME_VIEW_FIXTURE_CASE") == "repeated-crop")
+        {
+            TestRepeatedRestoredCropLoss(Check);
+            CollectorFormat.WriteNew(output, new { passed = true, checks, gameInputSent = false, processMemoryRead = false });
+            return;
+        }
         if (Environment.GetEnvironmentVariable("TEAMBAR_GAME_VIEW_FIXTURE_CASE") == "hud-demotion")
         {
             TestWindowedHudRoundTrips(PreferredArea(Screen.PrimaryScreen ?? throw new InvalidOperationException("Display required.")), Check);
@@ -889,6 +901,8 @@ internal static partial class GameViewRuntimeTests
             "A later source refusing the tile size rolls back the earlier source, the partial placement and original chrome.");
         TestFixedSplitEdges(monitor, area, Check);
         TestLayoutTitleBars(monitor, area, Check);
+        TestMaximizedCropGeometry(Check);
+        TestRepeatedRestoredCropLoss(Check);
         using (var left = new Source(Color.Sienna, first.Location, framed: true))
         using (var right = new Source(Color.DarkBlue, second.Location, framed: true))
         {
@@ -1417,6 +1431,7 @@ internal static partial class GameViewRuntimeTests
         var originalClient = GameViewPlacements.ClientBounds(game, Environment.ProcessId);
         var originalShape = WindowShape(game);
         bool originalRendering = ThemedFrame(game);
+        int? originalPolicy = CropFixtureFramePolicy(game);
         var neighborFrame = neighbor.Bounds;
         var left = area with { Width = 230, Height = 180 };
         Rectangle[] slots = [left, hideTitleBars ? left with { Y = left.Bottom } : left with { X = left.Right }];
@@ -1443,11 +1458,11 @@ internal static partial class GameViewRuntimeTests
             DropRegion();
             check(ThemedFrame(game) == originalRendering, "The first client-only retry preserved EQ's original DWM policy.");
             PumpUntil(() => !session.IsActive || WindowShape(game) == shape,
-                "After a second client-only clip loss the ordinary frame-policy fallback must recover the seam.");
+                "A second independent client-only clip loss must recover the seam without consuming a lifetime retry budget.");
         }
-        check(session.IsActive && VisibleFrame(game) == slots[1] && WindowShape(game) == shape && !ThemedFrame(game) &&
+        check(session.IsActive && VisibleFrame(game) == slots[1] && WindowShape(game) == shape && CropFixtureFramePolicy(game) == originalPolicy &&
             session.TryGetVisibleClientRect(game, out var anchor) && anchor == GameViewPlacements.ClientBounds(game, Environment.ProcessId),
-            $"The EQ fallback restores the seam clip and preserves the playable client and overlay anchor. {session.EndReason}");
+            $"The EQ repair restores the seam clip and preserves the playable client, overlay anchor and frame policy. {session.EndReason}");
         var rightClient = GameViewPlacements.ClientBounds(game, Environment.ProcessId);
         var leftClient = neighbor.RectangleToScreen(neighbor.ClientRectangle);
         Point gameEdge, neighborEdge;
@@ -1485,14 +1500,17 @@ internal static partial class GameViewRuntimeTests
         }
         finally { trace.ReleaseHandle(); }
 
-        // A native region can itself turn off DWM's NC rendering. Checking again
-        // after removing it proves the fallback owns a per-window rendering policy.
+        // A later independent loss gets its own bounded repair without stopping
+        // the complete layout or changing the original rendering policy.
         DropRegion();
-        check(!ThemedFrame(game), "EQ's fallback frame policy stays in effect when its region is dropped again.");
-        PumpUntil(() => !session.IsActive, "Losing the clip after the frame-policy fallback must release the layout.");
+        check(ThemedFrame(game) == originalRendering, "Repeated crop repair leaves the original frame rendering in effect.");
+        PumpUntil(() => !session.IsActive || WindowShape(game) == shape, "A later seam crop loss must recover without ending the layout.");
+        check(session.IsActive && CropFixtureFramePolicy(game) == originalPolicy,
+            "The layout remains active after repeated independent seam crop losses.");
+        session.Dispose();
         check(ThemedFrame(game) == originalRendering && WindowShape(game) == originalShape &&
             GameViewPlacements.Bounds(game) == originalFrame && GameViewPlacements.ClientBounds(game, Environment.ProcessId) == originalClient &&
-            neighbor.Bounds == neighborFrame, "Releasing the failed seam restores each game, its native frame rendering and the original region.");
+            neighbor.Bounds == neighborFrame, "Ending the recovered seam restores each game, its native frame rendering and the original region.");
     }
 
     private static void TestWindowedHudRoundTrips(Rectangle area, Action<bool, string> check)

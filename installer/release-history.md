@@ -1,5 +1,17 @@
 # Team Bar release history
 
+## 0.1.0-beta.24
+
+- Fixed layouts ending after EverQuest repeatedly discards a window's caption or edge crop while its position and size are unchanged.
+- Each new crop loss gets a bounded repair without resizing the game. Real movement, foreign window shapes, and persistent crop refusal still stop recovery safely.
+- Added regression coverage for repeated crop recovery, original frame-policy restoration, and unchanged neighboring windows.
+
+## 0.1.0-beta.23
+
+- Fixed Hide Title Bars rolling back a multi-window layout when EverQuest returns to its native maximized size during caption cropping.
+- The maximized game keeps its measured UI size with a title-bar cover, while the other windows still resize to their own slots.
+- Added regression coverage for three-window layouts, caption toggles, repeated application, and rejection of unexpected window movement.
+
 ## 0.1.0-beta.22
 
 - Fixed target and spell-data readers still requiring the original game folder. Spell bars and their button validation now read the running client's actual Live installation.

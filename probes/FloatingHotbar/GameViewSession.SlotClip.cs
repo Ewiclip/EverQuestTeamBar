@@ -91,8 +91,10 @@ internal sealed partial class GameViewPlacements
         if (index >= 0 && GameViewWindows.SameOwner(window, pid))
         {
             current.TryGetValue(window, out var request);
+            request?.VerifySession();
             EnsureSlotClip(window, index, ReadRegion(window), character,
-                request is { HideTitleBars: true } && nativeMaxima.ContainsKey(request) ? request : null);
+                request is { HideTitleBars: true } &&
+                    (nativeMaxima.ContainsKey(request) || nativeCropClients.ContainsKey(request)) ? request : null);
         }
     }
 
@@ -100,15 +102,19 @@ internal sealed partial class GameViewPlacements
     {
         var entry = entries[index];
         var clip = entry.SlotClip!;
-        if (currentShape.Matches(clip.Bounds)) return;
+        var expectedClient = clip.Bounds;
+        expectedClient.Offset((clip.AppliedFrame ?? entry.Parked).Location);
+        bool NativeGeometryMatches() => Bounds(h) == clip.AppliedFrame && IsZoomed(h) &&
+            ClientBounds(h, entry.Pid) == expectedClient;
+        // A retained region can now be at the wrong screen coordinates: EQ may
+        // have restored its native maximum during SetWindowRgn itself.
+        if (currentShape.Matches(clip.Bounds) && (nativeMaster is null || NativeGeometryMatches())) return;
         if (nativeMaster is not null)
         {
             // A nonclient repaint can discard the first region. Try it once
             // without requesting another frame repaint, at the same client size.
             nativeMaster.VerifySession();
-            var expectedClient = nativeMaxima[nativeMaster].Client;
-            if (!clip.RetriedCrop && Bounds(h) == clip.AppliedFrame && IsZoomed(h) &&
-                ClientBounds(h, entry.Pid) == expectedClient && HasDefaultRegion(h, entry.Pid, currentShape))
+            if (!clip.RetriedCrop && NativeGeometryMatches() && HasDefaultRegion(h, entry.Pid, currentShape))
             {
                 entries[index] = entry with { SlotClip = clip with { RetriedCrop = true } };
                 try { SetRectangularSlotRegion(h, clip.Bounds, redraw: false); }
@@ -122,36 +128,27 @@ internal sealed partial class GameViewPlacements
         var frame = Bounds(h);
         if (frame != (clip.AppliedFrame ?? entry.Parked))
             throw new InvalidOperationException($"{character}'s window moved or resized. Reapply the layout to use its new position.");
-        if (clip.PreviousFramePolicy.HasValue || !ClientSessions.IsEverQuestWindow(h) || RequiresWindowedMode(h) ||
+        if (!ClientSessions.IsEverQuestWindow(h) || RequiresWindowedMode(h) ||
             !HasDefaultRegion(h, entry.Pid, currentShape))
             throw new InvalidOperationException($"{character} did not keep its slot's window region.");
 
         var client = ClientBounds(h, entry.Pid);
-        if (clip.ClientOnly)
+        if (clip.ClientOnly ? client != expectedClient : !expectedClient.Contains(client))
+            throw new InvalidOperationException($"{character}'s game client moved or resized. Reapply the layout to use its new position.");
+        // EQ can discard the crop repeatedly without changing its window. Each
+        // new loss gets one no-redraw repair; prior successful repairs do not
+        // consume a lifetime budget or require another renderer resize.
+        try { SetRectangularSlotRegion(h, clip.Bounds, redraw: false); }
+        catch (InvalidOperationException) when (GameViewWindows.SameOwner(h, entry.Pid))
         {
-            var expectedClient = clip.Bounds;
-            expectedClient.Offset(frame.Location);
-            if (client != expectedClient)
-                throw new InvalidOperationException($"{character}'s game client moved or resized. Reapply the layout to use its new position.");
-            if (!clip.RetriedCrop)
-            {
-                // Activating EQ can discard the region while leaving every game
-                // pixel in place. Restore the crop before changing DWM policy.
-                clip = clip with { RetriedCrop = true };
-                entries[index] = entry with { SlotClip = clip };
-                try { SetRectangularSlotRegion(h, clip.Bounds, redraw: false); }
-                catch (InvalidOperationException) when (GameViewWindows.SameOwner(h, entry.Pid))
-                {
-                    // The ordinary frame-policy fallback can still fit a native frame.
-                }
-                var afterRetry = ReadRegion(h);
-                if (Bounds(h) != frame || ClientBounds(h, entry.Pid) != expectedClient)
-                    throw new InvalidOperationException($"{character}'s game window moved or resized while recovering its slot.");
-                if (afterRetry.Matches(clip.Bounds)) return;
-                if (!HasDefaultRegion(h, entry.Pid, afterRetry))
-                    throw new InvalidOperationException($"{character} did not keep its slot's window region.");
-            }
+            // The ordinary frame-policy fallback can still fit a native frame.
         }
+        var afterRetry = ReadRegion(h);
+        if (Bounds(h) != frame || ClientBounds(h, entry.Pid) != client)
+            throw new InvalidOperationException($"{character}'s game window moved or resized while recovering its slot.");
+        if (afterRetry.Matches(clip.Bounds)) return;
+        if (!HasDefaultRegion(h, entry.Pid, afterRetry) || clip.PreviousFramePolicy.HasValue)
+            throw new InvalidOperationException($"{character} did not keep its slot's window region.");
         if (RecoverableFramePolicy(h) is not { } prior)
             throw new InvalidOperationException($"{character} did not keep its slot's window region.");
         entries[index] = entry with { SlotClip = clip with { PreviousFramePolicy = prior } };
@@ -182,7 +179,11 @@ internal sealed partial class GameViewPlacements
         request.VerifySession();
         ReleaseSlotClip(request.Handle, index);
         GameViewWindows.FlushComposition();
-        var frame = NativeMaximizedFrame(request, nativeMaxima[request].Client) ??
+        var frame = nativeMaxima.TryGetValue(request, out var previous)
+            ? NativeMaximizedFrame(request, previous.Client) : null;
+        if (frame is null && nativeCropClients.TryGetValue(request, out var uncropped))
+            frame = NativeMaximizedFrame(request, uncropped);
+        if (frame is null)
             throw new InvalidOperationException($"{request.Character}'s maximized game frame moved outside its master slot.");
         PresentCaptionCover(request.Handle, frame);
         nativeMaxima[request] = frame;

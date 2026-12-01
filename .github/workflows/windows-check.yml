@@ -26,6 +26,14 @@ jobs:
         run: dotnet artifacts/checks/app/TeamBar.dll --spell-installation-test artifacts/checks/spell-installations.json
       - name: Check layout geometry and migration
         run: dotnet artifacts/checks/app/TeamBar.dll --game-view-layout-test artifacts/checks/layout.json
+      - name: Check hidden-title maximized window recovery
+        env:
+          TEAMBAR_GAME_VIEW_FIXTURE_CASE: maximized-crop
+        run: dotnet artifacts/checks/app/TeamBar.dll --game-view-runtime-test artifacts/checks/maximized-crop.json
+      - name: Check repeated window crop recovery
+        env:
+          TEAMBAR_GAME_VIEW_FIXTURE_CASE: repeated-crop
+        run: dotnet artifacts/checks/app/TeamBar.dll --game-view-runtime-test artifacts/checks/repeated-crop.json
       - name: Check update verification
         run: dotnet artifacts/checks/app/TeamBar.dll --release-update-test artifacts/checks/updater
       - name: Check icon selection without the optional item index

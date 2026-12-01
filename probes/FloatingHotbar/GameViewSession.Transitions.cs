@@ -36,6 +36,9 @@ internal sealed partial class GameViewPlacements
     internal string[] RestoredProfileFallbacks => current.Values.Where(restoredFallbacks.Contains).Select(r => r.Character).ToArray();
     private sealed record MaximizedFootprint(Rectangle Painted, Rectangle Client, bool CoverCaption = false);
     private readonly Dictionary<Request, MaximizedFootprint> nativeMaxima = [];
+    // A game may accept the requested size, then return to this measured native
+    // maximum when its caption is cropped. Retain it beyond the initial fit.
+    private readonly Dictionary<Request, Rectangle> nativeCropClients = [];
     internal string? NativeMaximumNotice
     {
         get
@@ -108,6 +111,7 @@ internal sealed partial class GameViewPlacements
                 normalInsets.Remove(key);
             restoredFallbacks.RemoveWhere(request => request.Owns(dropped));
             foreach (var key in nativeMaxima.Keys.Where(request => request.Owns(dropped)).ToArray()) nativeMaxima.Remove(key);
+            foreach (var key in nativeCropClients.Keys.Where(request => request.Owns(dropped)).ToArray()) nativeCropClients.Remove(key);
             entries.RemoveAll(e => e.Window == dropped.Window && e.Pid == dropped.Pid && e.Started == dropped.Started);
             Save();
         }
@@ -339,7 +343,8 @@ internal sealed partial class GameViewPlacements
         if (maximum?.CoverCaption == true)
             ReleaseSlotClip(window, index);
         else if (hideTitleBars || surfaces.Any(s => !s.IntersectsWith(target) && s.IntersectsWith(fittedFrame)))
-            ApplySlotClip(window, index, target, character, hideTitleBars, nativeMaximum && hideTitleBars ? request : null);
+            ApplySlotClip(window, index, target, character, hideTitleBars,
+                hideTitleBars && (nativeMaximum || nativeCropClients.ContainsKey(request)) ? request : null);
         else
             ReleaseSlotClip(window, index);
         if (nativeMaxima.TryGetValue(request, out maximum) && maximum.CoverCaption)
