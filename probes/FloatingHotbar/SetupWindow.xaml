@@ -564,6 +564,13 @@
       </CheckBox>
       <TextBlock Text="Turn this off to use the button only in groups. Its mappings stay in your library." Style="{StaticResource Hint}" Margin="0,5,0,0"/>
       <StackPanel x:Name="RecipientPanel">
+      <TextBlock Text="Overlay display" Style="{StaticResource Hint}" Margin="0,12,0,5"/>
+      <ComboBox x:Name="ButtonViewChoice" SelectionChanged="ButtonView_Changed" AutomationProperties.Name="Overlay display" MinHeight="32"><ComboBoxItem Content="Compact · three per row"/><ComboBoxItem Content="Spell list · full row"/></ComboBox>
+      <Expander Header="Auto-show for character or persona" Margin="0,10,0,8">
+       <StackPanel><TextBlock Text="No selections = always shown" Style="{StaticResource Hint}" Margin="0,4,0,6"/>
+        <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="ButtonVisibilityChoices"/></ScrollViewer>
+       </StackPanel>
+      </Expander>
       <TextBlock Text="Send to" FontWeight="SemiBold" Margin="0,18,0,8"/>
       <TextBlock Text="Each character's keypresses run in order. Add a pause after a keypress to wait before the next." ToolTip="Hold multiple modifiers for combinations such as Ctrl+Shift+H. Keys can be reused: E and Alt+E are different chords." Style="{StaticResource Hint}" Margin="0,0,0,10"/>
       <StackPanel Margin="0,0,0,14">
@@ -578,15 +585,21 @@
         </StackPanel>
        </StackPanel>
        <TextBlock Text="Click once to run all actions. Hold the button to repeat; click it again to stop. Each cycle adds a fresh random wait." Style="{StaticResource Hint}" Margin="0,0,0,12"/>
+       <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Padding="10"><StackPanel>
        <TextBlock Text="Cast on" Style="{StaticResource Hint}" Margin="0,0,0,4"/>
        <ComboBox x:Name="SequenceTargetRequirement" SelectedIndex="0" SelectionChanged="SequenceTargetRequirement_Changed" AutomationProperties.Name="Target requirement"
                  ToolTip="Target filters require Settings → Memory Reading → Enable Spell Bar Data. NPC filtering includes friendly NPCs; it checks target type, not faction.">
         <ComboBoxItem Content="Any target"/><ComboBoxItem Content="Players and player pets"/><ComboBoxItem Content="NPCs (excluding player pets)"/>
        </ComboBox>
+       <StackPanel x:Name="TargetStopOptions"><StackPanel.Style><Style TargetType="StackPanel">
+        <Style.Triggers><DataTrigger Binding="{Binding SelectedIndex, ElementName=SequenceTargetRequirement}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+       </Style></StackPanel.Style>
        <CheckBox x:Name="StopSequenceOnTargetChange" Content="Stop when target changes or dies" Style="{StaticResource FloatingToggle}" Margin="0,10,0,0"
                  Checked="StopSequenceOnTargetChange_Changed" Unchecked="StopSequenceOnTargetChange_Changed" AutomationProperties.Name="Stop when target changes or dies"
                  ToolTip="Requires Enable Spell Bar Data. Cancels remaining keypresses for this recipient; a spell already casting continues."/>
        <TextBlock Text="Uses each recipient's own target. Nonmatching targets are skipped. Stop cancels that recipient's remaining keypresses if its target changes, is lost or dies." Style="{StaticResource Hint}" Margin="0,6,0,0"/>
+       </StackPanel>
+       </StackPanel></Border>
       </StackPanel>
       <TextBlock x:Name="ButtonConflictMessage" Foreground="{DynamicResource Error}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
       <ItemsControl x:Name="RuleList" AllowDrop="True" PreviewMouseMove="Rule_MouseMove" PreviewMouseLeftButtonUp="Rule_MouseUp" DragOver="Rule_DragOver" Drop="Rule_Drop">

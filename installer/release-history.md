@@ -1,5 +1,21 @@
 # Team Bar release history
 
+## 0.1.0-beta.29
+
+- Organizes saved spell bars into containers with dedicated character columns inside one frame. Each container shares one settings/pencil/padlock toolbar, placement, scale and outside button groups; inline buttons remain specific to their character column. Existing bars and outside groups migrate automatically.
+- Gives each character column a bordered nameplate with a distinct class badge, followed by its target and optional HP bar. The badge shows the class abbreviation and reveals the full class name on hover. Unavailable characters and inactive personas hide their columns, while the remaining columns retain the shared toolbar and outside buttons. Unverified target HP displays as unavailable.
+- Pencil mode has one sideways “+ Add Spell Bar” strip at the right edge, with spacing and colors matching the bar. It appends an existing saved bar; temporary insertion guides appear only while dragging to reorder. Editors stay above the strip. Each column has a removal button that preserves its saved configuration; an empty container keeps an add strip and a Done control.
+- Character columns have subtle frames, interior padding and small gaps between them. In pencil mode, drag either side border to resize that column independently, with live preview, save on release and Esc to cancel. Moving a container updates all columns together during the drag; container scaling adjusts the whole display together. Columns stay above their shared background during refreshes, resizing and persona changes, with editors above the complete bar.
+- Watched spells and inline saved actions support compact layouts with up to three buttons per row or full-width spell-list rows. Compact spell buttons show their icon and status/timer. Spell hover text contains only the name and shortcut, such as “Spell Name  [Alt + 1]”. Watched spells use the same settings from pencil mode and the main editor. Attached action-button editors focus on shortcuts, pauses, repeat timing and target checks; display mode, floating placement and character/persona visibility remain in the main saved-button editor.
+- Shared container buttons connect their configured recipients and remember them for automatic reconnection. Disabled containers and unplaced bars do not enroll characters for spell input.
+- Button settings group the target filter and stop-on-target-change option together. Selecting Any target hides the checkbox and its explanatory text in both Settings and the overlay editor, retaining its saved preference.
+- Corrects the duplicated “API” in the Generic API endpoint label.
+- Repeats recover from a confirmed undelivered key without disconnecting the sender or replaying successful recipients. Held-key conflicts wait for release; retries retain target checks, manual-button access, and click-to-stop. Five consecutive delivery failures stop that repeat with a diagnostic instead of disconnecting all controls.
+- Restores inventory, inspected-item, recipe, Advanced Loot/NPC-drop, and merchant collection on the current Live client, including installations in custom folders.
+- Collection readers now discover supported addresses and field offsets from verified code patterns, like target reading. A new executable fingerprint alone no longer disables them. Unsupported or ambiguous layouts disable only the affected readers, with details on disabled tabs.
+- Cross-checks window metadata, record formats, running code and stable reads before accepting collected data. Merchant observations remain local only and include unlimited stock from the open purchase list; limited stock is excluded.
+- Recipes read loaded summaries and selected ingredient slots from open containers, including standing tradeskill stations. Loot without a matching corpse retains its local source association without inventing an NPC level or drop zone.
+
 ## 0.1.0-beta.28
 
 - Fixed repeats stopping when a background profile operation briefly held the profile migration lock.

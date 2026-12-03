@@ -61,7 +61,7 @@ internal sealed partial class SpellOverlayWindow
             definition = definition with { Scale = 1.3 }; Draw(); await Settle();
             check(Math.Abs(Bounds(display.dockPanels["support"].Panel).Width - groupWidth) < 2 && Bounds(display.shell).Width > initialBody.Width,
                 "changing spell-body size preserves independently sized dock groups");
-            foreach (var side in Enum.GetValues<SpellDockSide>())
+            foreach (var side in Enum.GetValues<SpellDockSide>().Where(s => s != SpellDockSide.Inline))
             {
                 definition = definition with { DockGroups = [definition.DockGroups![0] with { Side = side }] }; Draw();
                 var group = Bounds(display.dockPanels["support"].Panel); var body = Bounds(display.shell);
@@ -131,7 +131,7 @@ internal sealed partial class SpellOverlayWindow
             static string Name(C.Button b) => W.Automation.AutomationProperties.GetName(b);
             C.Button[] InGroup(string id) => SpellOverlayManagerWindow.OverlayTestControls(display.dockPanels[id].Panel).OfType<C.Button>().ToArray();
             var support = definition.DockGroups!.Single();
-            var emptySides = Enum.GetValues<SpellDockSide>().Where(s => s != support.Side)
+            var emptySides = Enum.GetValues<SpellDockSide>().Where(s => s != support.Side && s != SpellDockSide.Inline)
                 .Select(s => "Add a button on the " + s.ToString().ToLowerInvariant());
             check(Edges().Select(Name).ToHashSet().SetEquals(emptySides) && Edges().Length == 3 && Name(pencil) == "Done editing buttons",
                 "edit mode offers one edge picker per empty direction and omits the rail on the occupied direction");

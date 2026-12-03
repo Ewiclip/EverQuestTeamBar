@@ -27,14 +27,17 @@ internal sealed class CollectorBuild
     internal IdentityLayout IdentityLayout => UsesResolvedIdentity
         ? throw new InvalidDataException("This build requires its resolved identity layout.") : identityLayout;
     internal CollectorCapability Capabilities { get; }
+    internal IReadOnlyDictionary<CollectorCapability, string> DiscoveryErrors { get; private init; } = new Dictionary<CollectorCapability, string>();
     private CollectorBuild(string channel, string path, string hash, IdentityLayout identity, CollectorCapability capabilities)
     { Channel = channel; ExecutablePath = path; BuildSha256 = hash; identityLayout = identity; Capabilities = capabilities; }
 
     internal bool Supports(CollectorCapability capability) => capability != CollectorCapability.None && (Capabilities & capability) == capability;
+    internal string UnavailableReason(CollectorCapability capability) => DiscoveryErrors.GetValueOrDefault(capability,
+        $"{Channel} {capability} collection could not be verified for this build.");
     internal void Require(CollectorCapability capability)
     {
         if (!Supports(capability))
-            throw new InvalidDataException($"{Channel} {capability} collection is not validated for this build. Nothing was read.");
+            throw new InvalidDataException(UnavailableReason(capability) + " Nothing was read.");
     }
     internal static CollectorBuild ForPath(string path)
     {
@@ -89,19 +92,25 @@ internal sealed class CollectorBuild
             path = Path.GetFullPath(path);
             if (ResolvedBuilds.TryGetValue(path, out var cached) && ReferenceEquals(image, cached.Image)) return cached.Build;
             var capabilities = CollectorCapability.Identity;
+            IReadOnlyDictionary<CollectorCapability, string> errors = new Dictionary<CollectorCapability, string>();
             try
             {
                 var targets = TargetLayoutResolver.FileLayout(path);
                 if (ReferenceEquals(targets.Image, image))
                 {
                     capabilities |= CollectorCapability.Target | CollectorCapability.TargetBuffs;
-                    if (AdvancedLootMemoryLayout.SupportsHash(image.Hash)) capabilities |= CollectorCapability.AdvancedLoot;
+                    if (image.Hash is Identity.BuildHash or AdvancedLootMemoryLayout.NovemberBuildHash)
+                        capabilities |= CollectorCapability.AdvancedLoot;
                     if (image.Hash == AdvancedLootMemoryLayout.NovemberBuildHash)
                         capabilities |= CollectorCapability.Inspection | CollectorCapability.Merchants | CollectorCapability.Recipes;
+                    var collection = CollectionLayoutResolver.ForImage(image);
+                    capabilities |= collection.Capabilities;
+                    errors = collection.Errors;
                 }
             }
             catch (InvalidDataException) { /* Unresolved surfaces stay disabled; identity can still be displayed. */ }
-            var build = new CollectorBuild("Live", path, image.Hash, Live.identityLayout, capabilities) { UsesResolvedIdentity = true };
+            var build = new CollectorBuild("Live", path, image.Hash, Live.identityLayout, capabilities)
+                { UsesResolvedIdentity = true, DiscoveryErrors = errors };
             if (!ResolvedBuilds.ContainsKey(path) && ResolvedBuilds.Count >= 6) ResolvedBuilds.Remove(ResolvedBuilds.Keys.First());
             ResolvedBuilds[path] = (image, build);
             return build;

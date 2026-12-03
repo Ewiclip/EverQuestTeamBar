@@ -105,9 +105,12 @@ internal static class SurfaceDecoderTests
             f.I32(Fixture.Entries + 0x80, 2); f.I32(Fixture.Entries + 0x84, 2);
             Assert(AdvancedLootDecoder.Decode(f.Read, Fixture.Image).Items.Single().Sources.Length == 2);
         });
-        Test("November loot layout keeps repeated item rows and distinct corpse identities", () =>
+        foreach (var (name, testedLayout) in new[] {
+            ("November", AdvancedLootMemoryLayout.November), ("December", AdvancedLootMemoryLayout.December) })
         {
-            var layout = AdvancedLootMemoryLayout.November; var f = new Fixture(layout);
+        Test($"{name} loot layout keeps repeated item rows and distinct corpse identities", () =>
+        {
+            var layout = testedLayout; var f = new Fixture(layout);
             f.Write(Fixture.Entries + 0xb0, f.Read(Fixture.Entries, 0xb0));
             f.I32(Fixture.Entries + 0xb0 + 0x5c, 60);
             f.U64(Fixture.Entries + 0xb0 + 0x78, Fixture.Sources + 0x50);
@@ -119,9 +122,9 @@ internal static class SurfaceDecoderTests
             f.I32(Fixture.Entries + 0xb0 + 0x5c, 59);
             Reject(() => AdvancedLootDecoder.Decode(f.Read, Fixture.Image, layout));
         });
-        Test("November personal list, empty list and metadata validation remain bounded", () =>
+        Test($"{name} personal list, empty list and metadata validation remain bounded", () =>
         {
-            var layout = AdvancedLootMemoryLayout.November; var f = new Fixture(layout);
+            var layout = testedLayout; var f = new Fixture(layout);
             f.U64(Fixture.LootWindow + layout.Lists, 0); f.U64(Fixture.LootWindow + layout.Lists + 8, Fixture.LootList);
             f.Write(Fixture.LootList + 24, [1]);
             Assert(AdvancedLootDecoder.Decode(f.Read, Fixture.Image, layout).Items.Single().List == "personal");
@@ -132,9 +135,9 @@ internal static class SurfaceDecoderTests
             f.U64(Fixture.Entries + 0x70, Fixture.Image + layout.SourceVtable); f.I32(Fixture.LootList + 20, 257);
             Reject(() => AdvancedLootDecoder.Decode(f.Read, Fixture.Image, layout));
         });
-        Test("November loot and context honor independently relocated identity and spawn fields", () =>
+        Test($"{name} loot and context honor independently relocated identity and spawn fields", () =>
         {
-            var lootLayout = AdvancedLootMemoryLayout.November; var f = new Fixture(lootLayout);
+            var lootLayout = testedLayout; var f = new Fixture(lootLayout);
             var identityLayout = Identity.LiveLayout with { ProfileLevel = 0x17ec };
             f.I32(Fixture.Profile + 0x17e8, 0); f.I32(Fixture.Profile + 0x17ec, 130);
             var targetLayout = TargetMemoryLayout.Legacy with { Identity = identityLayout, SpawnLevel = 0x274,
@@ -155,13 +158,14 @@ internal static class SurfaceDecoderTests
             f.Write(Fixture.Target + 0x135, [2]); f.Write(Fixture.Target + 0xc8, Encoding.ASCII.GetBytes("wrong corpse\0"));
             Assert(LootContextDecoder.Decode(f.Read, Fixture.Image, sources, targetLayout).Npcs.Length == 0);
         });
-        Test("November capture rejects a changing list pointer and unknown build", () =>
+        Test($"{name} capture rejects a changing list pointer and unknown build", () =>
         {
-            var layout = AdvancedLootMemoryLayout.November; var f = new Fixture(layout); int reads = 0;
+            var layout = testedLayout; var f = new Fixture(layout); int reads = 0;
             byte[] Read(ulong a, int n) { var b = f.Read(a, n); if (a == Fixture.LootWindow + layout.Lists && ++reads == 2) b[0] ^= 8; return b; }
             Reject(() => AdvancedLootDecoder.Decode(Read, Fixture.Image, layout));
             Reject(() => AdvancedLootMemoryLayout.ForHash(new string('a', 64)));
         });
+        }
         Test("snapshot differences are rejected", () =>
         {
             int reads = 0; Reject(() => ObservedSurfaceReader.Stable(() => ++reads));

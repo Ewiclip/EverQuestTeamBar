@@ -28,7 +28,7 @@ internal sealed class SpellOverlayLockWindow : W.Window
     private bool displayClosing;
     private string? stateKey;
     internal int ButtonCount => controls.Columns;
-    internal SpellOverlayLockWindow(SpellOverlayWindow display, FloatingTheme theme, Action? openSettings = null, bool showSettings = false)
+    internal SpellOverlayLockWindow(SpellOverlayWindow display, FloatingTheme theme, Action? openSettings = null, bool showSettings = false, Action? addBar = null)
     {
         Title = "Team Bar · Overlay lock"; ShowActivated = false; ShowInTaskbar = false; Topmost = true;
         WindowStyle = W.WindowStyle.None; ResizeMode = W.ResizeMode.NoResize; AllowsTransparency = true;
@@ -73,6 +73,11 @@ internal sealed class SpellOverlayLockWindow : W.Window
             gear.Click += (_, _) => openSettings?.Invoke(); controls.Children.Add(gear);
         }
         pencilGlyph = MakeGlyph(PencilShape);
+        if(addBar is not null)
+        {
+            var add = MakeButton(MakeGlyph("M9,3 V15 M3,9 H15")); add.ToolTip="Add a saved spell bar to this container";
+            W.Automation.AutomationProperties.SetName(add,"Add spell bar to container"); add.Click+=(_,_)=>addBar(); controls.Children.Add(add); controls.Columns++;
+        }
         pencil = MakeButton(pencilGlyph);
         pencil.Click += (_, _) => display.ToggleButtonEditing();
         if (showSettings) { controls.Children.Add(button); Content = controls; }

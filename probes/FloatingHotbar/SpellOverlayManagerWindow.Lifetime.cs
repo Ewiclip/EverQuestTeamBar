@@ -72,6 +72,7 @@ public partial class SpellOverlayManagerWindow
         loading = true;
         definitions.Clear();
         foreach (var definition in savedLibrary.Overlays) definitions.Add(definition);
+        RestoreContainers();
         selected = definitions.FirstOrDefault(d => d.Id == selectedId) ?? definitions.FirstOrDefault();
         OverlayList.SelectedItem = selected;
         loading = false; dirty = false; lookupGeneration++; LoadEditor();

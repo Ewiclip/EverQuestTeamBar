@@ -133,6 +133,31 @@ internal static class RepeatSchedulerTests
         plan.Acknowledge(70);
         Check(plan.Count == 0 && !plan.InFlight && plan.TakeReady(long.MaxValue).Length == 0,
             "A normal-click finite sequence ends once, with no repeat and no final unused pause.");
+        plan = new([first, second, other], _ => 1000);
+        plan.TakeReady(0);
+        Check(!plan.DeferUndelivered(10, new Dictionary<int, int> { [11] = 1 }) && plan.InFlight,
+            "An incomplete native result cannot authorize a retry or consume the pending batch.");
+        Check(!plan.DeferUndelivered(10, new Dictionary<int, int> { [11] = 1, [22] = 4 }) && plan.InFlight,
+            "Cancellation or uncertain delivery must never be retried.");
+        Check(plan.DeferUndelivered(10, new Dictionary<int, int> { [11] = 1, [22] = 2 }),
+            "A completed partial batch can defer only its expired recipient.");
+        Check(plan.TakeReady(10).Single().Key == "2", "A successful peer advances without replaying its first key.");
+        plan.Acknowledge(20);
+        Check(plan.TakeReady(1009).Length == 0 && plan.TakeReady(1010).Single().ProcessId == 22,
+            "Only the undelivered recipient retries, after a full second.");
+        Check(plan.DeferUndelivered(1020, new Dictionary<int, int> { [22] = 3 }),
+            "A confirmed physical-key conflict is also safe to defer.");
+        Check(plan.TakeReady(2020).Single().ProcessId == 22, "The failed peer retains its original action on a second retry.");
+        plan.Acknowledge(2030);
+        Check(plan.NextReadyAt == 3030 && plan.TakeReady(3030).Length == 2,
+            "The next repeat cycle starts only after all surviving recipients finish.");
+        plan.Stop(22, 3040);
+        Check(plan.DeferUnsent(3040), "A preflight rejection can defer a fully unsent repeat batch.");
+        Check(plan.TakeReady(4040).Single().ProcessId == 11, "Deferral never revives a stopped recipient.");
+        plan.Clear();
+        Check(!plan.DeferUnsent(5000) && plan.TakeReady(9999).Length == 0, "Cancellation cannot be undone by a late deferral.");
+        plan = new([first with { RepeatInterval = null }]); plan.TakeReady(0);
+        Check(!plan.DeferUnsent(10) && plan.InFlight, "Finite clicks never acquire automatic retry behavior.");
         CollectorFormat.WriteNew(output, new { passed = true, checks, gameplayInput = false, processMemoryRead = false, processMemoryWritten = false });
     }
 }

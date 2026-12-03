@@ -9,28 +9,36 @@ internal sealed record AdvancedLootMemoryLayout(ulong WindowRoot, ulong WindowVt
     ulong ListVtable, ulong SourceVtable)
 {
     internal const string NovemberBuildHash = "0a1d49e9d97f64406f16e06a4a8be167469c831a90afa5341776c57c1e97bf3d";
+    internal const string DecemberBuildHash = "98f0e644420f2f6909ec4a2e735cf4aee42577727e0ab039927a9f4391dfd58f";
     internal static readonly AdvancedLootMemoryLayout Legacy = new(0xe03498, 0x875458, 0x3f0, 0x875438, 0x875418);
     // Exact-image constructor evidence: a4f40 (AdvancedLootWnd), a4fc6 (vtable),
     // a57cd/a5929 (personal/shared lists), 1a398c (root). Independently decoded
     // target layout supplies identity, zone and corpse fields. No other build is admitted.
     internal static readonly AdvancedLootMemoryLayout November = new(0xe125b0, 0x881460, 0x3e8, 0x881440, 0x881420);
+    internal static readonly AdvancedLootMemoryLayout December = new(0xe1b660, 0x889470, 0x3e8, 0x889450, 0x889430);
     internal static AdvancedLootMemoryLayout ForHash(string hash) => hash switch
     {
         Identity.BuildHash => Legacy,
         NovemberBuildHash => November,
+        DecemberBuildHash => December,
         _ => throw new InvalidDataException("Advanced Loot collection is not validated for this build.")
     };
-    internal static bool SupportsHash(string hash) => hash is Identity.BuildHash or NovemberBuildHash;
+    internal static bool SupportsHash(string hash) => hash is Identity.BuildHash or NovemberBuildHash or DecemberBuildHash;
     internal static readonly (uint Rva, int Length)[] NovemberEvidence =
     [
         (0xa4f40, 0x9e), (0xa56ef, 14), (0xa57b1, 0x23), (0xa590d, 0x23),
         (0x1a3969, 0x2a), (0xa3c50, 0x39), (0xa44b0, 0x9b)
     ];
+    internal static readonly (uint Rva, int Length)[] DecemberEvidence =
+    [
+        (0xaa400, 0x9e), (0xaabaf, 14), (0xaac71, 0x23), (0xaadcd, 0x23),
+        (0x1a956f, 0x34), (0xa9200, 0x39), (0xa9a60, 0x9b)
+    ];
     internal static void VerifyCode(IdentityResolver.Resolved image, Func<ulong, int, byte[]> read, ulong imageBase)
     {
         _ = ForHash(image.Hash);
-        if (image.Hash != NovemberBuildHash) return;
-        foreach (var (rva, length) in NovemberEvidence)
+        if (image.Hash == Identity.BuildHash) return;
+        foreach (var (rva, length) in image.Hash == DecemberBuildHash ? DecemberEvidence : NovemberEvidence)
             if (!read(imageBase + rva, length).AsSpan().SequenceEqual(image.FileBytes(rva, length)))
                 throw new InvalidDataException("Loaded Advanced Loot code differs from the validated executable. Nothing was accepted.");
     }
@@ -46,9 +54,12 @@ internal static class AdvancedLootDecoder
         using var session = new TargetLayoutResolver.Session(pid, expectedStartedUtcTicks);
         var memory = session.Memory;
         string hash = session.Resolved.Image.Hash;
-        var layout = AdvancedLootMemoryLayout.ForHash(hash);
+        var surface = hash is Identity.BuildHash or AdvancedLootMemoryLayout.NovemberBuildHash ? null
+            : CollectionLayoutResolver.ForImage(session.Resolved.Image).Require(CollectorCapability.AdvancedLoot);
+        var layout = surface?.Loot ?? AdvancedLootMemoryLayout.ForHash(hash);
+        void Verify() { if (surface is null) AdvancedLootMemoryLayout.VerifyCode(session.Resolved.Image, memory.Read, memory.Base); else surface.VerifyLoaded(memory.Read, memory.Base); }
         Identity.VerifyFile(memory.Path, hash);
-        AdvancedLootMemoryLayout.VerifyCode(session.Resolved.Image, memory.Read, memory.Base);
+        Verify();
         foreach (ulong table in new[] { layout.WindowVtable, layout.ListVtable, layout.SourceVtable })
             session.Resolved.Vtable(memory.Read, memory.Base, memory.Base + table);
         var state = ObservedSurfaceReader.Stable(() => Decode(memory.Read, memory.Base, layout, session.Target.Identity));
@@ -60,7 +71,7 @@ internal static class AdvancedLootDecoder
                 throw new InvalidDataException("Loot changed while reading NPC context.");
         }
         catch (InvalidDataException error) { context = null; contextError = error.Message; }
-        AdvancedLootMemoryLayout.VerifyCode(session.Resolved.Image, memory.Read, memory.Base);
+        Verify();
         session.Verify();
         return new(1, Guid.NewGuid(), DateTimeOffset.UtcNow, "Live", hash, Decoder,
             "advanced-loot", state.Character.Name, state.Items,

@@ -79,6 +79,26 @@ internal static class SpellDockTests
         Reject(request, "removed standalone button references fail closed", b: []);
         check(!SpellDockRules.Describe("missing", buttons, clients).Available, "missing standalone buttons display an unavailable placeholder");
         check(SpellDockRules.RecipientsFor([definition], buttons, clients).Length == 2, "spell-only input host discovers recipients from referenced group buttons");
+        var sharedBar = definition with { DockGroups = [], Spells = definition.Spells.Select(s => s with { ClickKey = null }).ToArray() };
+        var unplaced = definition with { Id = "unplaced", Character = "Absent" };
+        var disabled = definition with { Id = "disabled", Character = "Offline" };
+        var sharedLibrary = new SpellOverlayLibrary(3, [sharedBar, unplaced, disabled])
+        {
+            Containers = [new("shared", "Shared actions", [sharedBar.Id]) { DockGroups = Groups() },
+                new("disabled-container", "Disabled", [disabled.Id], Enabled: false)]
+        };
+        var sharedSetup = SpellOverlayInputHost.CreateLiveSetup(sharedLibrary, buttons, new(clients, []), "fixture-controller");
+        check(!sharedBar.HasClickMappings && sharedSetup.Identities!.Select(c => c.ProcessId).SequenceEqual(clients.Select(c => c.ProcessId)),
+            "Sender startup includes container-only buttons and their other-character recipients, without requiring spell keys or enrolling unplaced/disabled bars.");
+        check(sharedSetup.AutoConnectCharacterNames.Order().SequenceEqual(new[] { "Fellwort", "Runa" }),
+            "Container button recipients remain known for automatic reconnection.");
+        check(SpellDockRules.Describe("invis", buttons, sharedSetup.Identities!).Available,
+            "Shared buttons are available against the actual sender startup roster.");
+        var waitingSetup = SpellOverlayInputHost.CreateLiveSetup(sharedLibrary, buttons, new([clients[0]], []), "fixture-controller");
+        check(waitingSetup.Identities!.Length == 1 && waitingSetup.AutoConnectCharacterNames.Contains("Runa"),
+            "An offline shared-button recipient is remembered for reconnect without blocking the connected owner.");
+        var legacySetup = SpellOverlayInputHost.CreateLiveSetup(new(3, [definition]), buttons, new(clients, []), "fixture-controller");
+        check(legacySetup.Identities!.Length == 2, "Legacy bars still enroll their dock button recipients before container migration.");
         var conflicted = WithConflict(buttons);
         var conflictEntry = SpellDockRules.Describe("invis", conflicted, clients);
         check(conflictEntry.Visible && conflictEntry.HasConflict && !conflictEntry.Available && conflictEntry.Hint.Contains("Conflicting selectors")

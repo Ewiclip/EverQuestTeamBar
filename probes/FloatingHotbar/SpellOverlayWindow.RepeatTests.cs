@@ -13,7 +13,12 @@ internal sealed partial class SpellOverlayWindow
         var app = new W.Application(); var window = new W.Window { Width = 100, Height = 100, ShowInTaskbar = false };
         window.Loaded += async (_, _) =>
         {
-            try { await TestRepeatFeedback((ok, why) => { if (!ok) throw new InvalidOperationException(why); checks.Add(why); }, output + ".held.png"); }
+            try
+            {
+                void Check(bool ok,string why) { if (!ok) throw new InvalidOperationException(why); checks.Add(why); }
+                await TestRepeatFeedback(Check, output + ".held.png");
+                await TestRepeatFeedback((ok, why) => Check(ok, "Inline mixed view: " + why), output + ".inline-held.png", inline: true);
+            }
             catch (Exception error) { failure = error; }
             finally { window.Close(); app.Shutdown(); }
         };
@@ -21,11 +26,13 @@ internal sealed partial class SpellOverlayWindow
         if (failure is not null) throw new InvalidOperationException("Repeat feedback fixture failed", failure);
         CollectorFormat.WriteNew(output, new { passed = true, checks, gameplayInput = false });
     }
-    internal static async Task TestRepeatFeedback(Action<bool, string> check, string? screenshot = null)
+    internal static async Task TestRepeatFeedback(Action<bool, string> check, string? screenshot = null, bool inline = false)
     {
         var (original, capture, catalog) = SpellOverlayTests.GroupFixture();
         var definition = original with { Character = "Fellwort", PersonaClass = "Shaman", Locked = true, X = 0, Y = 0,
             DockGroups = SpellDockTests.Groups(), Spells = original.Spells.Select(s => s with { ClickKey = "Alt+1" }).ToArray() };
+        if (inline) definition = definition with { DockGroups = definition.DockGroups!.Select(g=>g with { Side = SpellDockSide.Inline }).ToArray(),
+            Spells = definition.Spells.Select((s,i)=>s with { View = i==0 ? OverlayButtonView.Compact : OverlayButtonView.SpellList }).ToArray() };
         capture = capture with { CharacterName = definition.Character, CharacterClass = "Shaman",
             Buffs = capture.Buffs! with { CharacterName = definition.Character, CharacterClass = "Shaman" } };
         var display = new SpellOverlayWindow(FloatingThemes.Presets[1]);
@@ -35,7 +42,7 @@ internal sealed partial class SpellOverlayWindow
         try
         {
             var area = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
-            display.SetDockButtons(SpellDockTests.Buttons(), SpellDockTests.Clients());
+            display.SetDockButtons(SpellDockTests.Buttons().Select((b,i)=>b with { Value = b.Value with { View = inline && i==1 ? OverlayButtonView.SpellList : OverlayButtonView.Compact } }).ToArray(), SpellDockTests.Clients());
             display.Render(definition, SpellOverlayRules.Evaluate(definition, capture, catalog: catalog));
             display.Place(definition, new GameFrame("repeat-feedback", "Fixture", new(area.Left, area.Top, 1800, 1200)));
             display.UpdateLayout();

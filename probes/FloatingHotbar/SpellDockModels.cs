@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 namespace TeamBar;
 
-internal enum SpellDockSide { Left, Right, Top, Bottom }
+internal enum SpellDockSide { Left, Right, Top, Bottom, Inline }
 internal sealed record SpellDockGroup(string Id, string Name, SpellDockSide Side, string[] ButtonIds, double Scale = 1, int Columns = 1,
     ButtonPlacement[]? Placements = null)
 {

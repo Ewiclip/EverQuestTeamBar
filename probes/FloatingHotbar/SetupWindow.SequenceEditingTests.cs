@@ -28,6 +28,12 @@ public partial class SetupWindow
             pause.Text = "5"; Settle();
             SequenceTargetRequirement.SelectedIndex = (int)TargetRequirement.Detrimental;
             StopSequenceOnTargetChange.IsChecked = true;
+            SequenceTargetRequirement.SelectedIndex = (int)TargetRequirement.Any; Settle();
+            check(TargetStopOptions.Visibility == W.Visibility.Collapsed && StopSequenceOnTargetChange.IsChecked == true,
+                "Any target hides the stop options in Settings while retaining the checkbox preference.");
+            SequenceTargetRequirement.SelectedIndex = (int)TargetRequirement.Detrimental; Settle();
+            check(TargetStopOptions.Visibility == W.Visibility.Visible && ReferenceEquals(TargetStopOptions.Parent, SequenceTargetRequirement.Parent),
+                "Settings groups the target dropdown and visible stop options for filtered targets.");
             check(RepeatMinimumSeconds.IsEnabled && RepeatMaximumSeconds.IsEnabled
                 && RepeatMinimumSeconds.Text == "1" && RepeatMaximumSeconds.Text == "2" && original.RepeatInterval is null,
                 "Existing buttons expose the editable one-to-two-second hold-to-repeat default without changing saved defaults.");

@@ -1,0 +1,50 @@
+[
+  {
+    "id": "target-health-gauge",
+    "pattern": "48 8b 0d ?? ?? ?? ?? 48 8b 81 ?? ?? ?? ?? 48 85 c0 75 04 33 db eb 24 0f 57 c9 0f 57 c0 f3 48 0f 2a 89 ?? ?? ?? ?? f3 48 0f 2a c0 f3 0f 59 0d ?? ?? ?? ?? f3 0f 5e c8 f3 0f 2c d9",
+    "fields": {
+      "TargetRoot": [
+        3,
+        7
+      ],
+      "Maximum": [
+        10,
+        0
+      ],
+      "Current": [
+        34,
+        0
+      ],
+      "Hundred": [
+        47,
+        51
+      ]
+    }
+  },
+  {
+    "id": "target-health-label",
+    "pattern": "4c 8b 05 ?? ?? ?? ?? 4c 3b c7 0f 85 a1 00 00 00 4c 3b 05 ?? ?? ?? ?? 75 49 49 8b 80 ?? ?? ?? ?? 48 85 c0 75 05 44 8b c6 eb 25 0f 57 c9 0f 57 c0 f3 49 0f 2a 88 ?? ?? ?? ?? f3 48 0f 2a c0 f3 0f 59 0d ?? ?? ?? ?? f3 0f 5e c8 f3 44 0f 2c c1",
+    "fields": {
+      "TargetRoot": [
+        3,
+        7
+      ],
+      "PlayerRoot": [
+        19,
+        23
+      ],
+      "Maximum": [
+        28,
+        0
+      ],
+      "Current": [
+        53,
+        0
+      ],
+      "Hundred": [
+        66,
+        70
+      ]
+    }
+  }
+]

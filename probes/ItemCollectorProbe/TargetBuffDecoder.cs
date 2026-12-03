@@ -32,6 +32,7 @@ internal static class TargetBuffDecoder
         try { buffs = Decode(memory.Read, memory.Base, target, session.Target, session.Resolved.Effects); }
         catch (Exception e) when (e is InvalidDataException or IOException or System.ComponentModel.Win32Exception) { error = e.Message; }
         if (TargetDecoder.Decode(memory.Read, memory.Base, session.Target) != target) throw new InvalidDataException("Target changed during effect capture.");
+        var health = TargetHealthReader.Capture(session, target);
         session.Verify();
         DateTimeOffset at = DateTimeOffset.UtcNow;
         TargetBuffCapture? captured = buffs is null ? null : new(1, Guid.NewGuid(), at, "Live", session.Resolved.Image.Hash, "live-target-effects-resolved-1", "target-buffs",
@@ -40,7 +41,8 @@ internal static class TargetBuffDecoder
             "Effects loaded in this client's target window. Spell IDs, caster names, icon cells and remaining milliseconds are memory observations; spell names come from the installed spells_us.txt. Unknown casters stay unknown. Negative duration means no countdown reported. Buff/debuff classification and timer-hold state are not decoded. Not a complete server buff list or proof of a new cast.");
         return new(1, Guid.NewGuid(), at, "Live", session.Resolved.Image.Hash, "live-selected-target-resolved-1", "selected-target",
             memory.ProcessId, memory.StartedUtcTicks, target.Character.Name, target.Character.Class, target.Zone, target.Target,
-            "Selected target and available target-window effects. No distance, coordinates, loot attribution or kill count is collected.", captured, error);
+            "Selected target and available target-window effects. No distance, coordinates, loot attribution or kill count is collected.", captured, error)
+            { TargetHealthPercent = health.Percent, TargetHealthError = health.Error };
     }
     internal static TargetBuffState Decode(Func<ulong, int, byte[]> read, ulong image, TargetState expected,
         TargetMemoryLayout? targetLayout = null, TargetEffectLayout? layout = null)

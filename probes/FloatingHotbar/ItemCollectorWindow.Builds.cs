@@ -30,14 +30,14 @@ public partial class ItemCollectorWindow
         {
             tab.IsEnabled = build is null || build.Supports(capability);
             tab.Opacity = tab.IsEnabled ? 1 : 0.45;
-            tab.ToolTip = tab.IsEnabled ? null : $"{name} is not yet validated for this {build!.Channel} build. No game data is read for this tab.";
+            tab.ToolTip = tab.IsEnabled ? null : build!.UnavailableReason(capability) + " No game data is read for this tab.";
             C.ToolTipService.SetShowOnDisabled(tab, true);
         }
         if (DataTabs.SelectedItem is C.TabItem { IsEnabled: false })
             DataTabs.SelectedItem = tabs.FirstOrDefault(t => t.Tab.IsEnabled).Tab;
         string[] unavailable = tabs.Where(t => !t.Tab.IsEnabled).Select(t => t.Name.ToLowerInvariant()).ToArray();
         CapabilityNotice.Visibility = unavailable.Length == 0 ? W.Visibility.Collapsed : W.Visibility.Visible;
-        CapabilityNotice.Text = unavailable.Length == 0 ? "" : $"{build!.Channel} collection: {string.Join(", ", unavailable)} are not yet validated and will not be read."
+        CapabilityNotice.Text = unavailable.Length == 0 ? "" : $"{build!.Channel} collection: {string.Join(", ", unavailable)} could not be verified and will not be read. Hover over a disabled tab for details."
             + (tabs.All(t => !t.Tab.IsEnabled) ? " Only character identity is available for this build." : "");
     }
     private string SelectedProvenance()

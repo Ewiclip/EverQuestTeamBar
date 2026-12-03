@@ -9,7 +9,11 @@ internal sealed record TargetState(CharacterIdentity Character, ObservedZone Zon
 internal sealed record TargetCapture(int SchemaVersion, Guid CaptureId, DateTimeOffset ObservedAtUtc,
     string ClientChannel, string BuildSha256, string Decoder, string SourceKind,
     int ProcessId, long ProcessStartedUtcTicks, string CharacterName, string CharacterClass,
-    ObservedZone Zone, ObservedTarget? Target, string Completeness, TargetBuffCapture? Buffs = null, string? BuffsError = null);
+    ObservedZone Zone, ObservedTarget? Target, string Completeness, TargetBuffCapture? Buffs = null, string? BuffsError = null)
+{
+    public double? TargetHealthPercent { get; init; }
+    public string? TargetHealthError { get; init; }
+}
 
 // Passive, one-shot research reader. Targeting is observation evidence, never loot/kill evidence.
 internal static class TargetDecoder

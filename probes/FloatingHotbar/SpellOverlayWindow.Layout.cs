@@ -59,7 +59,7 @@ internal sealed partial class SpellOverlayWindow
         if (CanEdit || editingButtons) StopRepeatFromUi();
         UpdateClickShield();
         IsHitTestVisible = editingButtons || CanEdit || ClickSurface; Cursor = CanEdit ? I.Cursors.SizeAll : I.Cursors.Arrow;
-        resizeGrip.Visibility = CanEdit ? W.Visibility.Visible : W.Visibility.Collapsed;
+        resizeGrip.Visibility = CanEdit && !UnifiedMember ? W.Visibility.Visible : W.Visibility.Collapsed;
         nint handle = new WindowInteropHelper(this).Handle;
         if (handle == 0) return;
         long style = GetWindowLongPtrW(handle, -20).ToInt64();
@@ -99,7 +99,8 @@ internal sealed partial class SpellOverlayWindow
             double next = Math.Clamp(initial * (1 + (dx * groupSize.Width + dy * groupSize.Height) / (groupSize.Width * groupSize.Width + groupSize.Height * groupSize.Height)), .5, 2);
             if (next == gesture.Preview.DockGroups!.Single(g => g.Id == groupId).Scale) return;
             edit = gesture with { Preview = new SpellOverlayLayoutChange(GroupId: groupId, GroupScale: next).Apply(gesture.Original) };
-            Render(edit.Preview, currentState); Place(edit.Preview, gesture.Frame); lastLayoutMovement = LayoutClock(); return;
+            Render(edit.Preview, currentState); Place(edit.Preview, gesture.Frame); lastLayoutMovement = LayoutClock();
+            ColumnLayoutChanged?.Invoke(this); return;
         }
         double scale = gesture.Original.Scale;
         if (gesture.Resize)
@@ -125,6 +126,7 @@ internal sealed partial class SpellOverlayWindow
         edit = gesture with { Preview = change.Apply(gesture.Original) };
         Render(edit.Preview, currentState); Place(edit.Preview, gesture.Frame);
         if (wholeBounds != previousBounds) lastLayoutMovement = LayoutClock();
+        ColumnLayoutChanged?.Invoke(this);
     }
     internal void EndLayoutEdit(bool cancelled)
     {
@@ -136,6 +138,7 @@ internal sealed partial class SpellOverlayWindow
                 : gesture.Original.FollowCharacterWindow ? new(Scale: gesture.Preview.Scale, Frame: gesture.Frame, Position: new(gesture.Preview.X, gesture.Preview.Y))
                 : new(Scale: gesture.Preview.Scale, FreePosition: gesture.Preview.FreePosition));
         RefreshLayout(); CheckAutoRelock();
+        ColumnLayoutChanged?.Invoke(this);
     }
     private void CancelLayoutEdit()
     {
@@ -146,8 +149,10 @@ internal sealed partial class SpellOverlayWindow
     {
         if (currentDefinition is null) return;
         if (!FinishDockTitle(save: true)) return;
+        bool wasEditingContainer = editingButtons;
         EndButtonEditing();
         CancelLayoutEdit(); CommitLayout(new(Locked: locked ?? !currentDefinition.Locked)); RefreshLayout();
+        if(wasEditingContainer) ContainerEditingChanged?.Invoke(this,false);
     }
     private bool CommitLayout(SpellOverlayLayoutChange change)
     {

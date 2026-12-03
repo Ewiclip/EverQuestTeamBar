@@ -29,7 +29,7 @@ internal partial class OverlayButtonEditor
         var value = new StandaloneButton(1, "assist", "Assist & Attack", characters, personas,
             [new(new(CharacterId: "birch"), "Ctrl+Shift+Y") { PauseAfterMilliseconds = 5000 }, new(new(PersonaId: "oak-shaman"), "Alt+3")],
             [new(Class: "Shaman")], FollowCharacterId: "oak", Floating: false)
-        { Icon = "swords", TargetRequirement = TargetRequirement.Beneficial, StopOnTargetChange = true, RepeatInterval = new(1500, 2500) };
+        { View = OverlayButtonView.SpellList, Icon = "swords", TargetRequirement = TargetRequirement.Beneficial, StopOnTargetChange = true, RepeatInterval = new(1500, 2500) };
         SavedButton[] saved = [new("fixture", value, []), new("fixture2", value with { Id = "follow", Label = "Follow Oak", Icon = "follow" }, [])];
         List<W.DependencyObject> Descendants(W.DependencyObject root)
         {
@@ -73,6 +73,13 @@ internal partial class OverlayButtonEditor
         }
         finally { picker.Close(); }
 
+        bool HasPlacementOptions(OverlayButtonEditor panel) => Descendants(panel.PanelRoot).Any(element =>
+        {
+            var label = element is C.TextBlock text ? text.Text : W.Automation.AutomationProperties.GetName(element);
+            return label is "Overlay display" or "Show as a floating button" or "Floating button placement" or "Follow character"
+                || label.StartsWith("Auto-show for ", StringComparison.Ordinal);
+        });
+
         StandaloneButton? result = null;
         var editor = (OverlayButtonEditor)CreateEditor(theme, value, false, 2, b => result = b);
         editor.currentArtwork = () => new EqIconArtwork(Path.GetFullPath(output) + ".no-eq-install");
@@ -80,12 +87,21 @@ internal partial class OverlayButtonEditor
         try
         {
             Layout(editor);
+            check(!HasPlacementOptions(editor), "The attached-button editor omits display, floating, placement and auto-show sections.");
             check(editor.IsShortcutEditor && editor.HeaderGrip.Visibility == W.Visibility.Visible
                 && OverlayButtonEditorTests.ShowsFavoriteGold(editor.EditorOutline),
                 "Editing an existing button exposes its movable header and steady DKP favorite gold rim and glow.");
             check(Descendants(editor.PanelRoot).OfType<C.TextBlock>().Any(t => t.Text == "Shared across 2 placements")
                 && !Descendants(editor.PanelRoot).OfType<C.Button>().Any(b => W.Automation.AutomationProperties.GetName(b) is "Make independent" or "Keep synced"),
                 "The editor shows how many placements share a button without a switch to detach it.");
+            var targetChoice = Find<C.ComboBox>(editor, "Target requirement");
+            var targetOptions = Find<C.StackPanel>(editor, "Target stop options");
+            targetChoice.SelectedIndex = (int)TargetRequirement.Any;
+            check(targetOptions.Visibility == W.Visibility.Collapsed && Find<C.CheckBox>(editor, "Stop when target changes or dies").IsChecked == value.StopOnTargetChange,
+                "Any target hides the grouped stop options without discarding the saved checkbox preference.");
+            targetChoice.SelectedIndex = (int)value.TargetRequirement;
+            check(targetOptions.Visibility == W.Visibility.Visible && ReferenceEquals(targetOptions.Parent, targetChoice.Parent),
+                "Filtered targets show the stop option grouped with the target dropdown.");
             Click(editor, "Record shortcut · Alt+3");
             var modifiers = I.ModifierKeys.Control | I.ModifierKeys.Shift | I.ModifierKeys.Alt;
             long scanY = InputKeys.Scan("Y") << 16;
@@ -103,7 +119,8 @@ internal partial class OverlayButtonEditor
                 && result.Rules[1].Target == value.Rules[1].Target && result.Icon == "melody" && result.Label == "" && result.ShowFor == value.ShowFor
                 && result.FollowCharacterId == value.FollowCharacterId && !result.Floating && value.Rules[1].Key == "Alt+3"
                 && result.TargetRequirement == value.TargetRequirement && result.StopOnTargetChange == value.StopOnTargetChange
-                && result.Rules[0].PauseAfterMilliseconds == 5000 && result.RepeatInterval == value.RepeatInterval,
+                && result.Rules[0].PauseAfterMilliseconds == 5000 && result.RepeatInterval == value.RepeatInterval
+                && result.View == OverlayButtonView.SpellList,
                 "An icon-only edit keeps the saved button ID, other recipients, visibility, anchor, pauses, repeat range and target guards.");
             foreach (string key in InputKeys.Names)
             {
@@ -134,7 +151,7 @@ internal partial class OverlayButtonEditor
         finally { creating.Close(); }
 
         StandaloneButton? sequenceResult = null;
-        var sequenceEditor = (OverlayButtonEditor)CreateEditor(theme, value, false, 1, edited => sequenceResult = edited);
+        var sequenceEditor = (OverlayButtonEditor)CreateEditor(theme, value with { Floating = true }, false, 1, edited => sequenceResult = edited);
         try
         {
             Layout(sequenceEditor);
@@ -156,6 +173,12 @@ internal partial class OverlayButtonEditor
                 && sequenceResult.TargetRequirement == TargetRequirement.Detrimental && !sequenceResult.StopOnTargetChange
                 && sequenceResult.Rules.Select(rule => rule.Key).SequenceEqual(value.Rules.Select(rule => rule.Key)),
                 "The popup edits fractional pauses and target guards while preserving keypress order.");
+            check(sequenceResult is { View: OverlayButtonView.SpellList, Floating: true, FollowCharacterId: "oak" }
+                && sequenceResult.ShowFor == value.ShowFor,
+                "Editing attached actions preserves the saved display, floating state, placement and visibility without exposing those options.");
+            var draft = new ButtonDraft(value.AsTeam().Buttons.Single()) { Document = sequenceResult };
+            draft.View = OverlayButtonView.Compact;
+            check(draft.Document!.View == OverlayButtonView.Compact, "The main button editor still owns the saved display preference.");
         }
         finally { sequenceEditor.Close(); }
 

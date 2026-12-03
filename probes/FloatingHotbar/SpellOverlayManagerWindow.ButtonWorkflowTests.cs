@@ -60,7 +60,7 @@ public partial class SpellOverlayManagerWindow
         Click(bar, "Add a button on the left");
         Click(Editor(), "Assist fixture");
         await Draw();
-        var linked = savedLibrary.Overlays.Single(d => d.Id == overlayId).DockGroups!.Single(g => g.Side == SpellDockSide.Left);
+        var linked = SpellContainers.Editable(savedLibrary,overlayId).DockGroups!.Single(g => g.Side == SpellDockSide.Left);
         check(linked.ButtonIds.SequenceEqual(["assist"]) && !IsVisible, "The overlay edge picker links the chosen saved button while Settings stays closed.");
         Click(bar, "Add a button on the right");
         Click(Editor(), "Assist fixture");
@@ -71,7 +71,7 @@ public partial class SpellOverlayManagerWindow
         Control<C.TextBox>(editor, "Button name").Text = "My assist";
         Click(editor, "Done");
         await Draw();
-        SpellDockGroup[] Groups() => SpellOverlayStore.Load(path).Library.Overlays.Single(d => d.Id == overlayId).DockGroups!;
+        SpellDockGroup[] Groups() => SpellContainers.Editable(SpellOverlayStore.Load(path).Library,overlayId).DockGroups!;
         check(Groups().Count(g => g.ButtonIds.SequenceEqual(["assist"])) == 2
             && StandaloneButtons.Load(profile).Single().Value.Label == "My assist"
             && OverlayTestControls(bar).OfType<C.Button>().Count(b => W.Automation.AutomationProperties.GetName(b) == "Edit My assist") == 2,

@@ -15,6 +15,12 @@ internal sealed class ButtonDraft(TeamButton value) : Observable
     public string Label { get => label; set { label = value; Notify(); Notify(nameof(ManagementName)); } }
     public string ManagementName => OverlayButtonIcons.ManagementName(Label, Icon, Rules.FirstOrDefault()?.Key);
     public string? Icon => Document?.Icon;
+    private OverlayButtonView unsavedView;
+    public OverlayButtonView View
+    {
+        get => Document?.View ?? unsavedView;
+        set { unsavedView = value; if (Document is not null) Document = Document with { View = value }; Notify(); }
+    }
     internal void SetIcon(string? icon)
     {
         if (Document is null) throw new InvalidOperationException("Choose a saved button to edit its icon.");

@@ -16,6 +16,7 @@ public partial class SpellOverlayManagerWindow
     private void OpenOverlaySettings(string id)
     {
         ReopenSettings();
+        ShowBarEditor();
         if (definitions.FirstOrDefault(d => d.Id == id) is { } definition) OverlayList.SelectedItem = definition;
     }
 }

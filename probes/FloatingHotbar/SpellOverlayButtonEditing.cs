@@ -11,8 +11,8 @@ internal static class SpellOverlayButtonEditing
     internal static (SpellOverlayLibrary Library, byte[]? Bytes, string ButtonId) Save(string profile, string overlayPath,
         SpellOverlayLibrary library, byte[]? expectedOverlayBytes, string overlayId, OverlayButtonChange change)
     {
-        var overlay = library.Overlays.SingleOrDefault(o => o.Id == overlayId)
-            ?? throw new InvalidDataException("This spell bar no longer exists.");
+        if(!library.Overlays.Any(o=>o.Id==overlayId)) throw new InvalidDataException("This spell bar no longer exists.");
+        var overlay = SpellContainers.Editable(library,overlayId);
         bool needsPlacement = change.Action is OverlayButtonAction.EditSynced or OverlayButtonAction.Remove;
         if (!Enum.IsDefined(change.Action) || !Enum.IsDefined(change.Side))
             throw new InvalidDataException("Choose a button action and an edge.");
@@ -129,6 +129,6 @@ internal static class SpellOverlayButtonEditing
         };
         // The manager migrates legacy per-spell personas before opening a bar.
         // A first dock edit upgrades its saved class-bar layout to the dock schema.
-        return library with { Version = 3, Overlays = library.Overlays.Select(o => o.Id == overlay.Id ? updated : o).ToArray() };
+        return SpellContainers.ReplaceDocks(library,updated) with { Version=3 };
     }
 }

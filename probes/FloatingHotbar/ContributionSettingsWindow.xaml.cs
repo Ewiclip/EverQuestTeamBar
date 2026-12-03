@@ -54,7 +54,7 @@ public partial class ContributionSettingsWindow : W.Window
         EndpointInput.Text = draft.Endpoint; EnabledInput.IsChecked = draft.Enabled; KeyInput.Password = draft.Key;
         ItemsInput.IsChecked = draft.Data.Items; SpellsInput.IsChecked = draft.Data.Spells; RecipesInput.IsChecked = draft.Data.Recipes;
         NpcsInput.IsChecked = draft.Data.Npcs; DropsInput.IsChecked = draft.Data.Drops; ForagedInput.IsChecked = draft.Data.Foraged; FishedInput.IsChecked = draft.Data.Fished;
-        EndpointLabel.Content = DestinationName + " API endpoint";
+        EndpointLabel.Content = selectedId == "eqtradeskills" ? "EQTradeskills API endpoint" : "Generic API endpoint";
         EndpointHint.Text = selectedId == "eqtradeskills" ? "Ready for EQTradeskills. Keep an existing staging address when testing. Get a key from Admin Console → Catalog Contributions → API accounts."
             : "Paste the full HTTPS endpoint. It receives the same Team Bar data and receipt format as EQTradeskills; it is not a generic webhook.";
         KeyHint.Text = settings?.HasApiKey == true ? "A key is saved for this website. Leave blank to keep it; enter a new key when changing its address."

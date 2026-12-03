@@ -6,6 +6,8 @@ namespace TeamBar;
 
 internal static class SpellOverlayTests
 {
+    internal static SpellNames InstalledNames() => Environment.GetEnvironmentVariable("TEAMBAR_TEST_SPELLS") is { } path
+        ? SpellNameCatalog.Read(path) : SpellNameCatalog.Read();
     internal static (SpellOverlayDefinition Definition, TargetCapture Capture) Fixture()
     {
         var target = new ObservedTarget(12, "Sample NPC · preview", 130, 1, "NPC"); var zone = new ObservedZone(1, "fixture", "Sample zone");
@@ -91,7 +93,7 @@ internal static class SpellOverlayTests
         capture = capture with { Buffs = capture.Buffs! with { Effects =
             [new(0, 67174, "Nectar of Obscurity Rk. II", capture.CharacterName, 94000, 42),
              new(1, 72115, "Breath of Pustim", capture.CharacterName, 132000, 41)] } };
-        return (definition, capture, new(SpellNameCatalog.Read()));
+        return (definition, capture, new(InstalledNames()));
     }
     private static void TestTriggeredAndPersonas(Action<bool, string> check)
     {
@@ -138,7 +140,7 @@ internal static class SpellOverlayTests
         check(catalog.Resolve(72149).Children.Length == 0, "ordinary Nectar does not expand cast-on-fade effects");
         var missingCatalog = new SpellOverlayCatalog(new(new Dictionary<int, string>(), null, "Unavailable"));
         check(SpellOverlayRules.Evaluate(definition, capture, catalog: missingCatalog).Rows.All(r => !r.Missing), "unavailable spell metadata cannot manufacture missing alerts");
-        var data = SpellNameCatalog.Read(); var records = data.Records!.ToDictionary(p => p.Key, p => p.Value);
+        var data = InstalledNames(); var records = data.Records!.ToDictionary(p => p.Key, p => p.Value);
         records[999001] = records[67165] with { Id = 999001, Name = "Ambiguous sibling" };
         check(new SpellOverlayCatalog(data with { Records = records }).Resolve(70420).Error is not null, "ambiguous rank group fails closed");
         records = data.Records!.ToDictionary(p => p.Key, p => p.Value);
@@ -271,7 +273,7 @@ public partial class SpellOverlayManagerWindow
                     overlay.Render(definition, SpellOverlayRules.Evaluate(definition, null, "Reading unavailable"));
                     Check(!OverlayTexts(overlay).Contains("Missing"), "failed reading clears red missing alerts");
                     var (grouped, partial, catalog) = SpellOverlayTests.GroupFixture();
-                    window.SetCatalog(SpellNameCatalog.Read());
+                    window.SetCatalog(SpellOverlayTests.InstalledNames());
                     window.definitions.Add(grouped); window.OverlayList.SelectedItem = grouped;
                     Check(window.TriggeredHint.Text.Contains("Caustic Blood") && window.TriggeredHint.Text.Contains("Nectar of Obscurity"),
                         "editor explains discovered effects");
@@ -510,7 +512,7 @@ public partial class SpellOverlayManagerWindow
         manager.savedDockButtons = SpellDockTests.Buttons();
         capture = capture with { Buffs = capture.Buffs! with { Effects = [.. capture.Buffs!.Effects,
             new(3, 900003, "Sample druid buff", "Sampledruid", 74000, 131)] } };
-        var names = SpellNameCatalog.Read(); manager.SetCatalog(names);
+        var names = SpellOverlayTests.InstalledNames(); manager.SetCatalog(names);
         manager.definitions.Add(definition);
         manager.definitions.Add(definition with { Id = "berserker-preview", Name = "Berserker Bar", PersonaClass = "Berserker", Spells = [] });
         manager.OverlayList.SelectedIndex = 0;

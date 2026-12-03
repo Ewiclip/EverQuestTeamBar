@@ -9,6 +9,49 @@ internal static class MerchantDecoderTests
         void Test(string name, Action run) { run(); passed.Add(name); }
         void Reject(Action run)
         { try { run(); } catch (InvalidDataException) { return; } throw new InvalidOperationException("Invalid merchant observation accepted."); }
+        Test("December uses relocated stock, visibility and item fields", () =>
+        {
+            var layout = MerchantMemoryLayout.December;
+            var f = new Fixture(layout);
+            // Deliberately contradictory old fields must never influence this build.
+            f.M.Write(Fixture.Window + MerchantDecoder.Visible, [0]);
+            f.M.I32(Fixture.Item + 0x40, 99);
+            f.M.I32(Fixture.Item + 0xc0, 999);
+            f.M.U64(Fixture.Item + 0x58, 7);
+            var result = f.Capture();
+            Check(result.IsOpen && result.Items.Single().ItemId == 13006 && result.ExcludedLimitedStock == 2);
+            f.M.I32(Fixture.Item + layout.StockQuantity, 1);
+            Check(f.Capture().Items.Length == 0);
+            f.M.I32(Fixture.Item + layout.StockQuantity, -2); Reject(() => f.Capture());
+        });
+        Test("December closed windows ignore cached rows and stale NPCs", () =>
+        {
+            var f = new Fixture(MerchantMemoryLayout.December);
+            f.M.Write(Fixture.Window + f.Layout.Visible, [0]);
+            f.M.U64(Fixture.Image + f.Layout.ActiveNpcRoot, 7);
+            Check(!f.Capture((a, n) => a >= Fixture.Rows && a < Fixture.Rows + 0x100
+                ? throw new InvalidOperationException("Read closed merchant rows") : f.M.Read(a, n)).IsOpen);
+        });
+        Test("December rejects old item types, mismatched identity and moving stock", () =>
+        {
+            var f = new Fixture(MerchantMemoryLayout.December);
+            f.M.U64(Fixture.Item, Fixture.Image + ItemMemoryLayout.November.Vtable!.Value);
+            Reject(() => f.Capture());
+            f = new Fixture(MerchantMemoryLayout.December);
+            f.M.I32(Fixture.Item + f.Layout.Item.InstanceId, 999); Reject(() => f.Capture());
+            f = new Fixture(MerchantMemoryLayout.December); int reads = 0;
+            Reject(() => f.Capture((a, n) => a == Fixture.Item + f.Layout.StockQuantity && ++reads == 2
+                ? BitConverter.GetBytes(1) : f.M.Read(a, n)));
+        });
+        Test("only exact reviewed collection builds are admitted", () =>
+        {
+            MerchantDecoder.RequireBuild(AdvancedLootMemoryLayout.DecemberBuildHash);
+            Check(AdvancedLootMemoryLayout.SupportsHash(AdvancedLootMemoryLayout.DecemberBuildHash));
+            string unknown = new('f', 64);
+            Reject(() => MerchantDecoder.RequireBuild(unknown));
+            Reject(() => AdvancedLootMemoryLayout.ForHash(unknown));
+            Check(!AdvancedLootMemoryLayout.SupportsHash(unknown));
+        });
         Test("only explicit unlimited stock is collected", () =>
         {
             var f = new Fixture(); var result = f.Capture();
@@ -114,26 +157,28 @@ internal static class MerchantDecoderTests
         internal const ulong Image = SurfaceDecoderTests.Fixture.Image, Window = 0x40000000,
             PageArray = 0x41000000, Page = 0x42000000, Rows = 0x43000000, Item = 0x44000000, Definition = 0x45000000;
         internal readonly SurfaceDecoderTests.Fixture M = new();
-        internal Fixture()
+        internal readonly MerchantMemoryLayout Layout;
+        internal Fixture(MerchantMemoryLayout? layout = null)
         {
-            M.Add(Image + MerchantDecoder.WindowRoot, new byte[8]); M.U64(Image + MerchantDecoder.WindowRoot, Window);
-            M.Add(Image + MerchantDecoder.ActiveNpcRoot, new byte[8]); M.U64(Image + MerchantDecoder.ActiveNpcRoot, SurfaceDecoderTests.Fixture.Target);
-            M.Add(Window, new byte[0xa08]); M.U64(Window, Image + MerchantDecoder.WindowVtable); M.Write(Window + MerchantDecoder.Visible, [1]);
-            M.U64(Window + MerchantDecoder.Pages, PageArray); M.U64(Window + MerchantDecoder.Pages + 8, 3); M.U64(Window + MerchantDecoder.Pages + 16, 3);
+            Layout = layout ?? MerchantMemoryLayout.November;
+            M.Add(Image + Layout.WindowRoot, new byte[8]); M.U64(Image + Layout.WindowRoot, Window);
+            M.Add(Image + Layout.ActiveNpcRoot, new byte[8]); M.U64(Image + Layout.ActiveNpcRoot, SurfaceDecoderTests.Fixture.Target);
+            M.Add(Window, new byte[0xa08]); M.U64(Window, Image + Layout.WindowVtable); M.Write(Window + Layout.Visible, [1]);
+            M.U64(Window + Layout.Pages, PageArray); M.U64(Window + Layout.Pages + 8, 3); M.U64(Window + Layout.Pages + 16, 3);
             M.Add(PageArray, new byte[48]); M.U64(PageArray, Page);
-            M.Add(Page, new byte[0x160]); M.U64(Page, Image + MerchantDecoder.PageVtable); M.U64(Page + 8, Window);
-            M.I32(Page + 0x10, 200); M.U64(Page + 0x30, Image + MerchantDecoder.ArrayVtable);
+            M.Add(Page, new byte[0x160]); M.U64(Page, Image + Layout.PageVtable); M.U64(Page + 8, Window);
+            M.I32(Page + 0x10, 200); M.U64(Page + 0x30, Image + Layout.ArrayVtable);
             M.U64(Page + 0x38, Rows); M.I32(Page + 0x40, 3); M.I32(Page + 0x44, 3); M.Add(Rows, new byte[0x48]);
             for (uint i = 0; i < 3; i++)
             {
                 ulong item = Item + i * 0x1000, definition = Definition + i * 0x1000;
                 M.Add(item, new byte[0x130]); M.Add(definition, new byte[0x640]); M.U64(Rows + i * 0x18, item);
-                M.U64(item, Image + ItemMemoryLayout.November.Vtable!.Value); M.U64(item + 0x118, definition);
-                M.I32(item + 0xc0, 13006 + (int)i); M.I32(definition + 0xb8, 13006 + (int)i);
+                M.U64(item, Image + Layout.Item.Vtable!.Value); M.U64(item + Layout.Item.Definition, definition);
+                M.I32(item + Layout.Item.InstanceId, 13006 + (int)i); M.I32(definition + 0xb8, 13006 + (int)i);
                 M.Write(definition, Encoding.ASCII.GetBytes(new[] { "Water Flask\0", "Rusty Dagger\0", "Fish Scales\0" }[i]));
-                M.I32(item + 0x40, new[] { -1, 1, 7595 }[i]);
+                M.I32(item + Layout.StockQuantity, new[] { -1, 1, 7595 }[i]);
             }
         }
-        internal MerchantState Capture(Func<ulong, int, byte[]>? read = null) => MerchantDecoder.ReadStable(read ?? M.Read, Image, TargetMemoryLayout.Legacy);
+        internal MerchantState Capture(Func<ulong, int, byte[]>? read = null) => MerchantDecoder.ReadStable(read ?? M.Read, Image, TargetMemoryLayout.Legacy, Layout);
     }
 }

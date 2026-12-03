@@ -2,6 +2,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 namespace TeamBar;
 
+internal enum OverlayButtonView { Compact, SpellList }
+
 internal enum SpellTargetKind { Npc, Player, Either }
 internal enum SpellCasterKind { Mine, Anyone }
 internal sealed record SpellAlternative(int SpellId, string Name, int? IconId = null);
@@ -10,6 +12,7 @@ internal sealed record SpellWatch(int SpellId, string Name, SpellTargetKind Targ
     SpellCasterKind Caster = SpellCasterKind.Mine, bool ShowMissing = true, int? IconId = null, bool ExpandTriggered = true,
     string[]? PersonaClasses = null, string? ClickKey = null, SpellAlternative[]? Alternatives = null, string? Alias = null)
 {
+    public OverlayButtonView View { get; init; } = OverlayButtonView.SpellList;
     [JsonIgnore] public string DisplayName => string.IsNullOrWhiteSpace(Alias) ? Name : Alias.Trim();
 }
 internal sealed record SpellOverlayDefinition(string Id, string Name, string Character, SpellWatch[] Spells,
@@ -17,12 +20,18 @@ internal sealed record SpellOverlayDefinition(string Id, string Name, string Cha
     ScreenPosition[]? Screens = null, bool Locked = true, double Scale = 1, string? PersonaClass = null, SpellDockGroup[]? DockGroups = null,
     bool FollowCharacterWindow = true, OverlayDesktopPosition? FreePosition = null)
 {
+    public string? ColumnGroup { get; init; }
+    public int ColumnOrder { get; init; }
+    public bool ShowTargetHealth { get; init; } = true;
     public string CharacterPersona => PersonaClass is null ? Character : $"{Character} · {PersonaClass}";
     [JsonIgnore] public string EditorName => string.IsNullOrWhiteSpace(Name) ? $"Unnamed bar · {Id[^Math.Min(6, Id.Length)..]}" : Name;
     internal bool MatchesPersona(string? value) => PersonaClass is null || string.Equals(PersonaClass, value, StringComparison.OrdinalIgnoreCase);
     [JsonIgnore] internal bool HasClickMappings => Spells.Any(s => s.ClickKey is not null) || DockGroups?.Any(g => g.ButtonIds.Length > 0) == true;
 }
-internal sealed record SpellOverlayLibrary(int Version, SpellOverlayDefinition[] Overlays);
+internal sealed record SpellOverlayLibrary(int Version, SpellOverlayDefinition[] Overlays)
+{
+    public SpellBarContainer[]? Containers { get; init; }
+}
 internal sealed record WatchedSpellRow(int Priority, SpellWatch Rule, string State, int? RemainingMilliseconds, int? IconId,
     WatchedSpellRow[]? Children = null, string? CasterName = null, string? MatchedSpellName = null)
 {
@@ -34,12 +43,26 @@ internal sealed record WatchedSpellRow(int Priority, SpellWatch Rule, string Sta
         : RemainingMilliseconds is not { } ms ? State : ms < 0 ? "No timer"
         : ms >= 3600000 ? $"{ms / 3600000}h {ms / 60000 % 60:00}m {ms / 1000 % 60:00}s" : $"{ms / 60000}:{ms / 1000 % 60:00}";
 }
-internal sealed record SpellOverlayState(string Target, string Message, WatchedSpellRow[] Rows);
+internal sealed record SpellOverlayState(string Target, string Message, WatchedSpellRow[] Rows)
+{
+    public double? TargetHealthPercent { get; init; }
+    public string? CharacterClass { get; init; }
+}
 
 internal static class SpellOverlayRules
 {
     internal static SpellOverlayState Evaluate(SpellOverlayDefinition definition, TargetCapture? capture, string? error = null,
         SpellOverlayCatalog? catalog = null)
+    {
+        var result = EvaluateCore(definition, capture, error, catalog);
+        bool matches = error is null && capture is not null
+            && capture.CharacterName.Equals(definition.Character, StringComparison.OrdinalIgnoreCase)
+            && definition.MatchesPersona(capture.CharacterClass);
+        return result with { CharacterClass = matches ? capture!.CharacterClass : definition.PersonaClass,
+            TargetHealthPercent = matches && capture!.Target is not null ? capture.TargetHealthPercent : null };
+    }
+    private static SpellOverlayState EvaluateCore(SpellOverlayDefinition definition, TargetCapture? capture, string? error,
+        SpellOverlayCatalog? catalog)
     {
         if (error is not null) return new("Reading unavailable", error, []);
         if (capture is null) return new("Waiting for character", "Waiting for a verified reading", []);
@@ -151,6 +174,9 @@ internal static class SpellOverlayStore
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var overlay in library.Overlays)
         {
+            if (overlay is not null && (overlay.ColumnGroup is { } columnGroup && (columnGroup.Length is < 1 or > 60 || columnGroup.Any(char.IsControl))
+                || overlay.ColumnOrder is < 0 or > 127))
+                throw new InvalidDataException("Choose a column group name up to 60 characters and a position from 1 to 128.");
             if (overlay is null || string.IsNullOrWhiteSpace(overlay.Id) || overlay.Id.Length > 64 || !ids.Add(overlay.Id)
                 || overlay.Name is null or { Length: > 60 } || string.IsNullOrWhiteSpace(overlay.Character)
                 || overlay.Character.Length > 30 || overlay.Spells is null || overlay.Spells.Length > 24
@@ -168,7 +194,7 @@ internal static class SpellOverlayStore
                 if (library.Version >= 2 && rule?.PersonaClasses is not null)
                     throw new InvalidDataException("Class belongs to the spell bar, not individual spells.");
                 if (rule is null || rule.SpellId is < 1 or > 1000000 || string.IsNullOrWhiteSpace(rule.Name) || rule.Name.Length > 255
-                    || !Enum.IsDefined(rule.Target) || !Enum.IsDefined(rule.Caster) || rule.IconId is < 0 or >= 9216
+                    || !Enum.IsDefined(rule.Target) || !Enum.IsDefined(rule.Caster) || !Enum.IsDefined(rule.View) || rule.IconId is < 0 or >= 9216
                     || rule.PersonaClasses is { } classes && (classes.Length is < 1 or > 16
                         || classes.Any(c => !Identity.Classes.Contains(c, StringComparer.OrdinalIgnoreCase))
                         || classes.Distinct(StringComparer.OrdinalIgnoreCase).Count() != classes.Length)
@@ -192,6 +218,7 @@ internal static class SpellOverlayStore
             if (overlay.FreePosition is { } desktop && (desktop.X is < -100000 or > 100000 || desktop.Y is < -100000 or > 100000))
                 throw new InvalidDataException("Invalid desktop placement.");
         }
+        SpellContainers.Validate(library);
     }
     private static bool ValidPosition(double x, double y) => double.IsFinite(x) && double.IsFinite(y) && x is >= 0 and <= 1 && y is >= 0 and <= 1;
     internal static (SpellOverlayLibrary Library, byte[]? Bytes) Load(string path)
@@ -200,7 +227,7 @@ internal static class SpellOverlayStore
         if (new FileInfo(path).Length > 16 * 1024 * 1024) throw new InvalidDataException("Overlay library is too large.");
         var bytes = File.ReadAllBytes(path);
         var library = JsonSerializer.Deserialize<SpellOverlayLibrary>(bytes, Json) ?? throw new InvalidDataException("Empty overlay library.");
-        Validate(library); return (library, bytes);
+        Validate(library); library=SpellContainers.Normalize(library);Validate(library);return (library, bytes);
     }
     internal static byte[] Save(string path, SpellOverlayLibrary library, byte[]? expected)
     {
@@ -217,6 +244,7 @@ internal static class SpellOverlayStore
     }
     internal static byte[] WriteLocked(string path, SpellOverlayLibrary library)
     {
+        library=SpellContainers.Normalize(library);
         Validate(library);
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(library, Json);
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";

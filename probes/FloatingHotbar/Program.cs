@@ -86,6 +86,7 @@ internal static class Program
 #else
             if (args.Length == 1 && args[0] == "--spell-input-host") { return TeamBar.TeamBarApplication.Run(["--spell-overlays"]); }
             if (args.Length == 2 && args[0] == "--spell-overlay-test") { TeamBar.SpellOverlayTests.Run(args[1]); return 0; }
+            if (args.Length == 3 && args[0] == "--spell-columns-test") { TeamBar.SpellColumnTests.Run(args[1], args[2]); return 0; }
             if (args.Length == 2 && args[0] == "--pipe-disconnect-test") { TeamBar.PipeDisconnectTests.Run(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--spell-overlay-ui-test")
             {
@@ -121,6 +122,7 @@ internal static class Program
             }
             if (args.Length == 3 && args[0] == "--identity-layout-report") { CollectorFormat.WriteNew(args[2], IdentityResolver.Describe(args[1])); return 0; }
             if (args.Length == 3 && args[0] == "--target-layout-report") { CollectorFormat.WriteNew(args[2], TargetLayoutResolver.Describe(args[1])); return 0; }
+            if (args.Length == 3 && args[0] == "--collection-resolver-test") { CollectionResolverTests.Run(args[1], args[2]); return 0; }
             if (args.Length == 3 && args[0] == "--target-resolver-test") { TargetResolverTests.Run(args[1], args[2]); return 0; }
             if (args.Length == 3 && args[0] == "--target-capture") { CollectorFormat.WriteNew(args[2], TargetBuffDecoder.CaptureTarget(int.Parse(args[1]))); return 0; }
             if (args.Length == 3 && args[0] == "--installation-path-test") { TeamBar.InstallationInputPathTests.Run(int.Parse(args[1]), args[2]); return 0; }

@@ -30,8 +30,13 @@ internal sealed partial class SpellOverlayWindow
             check(controls.Present.Text == "Present: Cleric protection" && controls.Present.IsVisible
                 && controls.Detail.Text == "Alt+H · Cast by Friendlycleric" && controls.Time.Text == "1:30",
                 "alternative row shows the observed spell, caster, configured key and observed countdown");
-            check(controls.Border.ToolTip.ToString()!.Contains("Cast by Friendlycleric"),
-                "full caster name remains available in the row tooltip and accessibility description");
+            check(controls.Border.ToolTip.ToString()=="Our protection  [Alt + H]" && controls.Present.ToolTip is null && controls.Detail.ToolTip is null,
+                "Spell hover text contains only the name and bracketed key, including over detail labels.");
+            check(SpellHoverText(rule with { Name="Spell Name",ClickKey="Alt+1" })=="Spell Name  [Alt + 1]"
+                && SpellHoverText(rule with { ClickKey=null })=="Our protection", "Spell hover formatting matches the requested spacing and omits an unassigned shortcut.");
+            display.SetRepeatingAction(RepeatActionKeys.Spell(definition.Id,rule.SpellId,rule.Target));
+            check(controls.Border.ToolTip.ToString()=="Our protection  [Alt + H]", "Repeating spells keep the same concise hover text.");
+            display.SetRepeatingAction(null);
             await Show([new(0, 300, "Druid protection", "Friendlydruid", 89000, 131)]);
             var updated = display.rows[(1, 100, false)];
             check(ReferenceEquals(controls.Border, updated.Border) && updated.Present.Text == "Present: Druid protection"

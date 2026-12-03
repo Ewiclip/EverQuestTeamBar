@@ -54,7 +54,10 @@
    <TextBlock x:Name="ErrorMessage" DockPanel.Dock="Bottom" Margin="0,8,0,0" Visibility="Collapsed"
               Foreground="{DynamicResource Feedback}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
    <Grid>
-    <StackPanel x:Name="Body"/>
+    <ScrollViewer x:Name="BodyScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                  Visibility="{Binding Visibility, ElementName=Body}" MaxHeight="660">
+     <StackPanel x:Name="Body"/>
+    </ScrollViewer>
     <Grid x:Name="IconBrowser" Visibility="Collapsed">
      <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>

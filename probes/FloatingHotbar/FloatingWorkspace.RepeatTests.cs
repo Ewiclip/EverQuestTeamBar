@@ -170,6 +170,85 @@ internal sealed partial class FloatingWorkspace
                     "Invalid saved mappings stop the old repeat without disconnecting or replaying input.");
             }
         }
+        else if (scenario.StartsWith("delivery-", StringComparison.Ordinal))
+        {
+            // Simulate the native outcome before publishing any fixture command.
+            // This reproduces partial fan-out without racing a successful reply.
+            var peer = surface.Taps[1][0] with { RepeatInterval = new(1000, 2000) };
+            var repeating = surface.Taps[0][0];
+            if (scenario == "delivery-target")
+            {
+                repeating = repeating with { StopOnTargetChange = true };
+                peer = peer with { StopOnTargetChange = true };
+            }
+            remainingTaps = new([repeating, peer], _ => 1000);
+            repeatRun = activeRun; repeatingActionKey = key;
+            if (scenario == "delivery-target")
+            {
+                foreach (var client in current)
+                    activeRun.Targets[client.ProcessId] = new TargetCapture(1, Guid.NewGuid(), DateTimeOffset.UtcNow,
+                        client.ClientChannel, client.BuildSha256, "fixture", "selected-target", client.ProcessId,
+                        client.StartedUtcTicks, client.Character.Name, client.Character.Class, new(1, "fixture", "Fixture"),
+                        new(12, "Original target", 130, 1, "NPC"), "fixture");
+                ReadActionTarget = (client, _) => activeRun.Targets[client.ProcessId] with
+                    { ObservedAtUtc = DateTimeOffset.UtcNow, Target = new(13, "Changed target", 130, 1, "NPC") };
+            }
+            busy = tapInFlight = true; sequence = 100; pendingSince = now;
+            remainingTaps.TakeReady(now);
+            void Result(int code) => Receive(System.Text.Json.JsonSerializer.SerializeToElement(new
+            {
+                type = "complete", id = sequence, ok = false,
+                targets = new[] { new { pid = repeating.ProcessId, result = 1 }, new { pid = peer.ProcessId, result = code } }
+            }));
+            if (scenario == "delivery-modifier")
+                Receive(System.Text.Json.JsonSerializer.SerializeToElement(new { type = "rejected", id = sequence, reason = "Release modifier keys first" }));
+            else Result(2);
+            Check(busy && !tapInFlight && connected && !Failed && repeatingActionKey == key,
+                "An undelivered repeat or modifier preflight rejection retains the active repeat and sender.");
+            Check(remainingTaps.NextReadyAt == now + 1000, "A transient delivery problem waits a second before retrying.");
+            if (scenario == "delivery-target")
+            {
+                now += 100; CheckDelivery(); EditionWait(() => !busy);
+                Check(sequence == 100 && repeatingActionKey is null && !Failed,
+                    "A target change during retry backoff stops the repeat before another send.");
+            }
+            else if (scenario == "delivery-stop")
+            {
+                StopRepeating(key); now += 10000; CheckDelivery();
+                Check(!busy && repeatingActionKey is null && sequence == 100, "A click during delivery backoff permanently stops the repeat.");
+            }
+            else if (scenario == "delivery-exhausted")
+            {
+                for (int attempt = 2; attempt <= 5; attempt++)
+                {
+                    now += 1000; var retry = remainingTaps.TakeReady(now);
+                    Check(retry.Length == 1 && retry[0].ProcessId == peer.ProcessId, "Repeated expiration never replays the successful peer.");
+                    tapInFlight = true; sequence++;
+                    Receive(System.Text.Json.JsonSerializer.SerializeToElement(new { type = "complete", id = sequence, ok = false,
+                        targets = new[] { new { pid = peer.ProcessId, result = 2 } } }));
+                }
+                Check(!busy && !Failed && connected && repeatingActionKey is null && status.Contains("unavailable"),
+                    "Persistent undelivered input stops with an explanation while leaving the sender connected.");
+            }
+            else if (scenario == "delivery-manual")
+            {
+                Down(1); Up(1); EditionWait(() => sequence == 101 && !tapInFlight);
+                Check(repeatingActionKey == key && repeatRun!.DeliveryRetries == 1,
+                    "A manual button runs during retry backoff without cancelling repeat or resetting its retry limit.");
+                now += 1000; CheckDelivery(); EditionWait(() => sequence == 102 && !tapInFlight);
+                Check(repeatingActionKey == key && repeatRun!.DeliveryRetries == 0,
+                    "The deferred repeat resumes after the manual action finishes.");
+                StopRepeating(key); EditionWait(() => !busy);
+            }
+            else
+            {
+                now += 999; CheckDelivery(); Check(sequence == 100, "The retry cannot run before its backoff expires.");
+                now++; CheckDelivery(); EditionWait(() => sequence == 101 && !tapInFlight);
+                Check(!Failed && repeatingActionKey == key && activeRun.DeliveryRetries == 0,
+                    "A successful retried action continues the same repeat and clears the failure streak.");
+                StopRepeating(key); EditionWait(() => !busy);
+            }
+        }
         else if (scenario == "source-change")
         {
             bool valid = true;

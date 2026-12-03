@@ -439,8 +439,10 @@ internal sealed partial class FloatingWorkspace : Form
     private void CompleteTap(JsonElement data, bool ok, string failure)
     {
         if (!busy || !tapInFlight || !data.TryGetProperty("id", out var id) || id.GetInt64() != sequence) return;
+        if (!ok && TryDeferRepeatDelivery(data)) return;
         tapInFlight = false;
         remainingTaps.Acknowledge(TapClock());
+        if (ok) activeRun.DeliveryRetries = 0;
         if (ok && userCancelledTap != sequence)
         {
             // Revalidate on the UI thread after the previous keys were released.
@@ -466,6 +468,15 @@ internal sealed partial class FloatingWorkspace : Form
     {
         if (!busy || !tapInFlight || !data.TryGetProperty("id", out var id) || id.GetInt64() != sequence) return;
         string reason = data.TryGetProperty("reason", out var detail) ? detail.GetString() ?? "Tap rejected" : "Tap rejected";
+        if (activeRun == repeatRun && !cancelInFlight && userCancelledTap != sequence
+            && (reason is "Release the mapped key first" or "Release modifier keys first")
+            && remainingTaps.DeferUnsent(TapClock()))
+        {
+            tapInFlight = false;
+            status = "Repeating · waiting for held keys to release";
+            Write("repeat_delivery_deferred", new { id = sequence, reason, retryAfterMilliseconds = 1000 });
+            return;
+        }
         // These preflight rejections published no key-down. Cancel the finite
         // sequence, retain the controls, and require a fresh deliberate click.
         if (reason is "Release the mapped key first" or "Release modifier keys first" or "A client is not reading input" or "Cancelled")

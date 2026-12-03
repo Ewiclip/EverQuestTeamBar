@@ -32,7 +32,7 @@ Within a sequence, each recipient runs its keypresses in order and waits indepen
 
 For example, an NPC-only DoT button sends nothing to a shaman who has a player or player pet targeted. If a required target cannot be read, that recipient is skipped. Enable **Settings → Memory Reading → Enable Spell Bar Data** to use target filters or **Stop when target changes or dies**.
 
-**Stop when target changes or dies** cancels that recipient's remaining keypresses if its target changes, is lost, or dies, including during a pause. It does not interrupt a spell already casting in EverQuest. A new click is required to start again.
+**Stop when target changes or dies** appears beneath **Cast on** in the same group when you choose players/pets or NPCs. Selecting **Any target** hides this checkbox and its explanation; the saved checkbox preference is retained, so hiding it does not turn off an already enabled stop rule. Choose a filtered target option to change that preference. When enabled, it cancels that recipient's remaining keypresses if its target changes, is lost, or dies, including during a pause. It does not interrupt a spell already casting in EverQuest. A new click is required to start again.
 
 ## Repeat a button until you stop it
 

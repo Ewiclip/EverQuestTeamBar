@@ -1,14 +1,17 @@
 using System.Text;
 
-internal sealed record ItemMemoryLayout(ulong InstanceId, ulong Definition, ulong? PreferredDefinition = null, ulong? Vtable = null)
+internal sealed record ItemMemoryLayout(ulong InstanceId, ulong Definition, ulong? PreferredDefinition = null, ulong? Vtable = null, bool SupportsWorldContainer = false)
 {
     internal static readonly ItemMemoryLayout Live = new(0x11c, 0x128);
     // 2d97f027...72ac: getter 0x30bf30 prefers +0xd8, then +0x118.
     // Deserializer 0x30c620 copies definition ID into +0x0c; vtable +0x28
     // points to that getter. These members changed independently of the UI.
-    internal static readonly ItemMemoryLayout Beta = new(0x0c, 0x118, 0xd8, 0x97f2e0);
-    internal static readonly ItemMemoryLayout November = new(0xc0, 0x118, 0x58, 0x915c80);
+    internal static readonly ItemMemoryLayout Beta = new(0x0c, 0x118, 0xd8, 0x97f2e0, true);
+    internal static readonly ItemMemoryLayout November = new(0xc0, 0x118, 0x58, 0x915c80, true);
+    // 98f0e644: getter 2d0120, definition-ID assignment 2d0811, getter vtable slot +28.
+    internal static readonly ItemMemoryLayout December = new(0x38, 0x118, 0x48, 0x91dac0, true);
     internal static ItemMemoryLayout For(CollectorBuild build) => build == CollectorBuild.Beta ? Beta
+        : build.BuildSha256 == AdvancedLootMemoryLayout.DecemberBuildHash ? December
         : build.BuildSha256 == AdvancedLootMemoryLayout.NovemberBuildHash ? November : Live;
 }
 internal sealed record ObservedItemIdentity(ulong Pointer, ulong Definition, int ItemId, string Name,
@@ -72,7 +75,7 @@ internal sealed class ObservedSurfaceReader(Func<ulong, int, byte[]> reader, ulo
         // a zero instance ID/fallback (also observed on the November Live forge).
         // Only recipe readers with a verified world location opt into this shape;
         // inventory, inspected items and merchant captures remain strict.
-        bool worldContainer = allowWorldContainer && (layout == ItemMemoryLayout.Beta || layout == ItemMemoryLayout.November)
+        bool worldContainer = allowWorldContainer && layout.SupportsWorldContainer
             && id == 0 && preferredDefinition != 0 && baseDefinition == 0;
         if (definitionId is < 1 or > 10_000_000 || (!worldContainer && definitionId != id)
             || I32(pointer + layout.InstanceId) != id || U64(pointer + layout.Definition) != baseDefinition

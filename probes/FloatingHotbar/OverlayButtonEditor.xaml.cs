@@ -63,6 +63,7 @@ internal partial class OverlayButtonEditor : W.Window
         Title = title;
         Heading.Text = title;
         Width = width;
+        BodyScroll.MaxHeight = Math.Max(220, Math.Min(660, W.SystemParameters.WorkArea.Height - 160));
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == I.Key.Escape && !e.Handled && !Recording) { e.Handled = true; DismissPanel(); }
@@ -185,6 +186,7 @@ internal partial class OverlayButtonEditor : W.Window
             .Concat(team.Personas.Where(p => p.Class is not null).Select(p => new TargetSelector(PersonaId: p.Id)))
             .Concat(Identity.Classes.Select(c => new TargetSelector(Class: c)))
             .Concat(draft.Rules.Select(r => r.Target))
+            .Concat(draft.ShowFor)
             .DistinctBy(TeamEditing.SelectorKey)
             .Select(t => new RecipientChoice(TeamEditing.SelectorKey(t), TeamEditing.SelectorLabel(team, t), "", t)).ToArray();
         var info = new C.DockPanel();
@@ -218,23 +220,33 @@ internal partial class OverlayButtonEditor : W.Window
         repeatPanel.Children.Add(repeatRange); Body.Children.Add(repeatPanel);
         Body.Children.Add(new C.TextBlock { Text = "Click once to run all actions. Hold the button to repeat; click it again to stop. Each cycle adds a fresh random wait.",
             TextWrapping = W.TextWrapping.Wrap, FontSize = 11, Margin = new(0, 5, 0, 0) });
-        Body.Children.Add(new C.TextBlock { Text = "Cast on", Margin = new(0, 11, 0, 3) });
+        var targetGroup = new C.StackPanel();
+        var targetFrame = new C.Border { Child = targetGroup, Padding = new(10), Margin = new(0, 11, 0, 0),
+            CornerRadius = new(6), BorderThickness = new(1) };
+        targetFrame.SetResourceReference(C.Border.BorderBrushProperty, "Line");
+        Body.Children.Add(targetFrame);
+        targetGroup.Children.Add(new C.TextBlock { Text = "Cast on", Margin = new(0, 0, 0, 3) });
         var targetRequirement = new C.ComboBox
         {
             ItemsSource = new[] { "Any target", "Players and player pets", "NPCs (excluding player pets)" },
             SelectedIndex = (int)draft.TargetRequirement, MinHeight = 30,
             ToolTip = "Target filters require Settings → Memory Reading → Enable Spell Bar Data. NPC filtering includes friendly NPCs; it checks target type, not faction."
         };
-        NameControl(targetRequirement, "Target requirement"); Body.Children.Add(targetRequirement);
+        NameControl(targetRequirement, "Target requirement"); targetGroup.Children.Add(targetRequirement);
+        var targetOptions = new C.StackPanel();
+        NameControl(targetOptions, "Target stop options"); targetGroup.Children.Add(targetOptions);
         var stopOnTargetChange = new C.CheckBox
         {
             Content = "Stop when target changes or dies", IsChecked = draft.StopOnTargetChange,
             Margin = new(0, 8, 0, 0), Foreground = Foreground,
             ToolTip = "Requires Enable Spell Bar Data. Cancels remaining keypresses for this recipient; a spell already casting continues."
         };
-        NameControl(stopOnTargetChange, "Stop when target changes or dies"); Body.Children.Add(stopOnTargetChange);
-        Body.Children.Add(new C.TextBlock { Text = "Uses each recipient's own target. Nonmatching targets are skipped. Stop cancels that recipient's remaining keypresses if its target changes, is lost or dies.",
+        NameControl(stopOnTargetChange, "Stop when target changes or dies"); targetOptions.Children.Add(stopOnTargetChange);
+        targetOptions.Children.Add(new C.TextBlock { Text = "Uses each recipient's own target. Nonmatching targets are skipped. Stop cancels that recipient's remaining keypresses if its target changes, is lost or dies.",
             TextWrapping = W.TextWrapping.Wrap, FontSize = 11, Margin = new(0, 5, 0, 0) });
+        void UpdateTargetOptions() => targetOptions.Visibility = targetRequirement.SelectedIndex > 0 ? W.Visibility.Visible : W.Visibility.Collapsed;
+        targetRequirement.SelectionChanged += (_, _) => UpdateTargetOptions();
+        UpdateTargetOptions();
         Body.Children.Add(new C.TextBlock { Text = "Keypresses", FontWeight = W.FontWeights.SemiBold, Margin = new(0, 11, 0, 3) });
         var list = new C.StackPanel();
         Body.Children.Add(Scroll(list, 240));
@@ -292,6 +304,7 @@ internal partial class OverlayButtonEditor : W.Window
             var interval = ActionSequenceSettings.ParseRepeatInterval(repeatMinimum.Text, repeatMaximum.Text);
             var edited = draft with
             {
+                // This attached-button editor changes shortcuts, not saved placement/display preferences.
                 Label = name.Text.Trim(), Icon = icon,
                 Rules = rules.Select(r => new ButtonRule(r.Target, r.Chord)
                 {

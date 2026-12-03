@@ -20,7 +20,22 @@ internal sealed record InventoryMemoryLayout(ulong ProfileContainer, ulong Child
     internal static readonly InventoryMemoryLayout Live = new(0x20, 0x70, ItemMemoryLayout.Live);
     // The ItemClient vtable's first two methods return item+0x80 in this build.
     internal static readonly InventoryMemoryLayout Beta = new(0x20, 0x80, ItemMemoryLayout.Beta);
-    internal static InventoryMemoryLayout For(CollectorBuild build) => build == CollectorBuild.Beta ? Beta : Live;
+    // 98f0e644: profile-helper callers use profile+20; ItemClient's first
+    // two vtable methods return item+d8. Item identities use the December layout.
+    internal static readonly InventoryMemoryLayout December = new(0x20, 0xd8, ItemMemoryLayout.December);
+    internal static InventoryMemoryLayout For(CollectorBuild build) => build == CollectorBuild.Beta ? Beta
+        : build.BuildSha256 == AdvancedLootMemoryLayout.DecemberBuildHash ? December : Live;
+    internal static readonly (uint Rva, int Length)[] DecemberEvidence =
+        [(0x1f8b50, 8), (0xfcc0f, 0x24), (0x100741, 0x38)];
+    internal static void VerifyCode(IdentityResolver.Resolved image, Func<ulong, int, byte[]> read, ulong imageBase)
+    {
+        if (image.Hash != AdvancedLootMemoryLayout.DecemberBuildHash)
+            throw new InvalidDataException("Resolved inventory reading is not validated for this game build.");
+        InspectionMemoryLayout.VerifyCode(image, read, imageBase);
+        foreach (var (rva, length) in DecemberEvidence)
+            if (!read(imageBase + rva, length).AsSpan().SequenceEqual(image.FileBytes(rva, length)))
+                throw new InvalidDataException("Loaded inventory code differs from the validated executable.");
+    }
 }
 
 internal static class InventoryDecoder
@@ -31,8 +46,25 @@ internal static class InventoryDecoder
     internal static InventoryCapture Capture(int pid, long? expectedStartedUtcTicks = null, CollectorBuild? build = null)
     {
         build ??= CollectorBuild.ForClient(CollectorIdentity.Read(pid));
+        if (build.UsesResolvedIdentity)
+        {
+            build.Require(CollectorCapability.Inventory);
+            using var session = new TargetLayoutResolver.Session(pid, expectedStartedUtcTicks);
+            var m = session.Memory;
+            if (session.Resolved.Image.Hash != build.BuildSha256) throw new InvalidDataException("Inventory build changed.");
+            var surface = CollectionLayoutResolver.ForImage(session.Resolved.Image).Require(CollectorCapability.Inventory);
+            surface.VerifyLoaded(m.Read, m.Base);
+            var current = ObservedSurfaceReader.Stable(() => Decode(m.Read, m.Base, session.Target.Identity,
+                surface.Inventory, ItemDefinitionLayout.For(build)));
+            surface.VerifyLoaded(m.Read, m.Base); session.Verify();
+            return Result(current, build);
+        }
         using var memory = build.Open(pid, expectedStartedUtcTicks, CollectorCapability.Inventory);
         var snapshot = ReadStable(memory.Read, memory.Base, build);
+        return Result(snapshot, build);
+    }
+    private static InventoryCapture Result(InventorySnapshot snapshot, CollectorBuild build)
+    {
         return new(CollectorFormat.SchemaVersion, Guid.NewGuid(), DateTimeOffset.UtcNow,
             build.Channel, build.BuildSha256, build.Channel == "Live" ? CollectorFormat.Decoder : "beta-inventory-research-2", "inventory", CollectorFormat.DetailStatus,
             snapshot.Character.Name, snapshot.Character.Class, snapshot.Items);

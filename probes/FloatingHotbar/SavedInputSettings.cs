@@ -10,7 +10,8 @@ internal static class SavedInputSettings
     private static readonly Lazy<SavedInputSnapshot<SpellOverlayLibrary>> overlays = new(() =>
         new(Path.GetDirectoryName(SpellOverlayStore.DefaultPath)!,
             file => string.Equals(file, SpellOverlayStore.DefaultPath, StringComparison.OrdinalIgnoreCase),
-            () => SpellOverlayStore.Load(SpellOverlayStore.DefaultPath).Library));
+            () => { var library = SpellOverlayStore.Load(SpellOverlayStore.DefaultPath).Library;
+                return library.Containers is null ? library : library with { Overlays = SpellContainers.Active(library) }; }));
     internal static SpellOverlayLibrary ReadOverlays() => overlays.Value.Read();
 }
 

@@ -49,27 +49,35 @@ internal static class SpellOverlayInputHost
     {
         foreach (var process in Process.GetProcessesByName("TeamController"))
             using (process) throw new InvalidOperationException("Another input session is running. Connect through its updated Team Bar controls.");
-        var overlays = SpellOverlayStore.Load(SpellOverlayStore.DefaultPath).Library.Overlays
-            .Where(d => d.Enabled && d.HasClickMappings).ToArray();
+        var library = SpellOverlayStore.Load(SpellOverlayStore.DefaultPath).Library;
+        var overlays = ConfiguredOverlays(library);
+        var buttons = overlays.Any(d => d.DockGroups?.Length > 0) ? SpellDockRules.LoadButtons() : [];
+        var live = CreateLiveSetup(library, buttons, Identity.Discover(feature: MemoryFeature.SpellBarData).ForNativeInput(), ControllerPath());
+        string folder = Folder; Directory.CreateDirectory(folder);
+        return (live, Path.Combine(folder, $"session-{DateTime.Now:yyyyMMdd-HHmmss-fff}.jsonl"));
+    }
+    // Use the same placed bars and shared container actions as rendering and
+    // click validation. Raw saved bars no longer own the outside button groups.
+    private static SpellOverlayDefinition[] ConfiguredOverlays(SpellOverlayLibrary library) =>
+        SpellContainers.Active(library).Where(d => d.HasClickMappings).ToArray();
+    internal static LiveSetup CreateLiveSetup(SpellOverlayLibrary library, SavedButton[] buttons, Discovery discovery, string controller)
+    {
+        var overlays = ConfiguredOverlays(library);
         if (overlays.Length == 0) throw new InvalidOperationException("Save a spell key before connecting spell buttons.");
-        var discovery = Identity.Discover(feature: MemoryFeature.SpellBarData).ForNativeInput();
         var owners = overlays.Select(d => d.Character).Distinct(StringComparer.OrdinalIgnoreCase).Select(name =>
         {
             var matches = discovery.Clients.Where(c => c.Character.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
             if (matches.Length != 1) throw new InvalidOperationException($"Load exactly one {name} client before connecting spell buttons.");
             return matches[0];
         }).ToArray();
-        var buttons = overlays.Any(d => d.DockGroups?.Length > 0) ? SpellDockRules.LoadButtons() : [];
         var clients = owners.Concat(SpellDockRules.RecipientsFor(overlays, buttons, discovery.Clients)).DistinctBy(c => c.ProcessId).ToArray();
         ClientSessions.ValidateAssignments(clients);
         var team = TeamEditing.MergeDetected(new(1, [], [], []), clients);
         var bindings = TeamEditing.Bind(team, clients); Routing.Validate(team, bindings);
-        string folder = Folder; Directory.CreateDirectory(folder);
         var dockIds = overlays.SelectMany(d => d.DockGroups ?? []).SelectMany(g => g.ButtonIds).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var knownCharacters = overlays.Select(d => d.Character)
             .Concat(buttons.Where(b => dockIds.Contains(b.Value.Id)).SelectMany(b => b.Value.Characters).Select(c => c.Name))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        return (new LiveSetup(ControllerPath(), team, bindings, clients) { IdentityFeature = MemoryFeature.SpellBarData, AutoConnectCharacterNames = knownCharacters },
-            Path.Combine(folder, $"session-{DateTime.Now:yyyyMMdd-HHmmss-fff}.jsonl"));
+        return new LiveSetup(controller, team, bindings, clients) { IdentityFeature = MemoryFeature.SpellBarData, AutoConnectCharacterNames = knownCharacters };
     }
 }

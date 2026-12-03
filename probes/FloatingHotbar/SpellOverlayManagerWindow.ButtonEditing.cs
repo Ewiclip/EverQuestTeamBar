@@ -7,7 +7,10 @@ public partial class SpellOverlayManagerWindow
     internal Func<string> ButtonProfile = TeamBarApplication.DefaultProfile;
 
     private SpellOverlayWindow CreateFloatingOverlay(FloatingTheme theme) =>
-        new(theme, SaveFloatingLayout, OpenOverlaySettings) { OpenButtonEditor = OpenFloatingButtonEditor };
+        new(theme, SaveFloatingLayout, OpenFloatingContainerSettings) { OpenButtonEditor = OpenFloatingButtonEditor, OpenSpellSettings = OpenColumnSpellSettings,
+            ContainerEditingChanged = ContainerEditingChanged, DragContainerBar = StartContainerBarDrag, RemoveContainerBar = RemoveFloatingContainerBar,
+            BeginColumnWidth=BeginFloatingColumnWidth,MoveColumnWidth=MoveFloatingColumnWidth,EndColumnWidth=EndFloatingColumnWidth,
+            ColumnLayoutChanged=RefreshColumnGesture };
 
     private void OpenFloatingButtonEditor(SpellOverlayWindow owner, W.FrameworkElement anchor, SpellDockSide side,
         string? groupId, string? buttonId, int column, bool newColumn, int? row)
@@ -93,11 +96,12 @@ public partial class SpellOverlayManagerWindow
         if (closed || review || !GameDataAccess.IsEnabled(MemoryFeature.SpellBarData) || !owner.IsVisible || owner.ButtonEditorOverlayId != overlayId
             || !floating.TryGetValue(overlayId, out var active) || !ReferenceEquals(owner, active))
             throw new InvalidOperationException("Reopen the button editor on the active spell bar.");
-        return savedLibrary.Overlays.Single(d => d.Id == overlayId);
+        return SpellContainers.Editable(savedLibrary,overlayId);
     }
 
     private static int ButtonPlacementCount(StandaloneButton button, SpellOverlayLibrary library, TeamDefinition team) =>
         library.Overlays.Sum(bar => bar.DockGroups?.Count(group => group.ButtonIds.Contains(button.Id)) ?? 0)
+        + (library.Containers?.Sum(c=>c.DockGroups?.Count(g=>g.ButtonIds.Contains(button.Id)) ?? 0) ?? 0)
         + (team.Groups?.Count(group => group.Buttons.Any(p => p.ButtonId == button.Id)) ?? 0)
         + (button.Floating ? 1 : 0);
 
@@ -108,11 +112,12 @@ public partial class SpellOverlayManagerWindow
         if (change.Action == OverlayButtonAction.EditSynced && change.Source is { } source && setup?.HasPendingButtonEdit(source.Value.Id) == true)
             throw new InvalidOperationException("Finish the pending edits to this button in Settings before updating its shared shortcuts.");
         int index = definitions.ToList().FindIndex(d => d.Id == overlayId);
-        if (index < 0 || !SameDockGroups(definitions[index].DockGroups, bar.DockGroups))
+        if (index < 0 || !SameDockGroups(SpellContainers.Editable(DraftLibrary(),overlayId).DockGroups, bar.DockGroups))
             throw new IOException("Finish the pending group changes in Settings, then reopen this button.");
 
         var result = SpellOverlayButtonEditing.Save(profile, path, savedLibrary, savedBytes, overlayId, change);
         savedBytes = result.Bytes; savedLibrary = result.Library;
+        RestoreContainers();
         var latest = savedLibrary.Overlays.Single(d => d.Id == overlayId);
         // The edit is already on disk. Refresh the display if reconciliation fails.
         try

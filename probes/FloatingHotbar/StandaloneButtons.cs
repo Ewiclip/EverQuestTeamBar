@@ -5,6 +5,7 @@ internal sealed record StandaloneButton(int Version, string Id, string Label, Ch
     PersonaProfile[] Personas, ButtonRule[] Rules, TargetSelector[] ShowFor, string? FollowCharacterId = null, bool Floating = true
     )
 {
+    public TeamBar.OverlayButtonView View { get; init; } = TeamBar.OverlayButtonView.Compact;
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public TargetRequirement TargetRequirement { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
@@ -53,6 +54,7 @@ internal static class StandaloneButtons
     }
     internal static void Validate(StandaloneButton value)
     {
+        if (!Enum.IsDefined(value.View)) throw new InvalidDataException("Choose compact or spell list button view.");
         if (value.Version != 1 || value.ShowFor is null || value.ShowFor.Length > 32) throw new InvalidDataException("Invalid standalone button visibility.");
         Routing.Validate(value.AsTeam(), [], requireClients: false);
         AnchorPositions.ValidateCharacter(value.FollowCharacterId, value.Characters);
@@ -65,13 +67,24 @@ internal static class StandaloneButtons
                 var persona = value.Personas.SingleOrDefault(p => string.Equals(p.Id, selector.PersonaId, StringComparison.OrdinalIgnoreCase));
                 if (persona?.Class is null || selector.CharacterId is not null || selector.Class is not null) throw new InvalidDataException("Visibility needs a class-specific persona.");
             }
-            else if (selector.CharacterId is not null || selector.Class is null || !Identity.Classes.Any(c => TeamEditing.ClassKey(c) == TeamEditing.ClassKey(selector.Class)))
-                throw new InvalidDataException("Choose a class or a named persona for visibility.");
+            else if (selector.CharacterId is not null)
+            {
+                if (!value.Characters.Any(c => c.Id.Equals(selector.CharacterId, StringComparison.OrdinalIgnoreCase))
+                    || selector.Class is not null && !Identity.Classes.Any(c => TeamEditing.ClassKey(c) == TeamEditing.ClassKey(selector.Class)))
+                    throw new InvalidDataException("Choose a saved character and valid persona class for visibility.");
+            }
+            else if (selector.Class is null || !Identity.Classes.Any(c => TeamEditing.ClassKey(c) == TeamEditing.ClassKey(selector.Class)))
+                throw new InvalidDataException("Choose a character, class or named persona for visibility.");
         }
     }
     internal static bool Visible(StandaloneButton value, DetectedClient[] clients) => value.ShowFor.Length == 0 || value.ShowFor.Any(selector =>
     {
-        if (selector.PersonaId is null) return clients.Any(c => TeamEditing.ClassKey(c.Character.Class) == TeamEditing.ClassKey(selector.Class!));
+        if (selector.PersonaId is null)
+        {
+            string? name = selector.CharacterId is null ? null : value.Characters.Single(c => c.Id.Equals(selector.CharacterId, StringComparison.OrdinalIgnoreCase)).Name;
+            return clients.Any(c => (name is null || c.Character.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+                && (selector.Class is null || TeamEditing.ClassKey(c.Character.Class) == TeamEditing.ClassKey(selector.Class)));
+        }
         var persona = value.Personas.Single(p => string.Equals(p.Id, selector.PersonaId, StringComparison.OrdinalIgnoreCase));
         var character = value.Characters.Single(c => string.Equals(c.Id, persona.CharacterId, StringComparison.OrdinalIgnoreCase));
         return clients.Any(c => string.Equals(c.Character.Name, character.Name, StringComparison.OrdinalIgnoreCase) && TeamEditing.ClassKey(c.Character.Class) == TeamEditing.ClassKey(persona.Class!));

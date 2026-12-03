@@ -25,18 +25,24 @@ internal sealed partial class SpellOverlayWindow
             var stack = new C.StackPanel { VerticalAlignment = W.VerticalAlignment.Top, HorizontalAlignment = W.HorizontalAlignment.Left };
             C.Grid.SetColumn(stack, side == SpellDockSide.Left ? 1 : side == SpellDockSide.Right ? 3 : 2);
             C.Grid.SetRow(stack, side == SpellDockSide.Top ? 1 : side == SpellDockSide.Bottom ? 3 : 2);
-            dockSides.Add(side, stack); dockRoot.Children.Add(stack);
+            dockSides.Add(side, stack);
+            if (side == SpellDockSide.Inline)
+            {
+                var content = (C.StackPanel)body.Parent;
+                content.Children.Insert(content.Children.IndexOf(body) + 1, stack);
+            }
+            else dockRoot.Children.Add(stack);
         }
     }
     internal void SetDockButtons(SavedButton[] buttons, DetectedClient[] clients, string? error = null)
     { dockButtons = buttons; dockClients = clients; dockError = error; }
     private void RenderDockGroups(SpellOverlayDefinition definition)
     {
-        var groups = (definition.DockGroups ?? []).Where(g => g.ButtonIds.Length > 0).ToArray();
+        var groups = (definition.DockGroups ?? []).Where(g => g.ButtonIds.Length > 0 && (!UnifiedMember || g.Side==SpellDockSide.Inline)).ToArray();
         var entries = groups.SelectMany(g => g.ButtonIds).Distinct().ToDictionary(id => id, id => SpellDockRules.Describe(id, dockButtons, dockClients));
-        var facesById = dockButtons.Where(b => entries.ContainsKey(b.Value.Id)).ToDictionary(b => b.Value.Id, b => new { b.Value.Icon, b.Value.ManagementName });
+        var facesById = dockButtons.Where(b => entries.ContainsKey(b.Value.Id)).ToDictionary(b => b.Value.Id, b => new { b.Value.Icon, b.Value.ManagementName, b.Value.View });
         var artwork = EqIconArtwork.Shared;
-        string key = System.Text.Json.JsonSerializer.Serialize(new { groups, definition.Scale, edit = CanEdit, editingButtons, dockError, entries, facesById });
+        string key = System.Text.Json.JsonSerializer.Serialize(new { groups, definition.Scale, definition.Width, edit = CanEdit, editingButtons, dockError, entries, facesById });
         if (key == dockLayoutKey && ReferenceEquals(dockArtwork, artwork)) return;
         if (editingButtons && IsMouseCaptureWithin) return;
         if (dockTitleEdit is { } active)
@@ -52,9 +58,10 @@ internal sealed partial class SpellOverlayWindow
         if (editingButtons)
         {
             var occupiedSides = groups.Select(g => g.Side).ToHashSet();
-            foreach (var side in Enum.GetValues<SpellDockSide>().Where(side => !occupiedSides.Contains(side)))
+            foreach (var side in Enum.GetValues<SpellDockSide>().Where(side => !occupiedSides.Contains(side) && (!UnifiedMember || side==SpellDockSide.Inline)))
             {
                 var add = MakeAddButton($"Add a button on the {side.ToString().ToLowerInvariant()}", side);
+                if (side == SpellDockSide.Inline) { dockSides[side].Children.Add(add); continue; }
                 C.Grid.SetColumn(add, side == SpellDockSide.Left ? 0 : side == SpellDockSide.Right ? 4 : 2);
                 C.Grid.SetRow(add, side == SpellDockSide.Top ? 0 : side == SpellDockSide.Bottom ? 4 : 2);
                 dockRoot.Children.Add(add);
@@ -62,6 +69,7 @@ internal sealed partial class SpellOverlayWindow
         }
         foreach (var savedGroup in groups)
         {
+            if (savedGroup.Side == SpellDockSide.Inline) { RenderInlineButtons(definition, savedGroup, entries, artwork); continue; }
             var group = savedGroup.CompactColumns();
             if (!editingButtons && !group.ButtonIds.Any(id => entries[id].Visible)) continue;
             var stack = new C.StackPanel();
@@ -160,8 +168,7 @@ internal sealed partial class SpellOverlayWindow
                 row.Border.BorderBrush = repeating ? Brush(theme.Accent) : normal;
             row.Border.BorderThickness = new(repeating ? 2 : 1);
             W.Automation.AutomationProperties.SetItemStatus(row.Border, repeating ? "Repeating · click to stop" : "");
-            string detail = normalSpellRepeatHints.GetValueOrDefault(row.Border) ?? SpellActionHint(row.Parent);
-            row.Border.ToolTip = repeating ? "Repeating · click to stop\n" + detail : detail;
+            row.Border.ToolTip = normalSpellRepeatHints.GetValueOrDefault(row.Border) ?? SpellHoverText(row.Parent);
         }
     }
 

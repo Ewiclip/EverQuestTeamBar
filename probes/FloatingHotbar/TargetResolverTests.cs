@@ -78,19 +78,48 @@ internal static class TargetResolverTests
             "Current Live collector exposes resolved targets and effects");
         foreach (var capability in new[] { CollectorCapability.Inventory, CollectorCapability.Inspection, CollectorCapability.Recipes }.Where(c => !build.Supports(c)))
             Reject(() => build.Open(-1, null, capability), $"Unvalidated {capability} reader stays blocked before opening a process");
-        Check(build.Supports(CollectorCapability.AdvancedLoot) == AdvancedLootMemoryLayout.SupportsHash(original.Hash),
-            "Advanced Loot is exposed only for explicitly validated executable layouts");
+        Check(build.Supports(CollectorCapability.AdvancedLoot) == (original.Hash is Identity.BuildHash or AdvancedLootMemoryLayout.NovemberBuildHash
+            || CollectionLayoutResolver.ForImage(original).Surfaces.ContainsKey(CollectorCapability.AdvancedLoot)),
+            "Advanced Loot requires independently resolved collection evidence or a validated historical layout");
         Reject(() => AdvancedLootMemoryLayout.ForHash(new string('a', 64)), "Unknown builds cannot inherit the Advanced Loot layout");
-        if (build.Supports(CollectorCapability.AdvancedLoot))
+        if (AdvancedLootMemoryLayout.SupportsHash(original.Hash))
             AdvancedLootMemoryLayout.VerifyCode(original, Read, imageBase);
         else
             Reject(() => AdvancedLootMemoryLayout.VerifyCode(original, Read, imageBase),
                 "The current unvalidated loot layout is rejected even though target and spell readers resolve successfully");
-        if (original.Hash == AdvancedLootMemoryLayout.NovemberBuildHash)
-            foreach (var (rva, _) in AdvancedLootMemoryLayout.NovemberEvidence)
+        if (original.Hash is AdvancedLootMemoryLayout.NovemberBuildHash or AdvancedLootMemoryLayout.DecemberBuildHash)
+        {
+            bool december = original.Hash == AdvancedLootMemoryLayout.DecemberBuildHash;
+            foreach (var (rva, _) in december ? AdvancedLootMemoryLayout.DecemberEvidence : AdvancedLootMemoryLayout.NovemberEvidence)
                 Reject(() => AdvancedLootMemoryLayout.VerifyCode(original, (at, count) =>
                 { var bytes = Read(at, count); if (at == imageBase + rva) bytes[0] ^= 1; return bytes; }, imageBase),
                     $"Changed loaded loot instructions at {rva:x} reject capture");
+            InspectionMemoryLayout.VerifyCode(original, Read, imageBase);
+            MerchantDecoder.VerifyCode(original, Read, imageBase);
+            LiveRecipeDecoder.VerifyCode(original, Read, imageBase);
+            foreach (var (rva, _) in december ? LiveRecipeDecoder.DecemberEvidence : LiveRecipeDecoder.Evidence)
+                Reject(() => LiveRecipeDecoder.VerifyCode(original, (at, count) =>
+                { var bytes = Read(at, count); if (at == imageBase + rva) bytes[0] ^= 1; return bytes; }, imageBase),
+                    $"Changed loaded recipe instructions at {rva:x} reject capture");
+            if (december)
+            {
+                InventoryMemoryLayout.VerifyCode(original, Read, imageBase);
+                foreach (var (rva, _) in InventoryMemoryLayout.DecemberEvidence)
+                    Reject(() => InventoryMemoryLayout.VerifyCode(original, (at, count) =>
+                    { var bytes = Read(at, count); if (at == imageBase + rva) bytes[0] ^= 1; return bytes; }, imageBase),
+                        $"Changed loaded inventory instructions at {rva:x} reject capture");
+                Reject(() => InventoryMemoryLayout.VerifyCode(original with { Hash = new string('a', 64) }, Read, imageBase),
+                    "An unknown build cannot inherit the current inventory layout");
+            }
+            foreach (var (rva, _) in december ? InspectionMemoryLayout.DecemberEvidence : InspectionMemoryLayout.NovemberEvidence)
+                Reject(() => InspectionMemoryLayout.VerifyCode(original, (at, count) =>
+                { var bytes = Read(at, count); if (at == imageBase + rva) bytes[0] ^= 1; return bytes; }, imageBase),
+                    $"Changed loaded inspection instructions at {rva:x} reject capture");
+            foreach (var (rva, _) in december ? MerchantDecoder.DecemberEvidence : MerchantDecoder.Evidence)
+                Reject(() => MerchantDecoder.VerifyCode(original, (at, count) =>
+                { var bytes = Read(at, count); if (at == imageBase + rva) bytes[0] ^= 1; return bytes; }, imageBase),
+                    $"Changed loaded merchant instructions at {rva:x} reject capture");
+        }
         Reject(() => { _ = build.IdentityLayout; }, "Resolved collector cannot hand out the obsolete fixed identity layout");
         CollectorFormat.WriteNew(output, new { passed = true, tests = checks, sourceHash = original.Hash, processMemoryRead = false, gameInputSent = false });
     }

@@ -185,7 +185,7 @@ public partial class SpellOverlayManagerWindow
             {
                 await Loaded(second);
                 var reopened = second.floating[definition.Id];
-                check(second.savedLibrary.Overlays.Single(d => d.Id == definition.Id).DockGroups!.Any(g => g.Name == RestartedDockTitle) &&
+                check(SpellContainers.Editable(second.savedLibrary,definition.Id).DockGroups!.Any(g => g.Name == RestartedDockTitle) &&
                     OverlayTestControls(reopened).OfType<System.Windows.Controls.TextBlock>().Any(t => t.IsVisible && t.Text == RestartedDockTitle),
                     "Restarting the overlay manager restores the title entered directly on the floating dock group.");
                 var lower = OverlayTestControls(reopened).OfType<System.Windows.Controls.Border>()

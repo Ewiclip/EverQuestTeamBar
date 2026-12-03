@@ -31,6 +31,10 @@ internal static class CollectorInstallationTests
             check(builds.All(build => build.Supports(CollectorCapability.AdvancedLoot | CollectorCapability.Inspection |
                     CollectorCapability.Merchants | CollectorCapability.Recipes) && !build.Supports(CollectorCapability.Inventory)),
                 "Custom folders retain the validated current-build surfaces while unvalidated inventory remains blocked.");
+        if (image.Hash == AdvancedLootMemoryLayout.DecemberBuildHash)
+            check(builds.All(build => build.Supports(CollectorCapability.AdvancedLoot | CollectorCapability.Inspection |
+                    CollectorCapability.Merchants | CollectorCapability.Inventory | CollectorCapability.Recipes)),
+                "December inventory, recipes, inspection, loot and merchants retain their validated capabilities in either custom folder.");
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(clients[1].ExecutablePath!)!, "LaunchPad.ini"),
             "[Settings]\nid=eq\nappName=EverQuest\nenvironment=Beta\n");
         bool rejected = false;

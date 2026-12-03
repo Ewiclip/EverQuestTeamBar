@@ -4,6 +4,12 @@ Team Bar has one Windows x64 package. It includes the desktop app, the .NET 10 r
 
 ## Build the installer
 
+### Development release numbering
+
+The next unpublished release is **0.1.0-beta.29**. Keep that version and file version **0.1.0.29** for every local test installer until the user explicitly asks to publish release 29. Revise the same release-history entry as the implementation changes, following the review below. Use separate artifact folders for each candidate build so previous installers and verification receipts remain available; do not reuse a receipt from another build.
+
+Advance the release number only after publication. Do not create public tags or GitHub releases for intermediate test builds, and do not replace an already published release. When publishing, use the exact source and installer from the approved candidate, then update this paragraph to the next unpublished number.
+
 Use PowerShell 7.4+, a .NET 10 SDK and Inno Setup 6.7.4 or newer. Provide the directory containing the maintained native DLLs and the directory containing their Microsoft-signed C++ redistributable dependencies. Use a fresh output directory.
 
 ```powershell
@@ -30,6 +36,10 @@ Payload publishing and installer compilation both run `Test-ReleaseInputCompatib
 Interactive Setup displays a scrollable **Release history** page before installation, including when someone starts an update from Team Bar. The newest version appears first. The notes are embedded in Setup, so they are available offline.
 
 For each release, add a `## <version>` heading and a short bullet list above the previous entry. Use that section for the GitHub release notes. The build formats the history for the Windows wizard automatically. [Edit the release history](release-history.md)
+
+After every change within an unpublished release, review its entire release-history entry against the current implementation. Update or remove claims affected by the change, consolidate overlapping bullets, and check that configuration locations, defaults, limitations and supported behavior are still accurate. The entry describes what users will receive compared with the previous published release; it is not a chronological development log. If a feature is added and then replaced or removed before publication, describe only its final behavior. Keep internal regression results and candidate-build details in verification records rather than user-facing notes. A change with no effect on the notes still requires this review, but not an artificial new bullet.
+
+Repeat the review before exporting a candidate source tree, building an installer or publishing. Published release entries stay unchanged unless explicitly correcting a historical error. Installer notes are embedded at build time: a documentation edit does not update an existing installer. Build a new candidate when delivering updated embedded notes, retaining the current release number and earlier artifacts. GitHub notes must come from the same reviewed entry as the installer being published.
 
 The installer’s `notices` directory contains the licenses and third-party notices supplied by the exact .NET Core and Windows Desktop runtime packs selected for this release. Their contents are included in the signed file inventory.
 

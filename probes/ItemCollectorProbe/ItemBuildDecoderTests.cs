@@ -14,11 +14,15 @@ internal static class ItemBuildDecoderTests
             throw new InvalidOperationException("Expected item build decoder rejection.");
         }
 
-        Test("November inspection reads intrinsic effects and never traverses augment instances", () =>
+        foreach (var (name, itemLayout, displayLayout) in new[] {
+            ("November", ItemMemoryLayout.November, InspectionMemoryLayout.November),
+            ("December", ItemMemoryLayout.December, InspectionMemoryLayout.December) })
         {
-            var f = new Fixture(CollectorBuild.Live, ItemMemoryLayout.November, InspectionMemoryLayout.November);
+        Test($"{name} inspection reads intrinsic effects and never traverses augment instances", () =>
+        {
+            var f = new Fixture(CollectorBuild.Live, itemLayout, displayLayout);
             f.I32(Fixture.Definition + 0x220, 20525);
-            f.I32(Fixture.Child + 0xc0, 999); f.I32(Fixture.AlternateDefinition + 0x220, 999);
+            f.I32(Fixture.Child + itemLayout.InstanceId, 999); f.I32(Fixture.AlternateDefinition + 0x220, 999);
             f.AddChild(Fixture.Child);
             byte[] Read(ulong a, int n)
             {
@@ -26,23 +30,57 @@ internal static class ItemBuildDecoderTests
                 return f.Read(a, n);
             }
             InspectionState Decode() => InspectionDecoder.Decode(Read, Fixture.Image, Identity.LiveLayout,
-                InspectionMemoryLayout.November, ItemMemoryLayout.November, ItemDefinitionLayout.Live, true);
+                displayLayout, itemLayout, ItemDefinitionLayout.Live, true);
             var result = ObservedSurfaceReader.Stable(Decode);
             Assert(result.Items.Single().Effects!.Single() == new ItemSpellReference("Click", 20525));
             f.U64(Fixture.Item, Fixture.Image + 0x97f2e0); Reject(() => Decode());
         });
-        Test("November inspection rejects changed effect slots between stable reads", () =>
+        Test($"{name} inspection rejects changed effect slots between stable reads", () =>
         {
-            var f = new Fixture(CollectorBuild.Live, ItemMemoryLayout.November, InspectionMemoryLayout.November);
+            var f = new Fixture(CollectorBuild.Live, itemLayout, displayLayout);
             int spell = 1;
             InspectionState Decode()
             {
                 f.I32(Fixture.Definition + 0x220, spell++);
                 return InspectionDecoder.Decode(f.Read, Fixture.Image, Identity.LiveLayout,
-                    InspectionMemoryLayout.November, ItemMemoryLayout.November, ItemDefinitionLayout.Live, true);
+                    displayLayout, itemLayout, ItemDefinitionLayout.Live, true);
             }
             Reject(() => ObservedSurfaceReader.Stable(Decode));
             f.I32(Fixture.Display + 0xaa8, 1); Reject(() => Decode());
+        });
+        }
+        Test("December inspection prefers the new definition field and ignores obsolete fields", () =>
+        {
+            var f = new Fixture(CollectorBuild.Live, ItemMemoryLayout.December, InspectionMemoryLayout.December);
+            f.U64(Fixture.Item + 0x48, Fixture.AlternateDefinition);
+            f.U64(Fixture.Item + 0x58, 7); f.I32(Fixture.Item + 0xc0, 999);
+            f.I32(Fixture.AlternateDefinition + 0x104, 321);
+            InspectionState Decode() => InspectionDecoder.Decode(f.Read, Fixture.Image, Identity.LiveLayout,
+                InspectionMemoryLayout.December, ItemMemoryLayout.December, ItemDefinitionLayout.Live, true);
+            Assert(Decode().Items.Single().Item.CandidateDetails.HitPoints == 321);
+            f.I32(Fixture.Item + 0x38, 999); Reject(() => Decode());
+        });
+        Test("December inventory reads current bag offsets and rejects cycles and changed items", () =>
+        {
+            Fixture Create() => new(CollectorBuild.Live, ItemMemoryLayout.December, InspectionMemoryLayout.December);
+            var f = Create(); f.AddChild(Fixture.Child);
+            f.I32(Fixture.Item + 0x70, int.MaxValue); f.I32(Fixture.Item + 0xc0, 999);
+            InventorySnapshot Decode() => InventoryDecoder.Decode(f.Read, Fixture.Image, Identity.LiveLayout,
+                InventoryMemoryLayout.December, ItemDefinitionLayout.Live);
+            var result = ObservedSurfaceReader.Stable(Decode);
+            Assert(result.Items.Length == 2 && result.Items[1].SlotPath == "0/0" && result.Items.All(i => i.Item == Fixture.Expected));
+            f.I32(Fixture.Item + 0xd8, 65); Reject(() => Decode());
+            f = Create(); f.AddChild(Fixture.Item); Reject(() => Decode());
+            f = Create(); f.I32(Fixture.Item + 0x38, 999); Reject(() => Decode());
+            f = Create();
+            byte[] Changing(ulong at, int count)
+            {
+                var bytes = f.Read(at, count);
+                if (at == Fixture.Definition && count == 0x640) f.I32(Fixture.Definition + 0x104, 77);
+                return bytes;
+            }
+            Reject(() => ObservedSurfaceReader.Stable(() => InventoryDecoder.Decode(Changing, Fixture.Image,
+                Identity.LiveLayout, InventoryMemoryLayout.December, ItemDefinitionLayout.Live)));
         });
         foreach (var build in new[] { CollectorBuild.Live, CollectorBuild.Beta })
         {
@@ -301,7 +339,7 @@ internal static class ItemBuildDecoderTests
         {
             if (Memory.Vtable is ulong vtable) U64(pointer, Image + vtable);
             I32(pointer + Memory.InstanceId, 168091); U64(pointer + Memory.Definition, Definition);
-            Header(pointer + (build == CollectorBuild.Beta ? 0x80UL : 0x70UL), 0, 0, 0, depth);
+            Header(pointer + (Memory == ItemMemoryLayout.December ? 0xd8UL : build == CollectorBuild.Beta ? 0x80UL : 0x70UL), 0, 0, 0, depth);
         }
         private void InitDefinition(ulong p)
         {
@@ -314,7 +352,7 @@ internal static class ItemBuildDecoderTests
         }
         private void Header(ulong p, int slots, ulong array, int length, byte depth)
         { I32(p, slots); U64(p + 8, array); U64(p + 16, (ulong)length); I32(p + 24, length); Write(p + 32, [depth]); }
-        internal void AddChild(ulong child) { Header(Item + (build == CollectorBuild.Beta ? 0x80UL : 0x70UL), 1, Children, 1, 1); U64(Children, child); }
+        internal void AddChild(ulong child) { Header(Item + (Memory == ItemMemoryLayout.December ? 0xd8UL : build == CollectorBuild.Beta ? 0x80UL : 0x70UL), 1, Children, 1, 1); U64(Children, child); }
         private (byte[] Bytes, int Offset) Find(ulong address, int count)
         {
             foreach (var (start, bytes) in blocks)

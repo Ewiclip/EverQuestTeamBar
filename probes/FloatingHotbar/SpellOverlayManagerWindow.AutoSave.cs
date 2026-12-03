@@ -17,8 +17,10 @@ public partial class SpellOverlayManagerWindow
         if (review || closed || !dirty) return true;
         try
         {
-            var library = new SpellOverlayLibrary(3, definitions.ToArray());
+            var library = DraftLibrary();
             savedBytes = SpellOverlayStore.Save(path, library, savedBytes); savedLibrary = library; dirty = false;
+            // Adopt migrated outer groups so a later draft cannot reintroduce their old per-bar copies.
+            if(!definitions.SequenceEqual(library.Overlays) || !containers.SequenceEqual(library.Containers ?? [])) RestoreSavedDraft();
             if (!overlaysHidden) ReconcileSaved();
             Status("All changes saved automatically" + (overlaysHidden ? " · overlays hidden" : ""));
             return true;
@@ -34,8 +36,13 @@ public partial class SpellOverlayManagerWindow
     private void ReconcileSaved()
     {
         if (!GameDataAccess.IsEnabled(MemoryFeature.SpellBarData)) return;
-        var next = savedLibrary.Overlays.Where(d => d.Enabled).ToArray();
+        var next = ActiveBars();
         generation++;
+        var removed=floating.Where(p=>!next.Any(d=>d.Id==p.Key)).Select(p=>p.Value).ToHashSet();
+        // Closing a WPF owner also closes its owned windows. Release only dependents
+        // of removed hosts; ordinary saves must not disturb the live container stack.
+        foreach(var window in floating.Values.Where(w=>w.Owner is SpellOverlayWindow owner && removed.Contains(owner))) window.ReleaseContainerOwner();
+        foreach(var slot in containerSlots.Values.Where(s=>s.Owner is SpellOverlayWindow owner && removed.Contains(owner))) slot.Owner=null;
         foreach (string id in floating.Keys.Where(id => !next.Any(d => d.Id == id)).ToArray())
         {
             floating[id].Close(); floating.Remove(id); clickRegistrations.Remove(id);
@@ -44,6 +51,7 @@ public partial class SpellOverlayManagerWindow
         foreach (var definition in next)
             if (!floating.ContainsKey(definition.Id)) floating.Add(definition.Id, CreateFloatingOverlay(appearance.Selected));
         applied = next; UpdateOverlayControls(); nextClickCheck = DateTime.MinValue;
+        PruneContainerSlots(next);
         RememberLoaded(applied.Length > 0);
         _ = Poll();
     }

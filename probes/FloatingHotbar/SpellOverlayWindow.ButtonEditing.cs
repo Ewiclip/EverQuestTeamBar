@@ -23,6 +23,10 @@ internal sealed partial class SpellOverlayWindow
         </ControlTemplate>
         """);
     private bool editingButtons;
+    internal bool ContainerEditing => editingButtons;
+    internal Action<SpellOverlayWindow, bool>? ContainerEditingChanged;
+    internal void SetContainerEditing(bool value)
+    { if(editingButtons != value) ToggleButtonEditing(); }
     private Action<SpellOverlayWindow, W.FrameworkElement, SpellDockSide, string?, string?, int, bool, int?>? openButtonEditor;
     private string? buttonEditError;
     private W.Window? buttonEditor;
@@ -50,7 +54,7 @@ internal sealed partial class SpellOverlayWindow
     private void UpdateButtonChrome()
     {
         layoutLock?.SetButtonEditing(openButtonEditor is not null, editingButtons);
-        heading.Margin = new(0, 0, layoutLock is null ? 0 : layoutLock.ButtonCount * 28 + 6, 5);
+        nameplate.Margin = new(0, 0, unifiedContainer || layoutLock is null ? 0 : layoutLock.ButtonCount * 28 + 6, 10);
         measureNeeded = true;
     }
 
@@ -76,11 +80,14 @@ internal sealed partial class SpellOverlayWindow
             UpdateButtonChrome();
         }
         RefreshLayout();
+        ContainerEditingChanged?.Invoke(this,editingButtons);
     }
 
     private void EndButtonEditing()
     {
         if (!editingButtons) return;
+        CancelColumnWidth();
+        EndContainerBarPress();
         EndDockButtonDrag();
         FinishDockTitle(save: false);
         editingButtons = false; editShellOrigin = null; editAnchorFrame = null;
@@ -109,6 +116,13 @@ internal sealed partial class SpellOverlayWindow
         buttonEditor?.Close();
         buttonEditor = editor;
         editor.Closed += ButtonEditorClosed;
+    }
+    internal void KeepButtonEditorAboveContainer()
+    {
+        if (buttonEditor is not { IsVisible: true } editor) return;
+        // Column/slot ownership can change during a poll. Editors are the top
+        // layer of the container, without taking keyboard focus from the user.
+        SetWindowPos(new WindowInteropHelper(editor).Handle, new(-1), 0, 0, 0, 0, 0x13);
     }
 
     private void ButtonEditorClosed(object? sender, EventArgs e)
@@ -246,6 +260,7 @@ internal sealed partial class SpellOverlayWindow
             case SpellDockSide.Right: x = right + panel.Width <= area.Right || left < area.Left ? right : left; break;
             case SpellDockSide.Top: y = above >= area.Top || below + panel.Height > area.Bottom ? above : below; break;
             case SpellDockSide.Bottom: y = below + panel.Height <= area.Bottom || above < area.Top ? below : above; break;
+            case SpellDockSide.Inline: x = right + panel.Width <= area.Right || left < area.Left ? right : left; break;
         }
         return new(Math.Clamp(x, area.Left, Math.Max(area.Left, area.Right - panel.Width)),
             Math.Clamp(y, area.Top, Math.Max(area.Top, area.Bottom - panel.Height)));

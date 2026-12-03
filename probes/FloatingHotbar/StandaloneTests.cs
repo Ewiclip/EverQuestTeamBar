@@ -6,6 +6,7 @@ internal static class StandaloneTests
     internal static void Check(bool value, string why) { if (!value) throw new InvalidOperationException(why); }
     internal static void Run(string output)
     {
+        using var access = TeamBar.GameDataAccess.FixtureScope(true);
         string directory = Path.GetFullPath(output) + ".fixtures";
         if (Directory.Exists(directory) || File.Exists(output)) throw new IOException("Test output must be new.");
         Directory.CreateDirectory(directory); string profile = Path.Combine(directory, "team.json");
@@ -16,6 +17,13 @@ internal static class StandaloneTests
         var button = new StandaloneButton(1, "solo", "Independent", team.Characters, team.Personas,
             [new(new(CharacterId: "runa"), "1"), new(new(CharacterId: "fellwort"), "2")], []);
         Check(StandaloneButtons.Visible(button, []), "Always visibility must work without clients.");
+        var characterOnly = button with { ShowFor = [new(CharacterId: "runa")] };
+        StandaloneButtons.Validate(characterOnly);
+        Check(StandaloneButtons.Visible(characterOnly, clients) && !StandaloneButtons.Visible(characterOnly, [clients[1]]), "Character visibility matches the saved name, independently of class.");
+        var characterClass = button with { ShowFor = [new(CharacterId: "runa", Class: "Cleric")] };
+        StandaloneButtons.Validate(characterClass);
+        Check(!StandaloneButtons.Visible(characterClass, clients)
+            && StandaloneButtons.Visible(characterClass, [clients[0] with { Character = new("Runa", 2, 130) }]), "Character-plus-class visibility follows the active persona.");
         var conditional = button with { ShowFor = [new(Class: "Cleric"), new(Class: "Shadowknight")] };
         Check(StandaloneButtons.Visible(conditional, clients), "OR visibility did not match the second class.");
         Check(!StandaloneButtons.Visible(conditional, [clients[1]]), "Unmatched class was visible.");

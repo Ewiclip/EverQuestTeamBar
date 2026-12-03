@@ -43,6 +43,30 @@ internal sealed class ScheduledTapSequence
         pending = [];
         ScheduleNextCycle(now);
     }
+    // Results 2 (expired before key-down) and 3 (physical key already held)
+    // confirm no action key was delivered; native completion also confirms
+    // any preparatory modifiers have drained. Never replay successful peers.
+    internal bool DeferUndelivered(long now, IReadOnlyDictionary<int, int> results)
+    {
+        if (repeat is null || pending.Length == 0 || results.Count != pending.Length
+            || pending.Any(r => !results.TryGetValue(r.Steps[0].ProcessId, out int result) || result is not (1 or 2 or 3))
+            || !results.Values.Any(result => result is 2 or 3)) return false;
+        foreach (var recipient in pending)
+        {
+            if (results[recipient.Steps[0].ProcessId] == 1)
+                recipient.ReadyAt = checked(now + recipient.Steps[recipient.Next - 1].PauseAfterMilliseconds);
+            else
+            {
+                recipient.Next--;
+                recipient.ReadyAt = checked(now + 1000);
+            }
+        }
+        pending = [];
+        ScheduleNextCycle(now);
+        return true;
+    }
+    internal bool DeferUnsent(long now) => DeferUndelivered(now,
+        pending.ToDictionary(r => r.Steps[0].ProcessId, _ => 2));
     private void ScheduleNextCycle(long now)
     {
         // A cycle includes every surviving recipient and its final action pause.

@@ -7,6 +7,7 @@ internal sealed partial class FloatingWorkspace
         internal readonly bool SpellChannel = spellChannel, SpellRequest = spellRequest;
         internal readonly Func<bool>? SourceValid = sourceValid;
         internal readonly Dictionary<int, TargetCapture> Targets = [];
+        internal int DeliveryRetries;
     }
     private readonly List<SequenceRun> sequenceRuns = [];
     private SequenceRun activeRun = new(new());

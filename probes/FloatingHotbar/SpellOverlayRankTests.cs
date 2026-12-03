@@ -82,7 +82,7 @@ internal static class SpellOverlayRankTests
         var unavailable = new SpellOverlayCatalog(new(new Dictionary<int, string>(), null, "Unavailable", ranks.ToDictionary(s => s.Id)));
         check(unavailable.MatchingSpellIds(100).SequenceEqual(new[] { 100 }), "unavailable spell metadata never broadens matching");
 
-        var installed = new SpellOverlayCatalog(SpellNameCatalog.Read());
+        var installed = new SpellOverlayCatalog(SpellOverlayTests.InstalledNames());
         int[] installedRanks = [72115, 72116, 72117]; // Breath of Pustim: base, II, III in installed Live data.
         foreach (int selected in installedRanks)
         {

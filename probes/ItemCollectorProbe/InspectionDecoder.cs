@@ -13,18 +13,26 @@ internal sealed record InspectionMemoryLayout(ulong ManagerRoot, ulong ManagerVt
     // item-method calls use +0x5b0; manager insertion writes index +0xd698.
     internal static readonly InspectionMemoryLayout Beta = new(0xfcca00, 0x9511e0, 0xab3738, 0xd698, 0x5b0);
     internal static readonly InspectionMemoryLayout November = new(0xf5a610, 0x8e8180, 0xa498a0, 0xaa8, 0x3f0);
+    internal static readonly InspectionMemoryLayout December = new(0xf63870, 0x8f0160, 0xa516e0, 0xaa8, 0x3f0);
     internal static InspectionMemoryLayout For(CollectorBuild build) => build == CollectorBuild.Beta ? Beta
+        : build.BuildSha256 == AdvancedLootMemoryLayout.DecemberBuildHash ? December
         : build.BuildSha256 == AdvancedLootMemoryLayout.NovemberBuildHash ? November : Live;
     // Named-window constructor, manager root/insertion, definition getter and ID
     // assignment, and the seven-slot effect initializer. Exact image only.
     internal static readonly (uint Rva, int Length)[] NovemberEvidence =
     [(0x436a21, 10), (0x1a073e, 0x55), (0x44f5a1, 7), (0x2c9f40, 17),
      (0x2ca631, 19), (0x2ca59a, 12), (0x6cc6d0, 0x92), (0x5670b0, 0x91)];
+    // The definition's exported fields retain their offsets; include the full
+    // deserializer as evidence, alongside the relocated item/effect members.
+    internal static readonly (uint Rva, int Length)[] DecemberEvidence =
+    [(0x43cd91, 10), (0x1a634e, 0x54), (0x455941, 7), (0x2d0120, 17),
+     (0x2d0811, 16), (0x2d077a, 12), (0x6d2750, 0x92), (0x56d6b0, 0x91),
+     (0x6d33b0, 0x14c4)];
     internal static void VerifyCode(IdentityResolver.Resolved image, Func<ulong, int, byte[]> read, ulong imageBase)
     {
-        if (image.Hash != AdvancedLootMemoryLayout.NovemberBuildHash)
+        if (image.Hash is not (AdvancedLootMemoryLayout.NovemberBuildHash or AdvancedLootMemoryLayout.DecemberBuildHash))
             throw new InvalidDataException("Inspection is not validated for this build.");
-        foreach (var (rva, length) in NovemberEvidence)
+        foreach (var (rva, length) in image.Hash == AdvancedLootMemoryLayout.DecemberBuildHash ? DecemberEvidence : NovemberEvidence)
             if (!read(imageBase + rva, length).AsSpan().SequenceEqual(image.FileBytes(rva, length)))
                 throw new InvalidDataException("Loaded inspection code differs from the validated executable.");
     }
@@ -43,10 +51,13 @@ internal static class InspectionDecoder
             using var session = new TargetLayoutResolver.Session(pid, expectedStartedUtcTicks);
             var m = session.Memory;
             if (session.Resolved.Image.Hash != build.BuildSha256) throw new InvalidDataException("Inspection build changed.");
-            InspectionMemoryLayout.VerifyCode(session.Resolved.Image, m.Read, m.Base);
+            var surface = build.BuildSha256 == AdvancedLootMemoryLayout.NovemberBuildHash ? null
+                : CollectionLayoutResolver.ForImage(session.Resolved.Image).Require(CollectorCapability.Inspection);
+            void Verify() { if (surface is null) InspectionMemoryLayout.VerifyCode(session.Resolved.Image, m.Read, m.Base); else surface.VerifyLoaded(m.Read, m.Base); }
+            Verify();
             var current = ObservedSurfaceReader.Stable(() => Decode(m.Read, m.Base, session.Target.Identity,
-                InspectionMemoryLayout.For(build), ItemMemoryLayout.For(build), ItemDefinitionLayout.For(build), true));
-            InspectionMemoryLayout.VerifyCode(session.Resolved.Image, m.Read, m.Base);
+                surface?.Inspection ?? InspectionMemoryLayout.For(build), surface?.Item ?? ItemMemoryLayout.For(build), ItemDefinitionLayout.For(build), true));
+            Verify();
             session.Verify();
             return Result(current, build);
         }

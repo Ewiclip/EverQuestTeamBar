@@ -74,6 +74,8 @@ public partial class SpellOverlayManagerWindow : W.Window
         ClickKeyChoice.ItemsSource = new[] { "Display only" }.Concat(InputKeys.Names).ToArray();
         ClassChoice.ItemsSource = Identity.Classes;
         PlacementChoice.ItemsSource = new[] { "Follow character’s game window", "Free placement · stay where I put it" };
+        InitializeColumnSettings();
+        InitializeContainers();
         SpellSourceChoice.ItemsSource = new[] { "Spell catalog", "Current target" }; SpellSourceChoice.SelectedIndex = 0;
         AddTargetChoice.ItemsSource = new[] { "NPC", "Player" }; AddTargetChoice.SelectedIndex = 0;
         OverlayList.ItemsSource = definitions; initialized = true;
@@ -104,6 +106,11 @@ public partial class SpellOverlayManagerWindow : W.Window
                     Status("Spell bars now belong to a character and class · existing spell settings preserved");
                 }
                 var source = W.PresentationSource.FromVisual(settingsContent ?? (System.Windows.Media.Visual)this);
+                if(savedLibrary.Containers is null)
+                {
+                    savedLibrary = SpellContainers.Normalize(savedLibrary with { Containers = SpellContainers.From(savedLibrary) });
+                    savedBytes = SpellOverlayStore.Save(path,savedLibrary,savedBytes); RestoreSavedDraft();
+                }
                 double scale = source?.CompositionTarget.TransformToDevice.M22 ?? 1;
                 var area = System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(this).Handle).WorkingArea;
                 MinHeight = Math.Min(MinHeight, area.Height / scale - 20); MinWidth = Math.Min(MinWidth, area.Width / scale - 20);
@@ -123,11 +130,18 @@ public partial class SpellOverlayManagerWindow : W.Window
     private void Replace(SpellOverlayDefinition value)
     {
         if (selected is null) return;
-        int index = definitions.IndexOf(selected); selected = value;
-        loading = true; definitions[index] = value; OverlayList.SelectedItem = value; loading = false; ApplyBarSettingsExpansion(); Dirty();
+        int index = definitions.IndexOf(selected);
+        bool sharedPlacementChanged = selected.ColumnGroup is not null && SpellColumnLayout.Key(selected) == SpellColumnLayout.Key(value)
+            && (selected.FollowCharacterWindow != value.FollowCharacterWindow || selected.FreePosition != value.FreePosition);
+        selected = value;
+        loading = true; definitions[index] = value;
+        if (sharedPlacementChanged)
+            for (int i = 0; i < definitions.Count; i++)
+                if (SpellColumnLayout.Key(definitions[i]) == SpellColumnLayout.Key(value)) definitions[i] = ShareColumnPlacement(definitions[i], value);
+        OverlayList.SelectedItem = value; loading = false; ApplyBarSettingsExpansion(); Dirty();
     }
     private void Overlay_Changed(object sender, C.SelectionChangedEventArgs e)
-    { if (!initialized || loading) return; selected = OverlayList.SelectedItem as SpellOverlayDefinition; LoadEditor(); }
+    { if (!initialized || loading) return; ShowBarEditor(); selected = OverlayList.SelectedItem as SpellOverlayDefinition; LoadEditor(); }
     private void LoadEditor()
     {
         ResetPickerForBar();
@@ -137,6 +151,7 @@ public partial class SpellOverlayManagerWindow : W.Window
         OverlayEnabled.IsChecked = selected?.Enabled ?? true;
         PlacementChoice.SelectedIndex = selected?.FollowCharacterWindow == false ? 1 : 0;
         UpdatePlacementHint(); ApplyBarSettingsExpansion();
+        LoadColumnSettings();
         loading = false; RefreshRules(); LoadDockEditor();
         _ = RefreshEditorCatalog();
     }
@@ -199,6 +214,7 @@ public partial class SpellOverlayManagerWindow : W.Window
         TargetChoice.SelectedIndex = (int)(rule?.Target ?? SpellTargetKind.Npc);
         CasterChoice.SelectedIndex = (int)(rule?.Caster ?? SpellCasterKind.Mine);
         ShowMissing.IsChecked = rule?.ShowMissing ?? true;
+        spellViewChoice.SelectedIndex = (int)(rule?.View ?? OverlayButtonView.SpellList);
         ExpandTriggered.IsChecked = rule?.ExpandTriggered ?? true;
         SpellAlias.Text = rule?.Alias ?? "";
         ExpandTriggered.IsEnabled = rule is not null;
@@ -239,7 +255,8 @@ public partial class SpellOverlayManagerWindow : W.Window
         if (!initialized || loading || selected is null || CurrentRuleIndex < 0 || TargetChoice.SelectedIndex < 0 || CasterChoice.SelectedIndex < 0) return;
         int index = CurrentRuleIndex; var rules = selected.Spells.ToArray();
         rules[index] = rules[index] with { Target = (SpellTargetKind)TargetChoice.SelectedIndex, Caster = (SpellCasterKind)CasterChoice.SelectedIndex,
-            ShowMissing = ShowMissing.IsChecked == true, ExpandTriggered = ExpandTriggered.IsChecked == true };
+            ShowMissing = ShowMissing.IsChecked == true, ExpandTriggered = ExpandTriggered.IsChecked == true,
+            View = (OverlayButtonView)Math.Max(0, spellViewChoice.SelectedIndex) };
         Replace(selected with { Spells = rules }); RefreshRules(index);
     }
     private void AddOverlay()
@@ -273,6 +290,7 @@ public partial class SpellOverlayManagerWindow : W.Window
         if (current is null) return;
         int index = definitions.IndexOf(current); bool selectedRemoved = selected?.Id == current.Id;
         definitions.Remove(current); expandedBarSettings.Remove(current.Id);
+        RemoveBarReferences(current.Id);
         if (selectedRemoved) OverlayList.SelectedIndex = Math.Min(index, definitions.Count - 1);
         selected = OverlayList.SelectedItem as SpellOverlayDefinition;
         LoadEditor(); Dirty();
@@ -330,12 +348,12 @@ public partial class SpellOverlayManagerWindow : W.Window
     {
         if (review) { Status("Preview only · no settings saved"); return; }
         int version = savedLibrary.Version >= 3 || definitions.Any(d => d.DockGroups?.Length > 0 || d.Spells.Any(s => s.Alias is not null)) ? 3 : 2;
-        var library = new SpellOverlayLibrary(version, definitions.ToArray());
+        var library = DraftLibrary() with { Version = version };
         savedBytes = SpellOverlayStore.Save(path, library, savedBytes); savedLibrary = library; dirty = false;
         ApplySaved(); Status("Saved · overlays stay open when you close these settings");
     });
     private void StopOverlays()
-    { generation++; applied = []; clickRegistrations.Clear(); clickSession = null; nextClickCheck = DateTime.MinValue; foreach (var window in floating.Values) window.Close(); floating.Clear(); UpdateOverlayControls(); }
+    { generation++; applied = []; CloseContainerSlots(); clickRegistrations.Clear(); clickSession = null; nextClickCheck = DateTime.MinValue; foreach(var window in floating.Values) window.ReleaseContainerOwner(); foreach (var window in floating.Values) window.Close(); floating.Clear(); UpdateOverlayControls(); }
     private void UpdateOverlayControls()
     {
         bool loaded = applied.Length > 0;
@@ -350,7 +368,7 @@ public partial class SpellOverlayManagerWindow : W.Window
         StopOverlays();
         ResetHostRetry(); hostConnectionMessage = null;
         ownedHostNeedsRestart = ownedClickHost is not null;
-        applied = savedLibrary.Overlays.Where(d => d.Enabled).ToArray();
+        applied = ActiveBars();
         UpdateOverlayControls();
         foreach (var definition in applied) floating.Add(definition.Id, CreateFloatingOverlay(appearance.Selected));
         RememberLoaded(applied.Length > 0);
@@ -359,12 +377,17 @@ public partial class SpellOverlayManagerWindow : W.Window
     }
     private SpellOverlayDefinition SaveFloatingLayout(SpellOverlayDefinition original, SpellOverlayLayoutChange change)
     {
+        if(savedLibrary.Containers?.Any(c=>c.BarIds.Contains(original.Id))==true && (change.GroupId is not null || change.ButtonMove is not null))
+            return SaveSharedDockLayout(original,change);
+        if (original.ColumnGroup is not null && (change.Scale is not null || change.Position is not null || change.FreePosition is not null || change.Locked is not null))
+            return SaveColumnLayout(original, change);
         try
         {
             var baseline = savedLibrary.Overlays.SingleOrDefault(d => d.Id == original.Id);
             if (baseline is null || baseline.Character != original.Character) throw new InvalidDataException("This overlay changed. Show overlays to reopen it.");
-            if (baseline.FollowCharacterWindow != original.FollowCharacterWindow) throw new InvalidDataException("The placement mode changed. Try moving the overlay again.");
-            if (baseline.Locked && (change.Scale is not null || change.Position is not null || change.GroupScale is not null || change.FreePosition is not null))
+            var effective = savedLibrary.Containers is null ? baseline : ActiveBars().FirstOrDefault(b=>b.Id==baseline.Id) ?? baseline;
+            if (effective.FollowCharacterWindow != original.FollowCharacterWindow) throw new InvalidDataException("The placement mode changed. Try moving the overlay again.");
+            if (effective.Locked && (change.Scale is not null || change.Position is not null || change.GroupScale is not null || change.FreePosition is not null))
                 throw new InvalidDataException("Unlock the overlay before moving or resizing it.");
             var updated = change.Apply(baseline);
             if (change.ButtonMove is not null && ReferenceEquals(updated, baseline)) return baseline;
@@ -377,7 +400,7 @@ public partial class SpellOverlayManagerWindow : W.Window
                 Overlays = savedLibrary.Overlays.Select(d => d.Id == updated.Id ? updated : d).ToArray() };
             savedBytes = SpellOverlayStore.Save(path, library, savedBytes); savedLibrary = library;
             generation++; // Discard a reading that captured the previous placement before the gesture completed.
-            applied = applied.Select(d => d.Id == updated.Id ? updated : d).ToArray();
+            applied = savedLibrary.Containers is null ? applied.Select(d => d.Id == updated.Id ? updated : d).ToArray() : ActiveBars();
             if (draft is not null)
             {
                 loading = true; definitions[index] = draft;
@@ -393,7 +416,7 @@ public partial class SpellOverlayManagerWindow : W.Window
             string saved = change.ButtonMove is not null ? "Button moved" :
                 change.GroupName is not null ? "Button group renamed" : "Layout saved · position, size and lock are remembered";
             Status(dirty ? "Layout saved · other editor changes are still unsaved" : saved);
-            return updated;
+            return savedLibrary.Containers is null ? updated : applied.FirstOrDefault(b=>b.Id==updated.Id) ?? updated;
         }
         catch (Exception error) { Status("Layout not saved: " + error.Message, true); throw; }
     }
@@ -427,6 +450,7 @@ public partial class SpellOverlayManagerWindow : W.Window
             }, StringComparer.OrdinalIgnoreCase));
             if (closed || version != generation) return;
             var overlayTheme = FloatingThemes.ForApplication(preferences.Load()).Selected;
+            var columnFrames = new Dictionary<string, GameFrame?>();
             foreach (var definition in definitionsToRead)
             {
                 var reading = readings[definition.Character]; var window = floating[definition.Id];
@@ -440,8 +464,9 @@ public partial class SpellOverlayManagerWindow : W.Window
                 // Never follow a different character if this process changed characters between discovery and reading.
                 bool sameCharacter = reading.Capture is null || reading.Capture.CharacterName.Equals(definition.Character, StringComparison.OrdinalIgnoreCase);
                 bool samePersona = definition.MatchesPersona(reading.Capture?.CharacterClass ?? reading.Client?.Character.Class);
-                window.Place(definition, sameCharacter && samePersona && reading.Client is not null ? ReadClientFrame(reading.Client) : null);
+                columnFrames[definition.Id] = sameCharacter && samePersona && reading.Client is not null ? ReadClientFrame(reading.Client) : null;
             }
+            PlaceCharacterColumns(definitionsToRead, columnFrames);
             // Input startup can wait for a game to resume polling. Target and
             // timer updates must continue during that wait.
             _ = RefreshClickSession();
@@ -449,7 +474,7 @@ public partial class SpellOverlayManagerWindow : W.Window
         catch (Exception error)
         {
             if (!closed && version == generation)
-            { foreach (var window in floating.Values) window.Hide(); Status("Overlay reading unavailable: " + error.Message, true); }
+            { CloseContainerSlots(); foreach (var window in floating.Values) window.Hide(); Status("Overlay reading unavailable: " + error.Message, true); }
         }
         finally { polling = false; }
     }

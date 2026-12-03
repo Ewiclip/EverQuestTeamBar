@@ -9,7 +9,7 @@ internal static class SpellOverlayNumberedBleedTests
         int[] ids = [16124, 16125, 16126, 16679, 16680, 16681, 30903, 30904, 30905,
             41347, 41348, 41349, 36933, 36934, 36935, 49675, 50962, 50963, 50964,
             49587, 49797, 50607, 53764, 53765, 53766, 70950, 70951, 70952];
-        var data = SpellNameCatalog.Read();
+        var data = SpellOverlayTests.InstalledNames();
         var records = data.Records ?? throw new InvalidDataException("Installed spell metadata is required for the numbered bleed fixture.");
         var catalog = new SpellOverlayCatalog(data);
         var (sample, capture) = SpellOverlayTests.Fixture();

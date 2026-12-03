@@ -53,9 +53,10 @@ internal static class DirectInputTests
         if (repeatsOnly)
         {
             foreach (string scenario in new[] { "gesture", "held-cancel", "stop-in-flight", "configuration", "target-change", "target-unavailable", "source-change",
-                "manual-pause", "manual-in-flight", "manual-stop", "manual-target-change", "manual-cancel", "source-pending", "source-read-error" })
+                "manual-pause", "manual-in-flight", "manual-stop", "manual-target-change", "manual-cancel", "source-pending", "source-read-error",
+                "delivery-partial", "delivery-modifier", "delivery-stop", "delivery-exhausted", "delivery-target", "delivery-manual" })
                 RunCase("repeat-" + scenario, workspace => workspace.RepeatSelfTest(scenario));
-            CollectorFormat.WriteNew(output, new { passed = true, gameplayInput = false, scenarios = 14,
+            CollectorFormat.WriteNew(output, new { passed = true, gameplayInput = false, scenarios = 20,
                 tests = "hold activation before release, no release replay, fresh intervals, manual other-character input during repeats, serialized releases, independent target guards, stop and cancellation cleanup" });
             return;
         }

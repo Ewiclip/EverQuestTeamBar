@@ -75,7 +75,7 @@ public partial class SetupWindow
     }
     private StandaloneButton DocumentFor(ButtonDraft draft) => new(1, draft.Id, draft.Label, team.Characters, team.Personas, draft.Build().Rules, draft.ShowFor, draft.FollowCharacterId, draft.Floating)
     {
-        Extra = draft.Document?.Extra, Icon = draft.Document?.Icon,
+        Extra = draft.Document?.Extra, Icon = draft.Document?.Icon, View = draft.View,
         TargetRequirement = draft.TargetRequirement, StopOnTargetChange = draft.StopOnTargetChange, RepeatInterval = draft.RepeatInterval
     };
     private void Library_Changed(object sender, W.RoutedEventArgs e)
@@ -85,6 +85,8 @@ public partial class SetupWindow
     }
     private void UpdateLibraryControls()
     {
+        ButtonViewChoice.SelectedIndex = (int)(selected?.View ?? OverlayButtonView.Compact);
+        LoadButtonVisibility();
         ButtonList.ItemTemplate = (W.DataTemplate)ButtonList.FindResource(IsStandalone ? "ButtonLibraryItem" : "GroupLibraryItem");
         int count = IsStandalone ? standaloneDrafts.Count : groupDrafts.Count;
         AddButtonControl.Content = IsStandalone ? "+ Add button" : "+ Add group";
@@ -112,6 +114,11 @@ public partial class SetupWindow
         EmptyClearSearch.Visibility = searching ? W.Visibility.Visible : W.Visibility.Collapsed;
         SaveControl.Content = IsStandalone ? "Save button" : "Save groups";
         W.Automation.AutomationProperties.SetName(ButtonList, IsStandalone ? "Button library" : "Button groups");
+    }
+    private void ButtonView_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (!initialized || selected is null || ButtonViewChoice.SelectedIndex < 0 || (int)selected.View == ButtonViewChoice.SelectedIndex) return;
+        selected.View = (OverlayButtonView)ButtonViewChoice.SelectedIndex; MarkChanged();
     }
     private void SaveStandalone()
     {
