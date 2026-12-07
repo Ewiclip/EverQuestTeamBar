@@ -48,6 +48,7 @@ public partial class ItemCollectorWindow
             if (selectedGatheringLog is null) return;
             var reader = gatheringReader; string path = selectedGatheringLog;
             var found = await Task.Run(() => reader.Poll(path, zoneCapture.Zone, DateTimeOffset.UtcNow));
+            var lootDrops = reader.LootDrops;
             if (version != generation || closed || paused || !DataCollectionAccess.CanCollect || !ReferenceEquals(reader, gatheringReader)
                 || targetError is not null || targetCapture?.Zone != zoneCapture.Zone) return;
             GatheringState.Text = reader.Status;
@@ -67,6 +68,9 @@ public partial class ItemCollectorWindow
                 var sharingSource = CaptureSource(saved.ClientChannel, saved.BuildSha256, saved.Decoder);
                 await ContributeSources(saved.Observations.Select(row => ContributionSources.Gathering(row, sharingSource)).ToArray(), version);
             }
+            if (lootDrops.Length > 0)
+                await ContributeSources(ContributionSources.DropsFromLog(lootDrops,
+                    CaptureSource(client.ClientChannel, client.BuildSha256, "live-drop-log-1")), version);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         { if (version == generation && !closed) { gatheringReader = new(); GatheringState.Text = "Gathering unavailable: " + error.Message; } }

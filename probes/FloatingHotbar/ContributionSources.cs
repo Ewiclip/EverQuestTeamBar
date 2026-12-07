@@ -20,6 +20,7 @@ internal static class ContributionSources
     private sealed record ZoneWire(int? Id, string? ShortName, string Name);
     private sealed record NpcWire(string Name, ZoneWire Zone, int Level, string Evidence);
     private sealed record DropWire(string Name, int ItemId, ZoneWire Zone, string NpcName, int? Level, string Evidence);
+    private sealed record LogDropWire(string Name, ZoneWire Zone, string NpcName, string Evidence);
     private sealed record GatheringWire(string Name, ZoneWire Zone, string Evidence);
 
     private static string Text(string text, int max)
@@ -57,6 +58,21 @@ internal static class ContributionSources
                 || row.ItemId is < 1 or > 10_000_000 || row.Level is < 1 or > 255) continue;
             records.Add(Record("drop", new DropWire(Text(row.ItemName, 255), row.ItemId, Zone(row.Zone),
                 Text(row.NpcName, 64), row.Level, "matched-corpse"), source));
+        }
+        return records.DistinctBy(ContributionPayload.RecordKey).ToArray();
+    }
+    internal static ContributionRecord[] DropsFromLog(IEnumerable<LootLogDropObservation> observations, ContributionSource source)
+    {
+        if (source.ClientChannel != "Live") return [];
+        var records = new List<ContributionRecord>();
+        foreach (var row in observations)
+        {
+            try
+            {
+                records.Add(Record("drop", new LogDropWire(Text(row.ItemName, 255), Zone(row.Zone),
+                    Text(row.NpcName, 64), "loot-log-line-and-verified-zone"), source));
+            }
+            catch (InvalidDataException) { }
         }
         return records.DistinctBy(ContributionPayload.RecordKey).ToArray();
     }
