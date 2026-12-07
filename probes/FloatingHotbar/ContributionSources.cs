@@ -53,11 +53,12 @@ internal static class ContributionSources
         var records = new List<ContributionRecord>();
         foreach (var row in observations)
         {
-            // A current observation zone or matching name alone is insufficient.
-            if (row.Evidence != "direct-loot-source-and-matched-corpse" || row.Zone is null || row.CorpseId is null
-                || row.ItemId is < 1 or > 10_000_000 || row.Level is < 1 or > 255) continue;
-            records.Add(Record("drop", new DropWire(Text(row.ItemName, 255), row.ItemId, Zone(row.Zone),
-                Text(row.NpcName, 64), row.Level, "matched-corpse"), source));
+            var verifiedZone = row.ObservationZone;
+            bool directLootSource = row.Evidence is "direct-loot-entry-source-record" or "direct-loot-source-and-matched-corpse";
+            if (!directLootSource || verifiedZone is null || row.ItemId is < 1 or > 10_000_000) continue;
+            int? level = row.Level is >= 1 and <= 255 ? row.Level : null;
+            records.Add(Record("drop", new DropWire(Text(row.ItemName, 255), row.ItemId, Zone(verifiedZone),
+                Text(row.NpcName, 64), level, "advanced-loot-entry-and-verified-zone"), source));
         }
         return records.DistinctBy(ContributionPayload.RecordKey).ToArray();
     }
