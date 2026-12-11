@@ -504,7 +504,7 @@ internal sealed partial class FloatingWorkspace : Form
         StartHeldRepeat();
         if (repeatingActionKey is not null && repeatSourceWindow != 0 &&
             (!IsWindow((nint)repeatSourceWindow) || !IsWindowVisible((nint)repeatSourceWindow)))
-        { CancelPendingInput("Repeating spell bar closed or hidden"); return; }
+        { CancelPendingInput("Repeating spell bar closed or hidden", "source_disconnected"); return; }
         if (busy && tapInFlight)
         {
             if (TapClock() - pendingSince >= 3000)

@@ -7,7 +7,7 @@ using W = System.Windows;
 
 internal static partial class AppInputSessionTests
 {
-    internal static void Run(string output)
+    internal static void Run(string output, bool reconnectOnly = false)
     {
         using var access = GameDataAccess.FixtureScope(true);
         string result = Path.GetFullPath(output), directory = result + ".fixtures";
@@ -65,6 +65,18 @@ internal static partial class AppInputSessionTests
             Check(status is { Ok: true, Paused: false, Session: not null }, "Fixture spell endpoint reports a ready input session.");
             return status!;
         }
+        async Task<SpellClickReply> SpellStatusAfterPeerDisconnect()
+        {
+            // Disposing a peer does not mean the server has resumed listening.
+            // Only this explicit recovery assertion polls; no action is retried.
+            using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            SpellClickReply? status;
+            while ((status = await SpellOverlayInputPipe.RequestNamed(new("status"), spellPipe).WaitAsync(recovery.Token)) is null)
+                await Task.Delay(100, recovery.Token);
+            Check(status is { Ok: true, Paused: false, Session: not null },
+                "Fixture spell endpoint becomes ready after the abandoned peer.");
+            return status;
+        }
         async Task Closed(AppInputSession session, FloatingWorkspace workspace, string log)
         {
             Check(session.IsClosed && !session.Ready && workspace.IsDisposed && !workspace.IsHandleCreated,
@@ -82,6 +94,14 @@ internal static partial class AppInputSessionTests
             {
                 SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
                 pulse.Start();
+                if (reconnectOnly)
+                {
+                    await KnownRosterTests(directory, live, buttons, preferences, Configure, Check);
+                    await RecoveryTests(directory, live, buttons, preferences, Configure, Check);
+                    await TeamBarApplication.TestConnectionNotifications(app, profile, live, buttons, preferences, Configure,
+                        () => ReturnRecoveryTests(directory, live, buttons, preferences, Configure, Check), Check);
+                    return;
+                }
                 var first = await AppInputSession.Start(live, buttons, profile, firstLog, preferences,
                     workspace => { Configure(workspace); firstWorkspace = workspace; });
                 Check(ReferenceEquals(AppInputSession.Current, first) && first.Ready && firstWorkspace is not null,
@@ -95,13 +115,14 @@ internal static partial class AppInputSessionTests
                     "Profile endpoint identifies the current application process.");
                 string firstSpellSession = (await SpellStatus()).Session!;
                 firstWindow.ConfigurationSelfTest(profile, Check);
+                await firstWindow.ConfigurationRetrySelfTest(profile, Check);
                 Check((await SpellStatus()).Session == firstSpellSession && firstWindow.Handle == firstHandle,
                     "Live configuration changes retain the same input session and mouse-guard HWND.");
                 await Responsive("first start");
 
                 using (var disconnectTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
                     await PipeDisconnectTests.Abandon(spellPipe, JsonSerializer.Serialize(new SpellClickRequest("status")), true, disconnectTimeout.Token);
-                Check((await SpellStatus()).Session == firstSpellSession,
+                Check((await SpellStatusAfterPeerDisconnect()).Session == firstSpellSession,
                     "A disconnected spell client preserves the active runtime session.");
                 await Responsive("disconnected spell client");
 

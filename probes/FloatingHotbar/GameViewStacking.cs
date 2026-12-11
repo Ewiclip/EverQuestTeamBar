@@ -27,7 +27,7 @@ internal sealed class GameViewStacking(GameViewPlacements placements, Func<nint,
 
     private static void OrderAfter(nint window, nint after)
     {
-        if (!Native.SetWindowPos(window, after, 0, 0, 0, 0, keepGeometryAndFocus))
+        if (!GameViewPlacements.SetWindowPos(window, after, 0, 0, 0, 0, keepGeometryAndFocus))
             throw new InvalidOperationException("Windows could not apply the layout's window stacking order.");
     }
 

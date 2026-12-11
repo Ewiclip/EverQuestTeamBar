@@ -297,6 +297,7 @@ public partial class SpellOverlayManagerWindow
                     window.TestAliasAndDockEditor(Check);
                     window.TestLayoutSave(grouped, Check);
                     await TestManagerLifetime(grouped, partial, catalog, Check);
+                    await TestAutoSaveRefreshFailure(Check);
                 }
                 finally { overlay.Close(); }
             }

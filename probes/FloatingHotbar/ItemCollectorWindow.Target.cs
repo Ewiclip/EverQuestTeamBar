@@ -21,7 +21,7 @@ public partial class ItemCollectorWindow
     {
         if (review || !DataCollectionAccess.CanCollect || ClientChoice.SelectedItem is not DetectedClient client) return Task.CompletedTask;
         return ReadTarget(client, () => Task.Run(() => ReadCollection(CollectorBuild.ForClient(client),
-            CollectorCapability.Target | CollectorCapability.TargetBuffs, () => TargetBuffDecoder.CaptureTarget(client.ProcessId, client.StartedUtcTicks))));
+            CollectorCapability.Target | CollectorCapability.TargetBuffs, () => TargetBuffDecoder.CaptureTarget(client.ProcessId, client.StartedUtcTicks, classifyPets: true))));
     }
     private async Task ReadTarget(DetectedClient client, Func<Task<TargetCapture>> captureTarget)
     {
@@ -65,7 +65,14 @@ public partial class ItemCollectorWindow
         var target = targetError is null ? targetCapture?.Target : null;
         TargetTitle.Text = targetError is not null ? "Target unavailable" : target?.Name
             ?? (targetCapture is null ? "Waiting for a target reading" : "No target selected");
-        TargetType.Text = target?.Type ?? "—";
+        TargetType.Text = target is { RawType: 1 } ? target.IsPlayerPet switch
+        { true => "Player pet", false => "NPC", null => "NPC · Ownership unknown" } : target?.Type ?? "—";
+        TargetType.ToolTip = target is not { RawType: 1 } ? null : target.IsPlayerPet switch
+        {
+            true => "Player-owned pets are excluded from NPC contributions.",
+            false => "Player-pet ownership checked. NPC-owned pets remain eligible for NPC contributions.",
+            null => "NPC contribution skipped because player-pet ownership could not be verified. A later reading will try again."
+        };
         TargetLevel.Text = target is null ? "—" : target.Level.ToString();
         TargetSpawn.Text = target is null ? "—" : target.SpawnId.ToString();
         TargetZone.Text = targetError is not null ? "—" : targetCapture?.Zone.Name ?? "—";

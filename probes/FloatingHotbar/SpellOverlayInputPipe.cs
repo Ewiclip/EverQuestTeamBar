@@ -23,6 +23,14 @@ internal sealed class SpellOverlayInputPipe : IDisposable
     private readonly Action? closeHost;
     private readonly string session = Guid.NewGuid().ToString("N");
     private static readonly SemaphoreSlim requests = new(1);
+#if !TEAMBAR_PUBLIC_RELEASE
+    // The abandonment fixture needs to observe the actual reset, not infer it
+    // from closing its client handle. No test hook exists in the public build.
+    private long fixtureConnections;
+    internal long FixtureConnectionCount => Interlocked.Read(ref fixtureConnections);
+    internal Action<long, bool>? ConnectionResetForTest;
+    internal Action<long>? ConnectionListeningForTest;
+#endif
     internal SpellOverlayInputPipe(Func<SpellClickRequest, int, Task<SpellClickReply>> handler, string pipeName = Name, Action? onCloseHost = null)
     {
         handle = handler; closeHost = onCloseHost;
@@ -49,9 +57,19 @@ internal sealed class SpellOverlayInputPipe : IDisposable
         while (!stop.IsCancellationRequested)
         {
             bool failed = false, reusable = true;
+#if !TEAMBAR_PUBLIC_RELEASE
+            long fixtureConnection = 0;
+#endif
             try
             {
-                await server.WaitForConnectionAsync(stop.Token);
+                var connection = server.WaitForConnectionAsync(stop.Token);
+#if !TEAMBAR_PUBLIC_RELEASE
+                ConnectionListeningForTest?.Invoke(Interlocked.Read(ref fixtureConnections) + 1);
+#endif
+                await connection;
+#if !TEAMBAR_PUBLIC_RELEASE
+                fixtureConnection = Interlocked.Increment(ref fixtureConnections);
+#endif
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token); timeout.CancelAfter(4500);
                 if (!GetNamedPipeClientProcessId(server.SafePipeHandle, out uint pid)) throw new IOException("Cannot identify the overlay app.");
                 using var process = Process.GetProcessById((int)pid);
@@ -66,7 +84,13 @@ internal sealed class SpellOverlayInputPipe : IDisposable
             }
             catch (Exception e) when (e is IOException or InvalidDataException or OperationCanceledException or ObjectDisposedException
                 or JsonException or ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { failed = true; }
-            finally { reusable = PipeServerConnection.Reset(server); }
+            finally
+            {
+                reusable = PipeServerConnection.Reset(server);
+#if !TEAMBAR_PUBLIC_RELEASE
+                if (fixtureConnection != 0) ConnectionResetForTest?.Invoke(fixtureConnection, reusable);
+#endif
+            }
             if (!reusable || stop.IsCancellationRequested) return;
             // Bound retries even if an unexpected transport error is persistent.
             // Only listen for a new request; never replay an accepted action.

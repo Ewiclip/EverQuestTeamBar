@@ -2,6 +2,8 @@ using TeamBar;
 
 internal sealed partial class FloatingWorkspace
 {
+    internal void DrainInputFixture() => EditionWait(() => !sequenceReadPending);
+
     internal void RepeatSelfTest(string scenario)
     {
         static void Check(bool ok, string message) => StandaloneTests.Check(ok, message);
@@ -31,7 +33,9 @@ internal sealed partial class FloatingWorkspace
         string key = ActionKey(surface, 0);
         if (scenario == "gesture")
         {
+            var measured = System.Diagnostics.Stopwatch.StartNew();
             Click(599); EditionWait(() => !busy);
+            double shortClickCompletionMilliseconds = measured.Elapsed.TotalMilliseconds;
             Check(sequence == 1 && choices == 0 && repeatingActionKey is null,
                 "A short click remains one-shot even with a saved repeat interval.");
             Down(); now += 600; CheckDelivery();
@@ -47,9 +51,12 @@ internal sealed partial class FloatingWorkspace
             now += 1999; CheckDelivery(); Check(sequence == 3, "The independently sampled second delay must be respected.");
             now++; CheckDelivery(); EditionWait(() => !tapInFlight);
             Check(sequence == 4 && choices == 3, "The complete button runs on each subsequent repeat.");
-            Click(0); EditionWait(() => !cancelInFlight && !busy);
+            measured.Restart(); Click(0); EditionWait(() => !cancelInFlight && !busy);
+            double stopCompletionMilliseconds = measured.Elapsed.TotalMilliseconds;
             now += 60000; CheckDelivery();
             Check(sequence == 4 && repeatingActionKey is null && !Failed, "A second click stops repeat without sending another action or replaying it.");
+            Write("input_fixture_timing", new { scenario, shortClickCompletionMilliseconds, stopCompletionMilliseconds,
+                simulatedGestureClock = true, nativeController = "input-free", gameInput = false });
         }
         else if (scenario == "held-cancel")
         {
@@ -87,6 +94,8 @@ internal sealed partial class FloatingWorkspace
             else unavailable = true;
             now += 100; CheckDelivery(); EditionWait(() => !busy);
             Check(sequence == 2 && repeatingActionKey is null, "Target invalidation stops repeat between cycles using the original target baseline.");
+            Check(status == "Repeat stopped · " + (scenario == "target-change" ? "target or zone changed" : "target reading failed"),
+                "The final repeat status retains the specific target-change or reader-failure explanation.");
             unavailable = false; now += 10000; CheckDelivery(); Check(sequence == 2, "Recovered target data does not restart a stopped repeat.");
         }
         else if (scenario.StartsWith("manual-", StringComparison.Ordinal))
@@ -168,6 +177,8 @@ internal sealed partial class FloatingWorkspace
                 unavailable = false; now += 10000; CheckDelivery();
                 Check(sequence == 1 && repeatingActionKey is null && !Failed,
                     "Invalid saved mappings stop the old repeat without disconnecting or replaying input.");
+                Check(status.Contains("Saved input settings are unavailable", StringComparison.Ordinal),
+                    "The settings failure explanation survives native cancellation acknowledgement.");
             }
         }
         else if (scenario.StartsWith("delivery-", StringComparison.Ordinal))
@@ -256,6 +267,28 @@ internal sealed partial class FloatingWorkspace
             EditionWait(() => !tapInFlight); valid = false;
             now += 1000; CheckDelivery(); EditionWait(() => !busy && !cancelInFlight);
             Check(sequence == 1 && repeatingActionKey is null, "A changed source definition cannot continue a repeated action.");
+        }
+        else if (scenario == "target-read-count")
+        {
+            var client = current[0]; int captures = 0;
+            var capture = new TargetCapture(1, Guid.NewGuid(), DateTimeOffset.UtcNow, client.ClientChannel, client.BuildSha256,
+                "fixture", "selected-target", client.ProcessId, client.StartedUtcTicks, client.Character.Name, client.Character.Class,
+                new(1, "fixture", "Fixture"), new(12, "Target", 130, 1, "NPC"), "fixture");
+            ReadActionTarget = (_, _) => { Interlocked.Increment(ref captures); return capture with { ObservedAtUtc = DateTimeOffset.UtcNow }; };
+            var guarded = first with { StopOnTargetChange = true };
+            busy = true; BeginTapSequence([guarded], actionKey: key, repeat: true);
+            EditionWait(() => sequence == 1 && !tapInFlight && !sequenceReadPending);
+            BeginTapSequence([guarded with { PauseAfterMilliseconds = 5000 }, guarded]);
+            EditionWait(() => sequence == 2 && !tapInFlight && !sequenceReadPending);
+            Check(sequenceRuns.Count == 2, "Read-count fixture retains a manual sequence and repeat for the same recipient.");
+            captures = 0; now += 100;
+            var measured = System.Diagnostics.Stopwatch.StartNew();
+            CheckDelivery(); EditionWait(() => !sequenceReadPending);
+            Check(captures is >= 1 and <= 2 && sequence == 2,
+                "An idle guarded check captures fresh target evidence without dispatching a paused action.");
+            Write("input_fixture_read_count", new { guardedRuns = 2, uniqueRecipients = 1, captures,
+                elapsedMilliseconds = measured.Elapsed.TotalMilliseconds, source = "synthetic capture delegate", gameInput = false });
+            CancelPendingInput("Read-count fixture complete"); EditionWait(() => !busy && !cancelInFlight);
         }
         else throw new InvalidOperationException("Unknown repeat fixture.");
         Write("repeat_test_pass", new { scenario, gameInput = false }); Close();

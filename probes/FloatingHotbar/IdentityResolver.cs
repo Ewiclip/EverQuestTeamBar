@@ -81,6 +81,41 @@ internal static class IdentityResolver
             return resolved;
         }
     }
+    // Item and recipe surfaces require identity evidence, not a supported
+    // target-window layout. Keep process ownership and final validation shared
+    // without granting those readers unrelated target/spawn capabilities.
+    internal sealed class Session : IDisposable
+    {
+        internal MemoryReader Memory { get; }
+        internal Resolved Resolved { get; }
+        internal IdentityLayout Layout { get; }
+        internal Session(int pid, long? started, MemoryFeature feature = MemoryFeature.DataCollection)
+        {
+            Memory = new(pid, feature);
+            try
+            {
+                if (started is not null && Memory.StartedUtcTicks != started)
+                    throw new InvalidDataException("The selected client restarted. Refresh the character list.");
+                Resolved = FileLayout(Memory.Path);
+                Resolved.VerifyLoaded(Memory.Read, Memory.Base);
+                Layout = Resolved.Bind(Memory.Read, Memory.Base);
+            }
+            catch { Memory.Dispose(); throw; }
+        }
+        internal void Verify()
+        {
+            if (!ReferenceEquals(Resolved, FileLayout(Memory.Path)))
+                throw new InvalidDataException("The identity layout changed during reading.");
+            VerifyBinding(Resolved, Memory.Read, Memory.Base, Layout);
+        }
+        internal static void VerifyBinding(Resolved resolved, Func<ulong, int, byte[]> read, ulong image, IdentityLayout layout)
+        {
+            resolved.VerifyLoaded(read, image);
+            if (layout != resolved.Bind(read, image))
+                throw new InvalidDataException("The identity layout changed during reading.");
+        }
+        public void Dispose() => Memory.Dispose();
+    }
     internal static DetectedClient Read(MemoryReader memory)
     {
         var resolved = FileLayout(memory.Path);

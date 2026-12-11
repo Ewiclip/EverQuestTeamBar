@@ -2,7 +2,7 @@
 internal enum CollectorCapability
 {
     None = 0, Identity = 1, Inventory = 2, Recipes = 4, Inspection = 8,
-    Target = 16, TargetBuffs = 32, AdvancedLoot = 64, Merchants = 128
+    Target = 16, TargetBuffs = 32, AdvancedLoot = 64, Merchants = 128, CollectionDepot = 256, Bazaar = 512
 }
 
 // This registry grants passive decoder capabilities only. It is deliberately
@@ -92,23 +92,48 @@ internal sealed class CollectorBuild
             path = Path.GetFullPath(path);
             if (ResolvedBuilds.TryGetValue(path, out var cached) && ReferenceEquals(image, cached.Image)) return cached.Build;
             var capabilities = CollectorCapability.Identity;
-            IReadOnlyDictionary<CollectorCapability, string> errors = new Dictionary<CollectorCapability, string>();
+            var errors = new Dictionary<CollectorCapability, string>();
+            bool targetContext = false;
             try
             {
                 var targets = TargetLayoutResolver.FileLayout(path);
-                if (ReferenceEquals(targets.Image, image))
-                {
-                    capabilities |= CollectorCapability.Target | CollectorCapability.TargetBuffs;
-                    if (image.Hash is Identity.BuildHash or AdvancedLootMemoryLayout.NovemberBuildHash)
-                        capabilities |= CollectorCapability.AdvancedLoot;
-                    if (image.Hash == AdvancedLootMemoryLayout.NovemberBuildHash)
-                        capabilities |= CollectorCapability.Inspection | CollectorCapability.Merchants | CollectorCapability.Recipes;
-                    var collection = CollectionLayoutResolver.ForImage(image);
-                    capabilities |= collection.Capabilities;
-                    errors = collection.Errors;
-                }
+                if (!ReferenceEquals(targets.Image, image)) throw new InvalidDataException("The executable changed during capability discovery.");
+                targetContext = true;
+                capabilities |= CollectorCapability.Target | CollectorCapability.TargetBuffs;
             }
-            catch (InvalidDataException) { /* Unresolved surfaces stay disabled; identity can still be displayed. */ }
+            catch (InvalidDataException error)
+            { errors[CollectorCapability.Target] = errors[CollectorCapability.TargetBuffs] = error.Message; }
+            if (targetContext && image.Hash is Identity.BuildHash or AdvancedLootMemoryLayout.NovemberBuildHash)
+                capabilities |= CollectorCapability.AdvancedLoot;
+            if (image.Hash == AdvancedLootMemoryLayout.NovemberBuildHash)
+            {
+                capabilities |= CollectorCapability.Inspection | CollectorCapability.Recipes;
+                if (targetContext) capabilities |= CollectorCapability.Merchants;
+            }
+            // Inventory, inspected items and recipes validate their own object
+            // evidence and identity. A changed target window must not block them.
+            // Merchant/loot captures still need verified spawn/zone context.
+            var collection = CollectionLayoutResolver.ForImage(image);
+            foreach (var error in collection.Errors) errors[error.Key] = error.Value;
+            foreach (var capability in collection.Surfaces.Keys)
+                if (targetContext || capability is not (CollectorCapability.Merchants or CollectorCapability.AdvancedLoot))
+                    capabilities |= capability;
+                else errors[capability] = "Target and spawn context could not be verified for this collection surface.";
+            try
+            {
+                // Depot stock is independent of target context and ordinary inventory.
+                _ = CollectionDepotLayoutResolver.ForImage(image);
+                capabilities |= CollectorCapability.CollectionDepot;
+            }
+            catch (InvalidDataException error)
+            { errors[CollectorCapability.CollectionDepot] = "Collection Depot discovery is inconclusive: " + error.Message; }
+            try
+            {
+                _ = BazaarLayoutResolver.ForImage(image);
+                capabilities |= CollectorCapability.Bazaar;
+            }
+            catch (InvalidDataException error)
+            { errors[CollectorCapability.Bazaar] = "Bazaar search discovery is inconclusive: " + error.Message; }
             var build = new CollectorBuild("Live", path, image.Hash, Live.identityLayout, capabilities)
                 { UsesResolvedIdentity = true, DiscoveryErrors = errors };
             if (!ResolvedBuilds.ContainsKey(path) && ResolvedBuilds.Count >= 6) ResolvedBuilds.Remove(ResolvedBuilds.Keys.First());

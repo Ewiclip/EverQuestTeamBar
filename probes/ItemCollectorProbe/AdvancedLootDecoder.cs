@@ -75,7 +75,7 @@ internal static class AdvancedLootDecoder
         session.Verify();
         return new(1, Guid.NewGuid(), DateTimeOffset.UtcNow, "Live", hash, Decoder,
             "advanced-loot", state.Character.Name, state.Items,
-            "Direct loot-source records. Matched corpse context supplies zone and level only when spawn ID, source name and corpse type agree. Observation zone alone is not a proven drop zone. Server/instance and cross-session identity are not decoded. Polls are observations, not new drops.", context, contextError);
+            "Direct loot-source records provide item ID and NPC source name. The current zone is independently verified in memory; corpse matching adds optional level/context but is not required to record the source association. Server/instance and cross-session identity are not decoded. Polls are observations, not new drops.", context, contextError);
     }
     internal static AdvancedLootState Decode(Func<ulong, int, byte[]> read, ulong image,
         AdvancedLootMemoryLayout? layout = null, IdentityLayout? identityLayout = null)

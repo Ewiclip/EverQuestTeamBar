@@ -20,6 +20,9 @@ internal static class CollectionLayoutResolver
     internal sealed record Surface(IdentityResolver.Resolved Image, Dictionary<string, uint> Fields,
         IdentityResolver.Evidence[] Evidence, (uint Rva, int Entries)[] Tables)
     {
+        internal ItemDefinitionLayout Definition => Evidence.Any(e => e.Id == "item-definition-schema")
+            ? ItemDefinitionLayout.Live with { ReadExtended = true }
+            : throw new InvalidDataException("Extended item details require the complete definition schema.");
         internal ItemMemoryLayout Item => new(Fields["InstanceId"], Fields["Definition"], Fields["PreferredDefinition"], Fields["ItemVtable"], true);
         internal InspectionMemoryLayout Inspection => new(Fields["ManagerRoot"], Fields["ManagerVtable"], Fields["WindowVtable"], Fields["WindowIndex"], Fields["ItemReference"]);
         internal InventoryMemoryLayout Inventory => new(Fields["ProfileContainer"], Fields["ChildContainer"], Item);
@@ -55,7 +58,6 @@ internal static class CollectionLayoutResolver
     private sealed record Group(Dictionary<string, uint> Fields, IdentityResolver.Evidence[] Evidence);
     private static readonly object Sync = new();
     private static readonly ConditionalWeakTable<IdentityResolver.Resolved, Resolved> Cache = new();
-    internal static Resolved FileLayout(string path) => ForImage(IdentityResolver.FileLayout(path));
     internal static Resolved ForImage(IdentityResolver.Resolved image)
     {
         lock (Sync)
@@ -122,7 +124,7 @@ internal static class CollectionLayoutResolver
         }
         return new(image, surfaces, errors);
     }
-    private static (IdentityResolver.Evidence Evidence, Dictionary<string, uint> Fields) Match(
+    internal static (IdentityResolver.Evidence Evidence, Dictionary<string, uint> Fields) Match(
         IdentityResolver.Resolved image, Definition definition, Dictionary<string, uint> known, string? windowName)
     {
         byte?[] pattern = definition.Pattern.Split(' ').Select(s => s == "??" ? (byte?)null : Convert.ToByte(s, 16)).ToArray();
@@ -167,8 +169,8 @@ internal static class CollectionLayoutResolver
         if (hits.Count != 1) throw new InvalidDataException($"{definition.Id}: {hits.Count} matching instruction sequences ({string.Join(", ", hits.Select(h => h.Item1.Rva.ToString("x")))}).");
         return hits[0];
     }
-    private static ulong PreferredBase(IdentityResolver.Resolved image) => BitConverter.ToUInt64(image.Image, BitConverter.ToInt32(image.Image, 0x3c) + 48);
-    private static bool InFunction(IdentityResolver.Resolved image, uint owner, uint rva, int length)
+    internal static ulong PreferredBase(IdentityResolver.Resolved image) => BitConverter.ToUInt64(image.Image, BitConverter.ToInt32(image.Image, 0x3c) + 48);
+    internal static bool InFunction(IdentityResolver.Resolved image, uint owner, uint rva, int length)
     {
         using var pe = new PEReader(new MemoryStream(image.Image, writable: false));
         var directory = pe.PEHeaders.PEHeader!.ExceptionTableDirectory;
@@ -181,17 +183,17 @@ internal static class CollectionLayoutResolver
     }
     private static string? WindowName(string name) => name switch
     { "inspection" => "ItemDisplayWindow", "merchant" => "MerchantWnd", "recipe" => "TradeskillWnd", "loot" => "AdvancedLootWnd", _ => null };
-    private static bool NamedWindow(IdentityResolver.Resolved image, uint rva, string name) =>
+    internal static bool NamedWindow(IdentityResolver.Resolved image, uint rva, string name) =>
         image.Contains(rva, (uint)name.Length + 1, s => s.Readable && !s.Writable && !s.Code)
         && Encoding.ASCII.GetString(image.FileBytes(rva, name.Length + 1)) == name + "\0";
-    private static uint Function(IdentityResolver.Resolved image, uint slot)
+    internal static uint Function(IdentityResolver.Resolved image, uint slot)
     {
         ulong value = BitConverter.ToUInt64(image.FileBytes(slot, 8)), preferred = PreferredBase(image);
         if (value < preferred || value - preferred > uint.MaxValue || !image.Contains((uint)(value - preferred), 1, s => s.Code && s.Readable && !s.Writable))
             throw new InvalidDataException("Collection vtable entry is not executable code.");
         return (uint)(value - preferred);
     }
-    private static uint FindItemVtable(IdentityResolver.Resolved image, uint getter)
+    internal static uint FindItemVtable(IdentityResolver.Resolved image, uint getter)
     {
         ulong target = PreferredBase(image) + getter; var hits = new List<uint>();
         foreach (var section in image.Sections.Where(s => s.Readable && !s.Writable && !s.Code))
@@ -207,7 +209,7 @@ internal static class CollectionLayoutResolver
         if (hits.Count != 1) throw new InvalidDataException("Item definition getter does not identify one vtable.");
         return hits[0];
     }
-    private static void Validate(IdentityResolver.Resolved image, string name, Dictionary<string, uint> f)
+    internal static void Validate(IdentityResolver.Resolved image, string name, Dictionary<string, uint> f)
     {
         foreach (var (key, value) in f)
         {

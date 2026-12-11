@@ -1,7 +1,7 @@
 internal sealed record ObservedTarget(uint SpawnId, string Name, int Level, byte RawType, string Type)
 {
-    // Only action captures resolve ownership. Unknown NPC ownership must never
-    // silently qualify a target for either player-pet or ordinary-NPC actions.
+    // Action captures and explicitly requested collection captures resolve
+    // ownership. Unknown must not qualify NPC contributions or filtered actions.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? IsPlayerPet { get; init; }
 }
@@ -13,6 +13,8 @@ internal sealed record TargetCapture(int SchemaVersion, Guid CaptureId, DateTime
 {
     public double? TargetHealthPercent { get; init; }
     public string? TargetHealthError { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PlayerPetOwnershipError { get; init; }
 }
 
 // Passive, one-shot research reader. Targeting is observation evidence, never loot/kill evidence.
@@ -55,6 +57,35 @@ internal static class TargetDecoder
         if (Decode(read, image, targetLayout) != state || Identity.Decode(read, image, targetLayout.Identity) != local)
             throw new InvalidDataException("Target or character changed while checking pet ownership.");
         return state with { Target = target with { IsPlayerPet = playerPet } };
+    }
+    // Optional collection evidence must not make otherwise usable target, buff,
+    // or HP data unavailable. A changed target/session still invalidates the whole
+    // capture; ownership errors only leave ownership unknown for this observation.
+    internal static (TargetState State, string? Error) CaptureCollectionOwnership(TargetState expected,
+        Func<TargetState> captureOwnership, Func<TargetState> readCurrent)
+    {
+        if (expected.Target is not { RawType: 1 } npc) return (expected, null);
+        var plain = expected with { Target = npc with { IsPlayerPet = null } };
+        var result = plain;
+        string? error = null;
+        try
+        {
+            var observed = captureOwnership();
+            var observedPlain = observed with { Target = observed.Target is null ? null : observed.Target with { IsPlayerPet = null } };
+            if (observedPlain != plain)
+                throw new InvalidDataException("Target or character changed while checking pet ownership.");
+            result = observed;
+            if (observed.Target?.IsPlayerPet is null) error = "Player-pet ownership could not be verified.";
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException or System.ComponentModel.Win32Exception or OverflowException)
+        {
+            error = "Player-pet ownership could not be verified: " + e.Message;
+        }
+        // This check is intentionally outside the optional-evidence catch. Never
+        // attach a prior target's effects or classification to a different target.
+        if (readCurrent() != plain)
+            throw new InvalidDataException("Target or character changed during pet ownership capture.");
+        return (result, error);
     }
     internal static TargetState Decode(Func<ulong, int, byte[]> read, ulong image, TargetMemoryLayout? layout = null, bool includeTarget = true)
     {

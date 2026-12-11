@@ -13,6 +13,18 @@ internal static partial class AppInputSessionTests
             => AppInputSession.KnownRosterCandidates(setup, saved ?? [], [primary], [primary], scan, previous);
         check(Eligible(known, [candidate], []).Length == 0 && Eligible(known, [candidate], [candidate]).Single() == candidate,
             "Cold-start discovery requires two stable observations before enrolling an already known character.");
+        var patchedClient = candidate with { BuildSha256 = new string('a', 64) };
+        check(Eligible(known, [primary, patchedClient], [primary, patchedClient]).SingleOrDefault() == patchedClient,
+            "A known character on a newly validated Live build can join clients still running the earlier build.");
+        check(Eligible(known, [patchedClient], [candidate]).Length == 0
+            && Eligible(known, [candidate], [patchedClient]).Length == 0,
+            "A build change between discovery observations restarts the stability requirement.");
+        check(!Identity.SameCharacterSession(candidate, patchedClient),
+            "Allowing a new validated build does not weaken verification of an already bound game session.");
+        var unsupported = Identity.DiscoverInput([candidate.ProcessId], _ => throw new InvalidDataException("Unsupported code layout"));
+        check(unsupported.Clients.Length == 0 && unsupported.Errors.Length == 1
+            && Eligible(known, unsupported.Clients, [patchedClient]).Length == 0,
+            "A build rejected by production discovery never becomes a reconnect candidate.");
         check(Eligible(live, [candidate], [candidate]).Length == 0,
             "An unrelated newly discovered character is never added to the input roster.");
         check(Eligible(live with { AutoConnectCharacterNames = ["Known"] }, [candidate], [candidate]).Length == 1,
@@ -21,10 +33,12 @@ internal static partial class AppInputSessionTests
             && Eligible(known with { ExcludedCharacterNames = ["Known"] }, [candidate with { ProcessId = 457 }], [candidate with { ProcessId = 457 }]).Length == 0,
             "Explicit character exclusions remain effective across process restarts and casing differences.");
         foreach (var invalid in new[] { candidate with { UserAssigned = true }, candidate with { BuildSha256 = "other" },
+            candidate with { BuildSha256 = "" }, candidate with { BuildSha256 = new string('a', 63) },
+            candidate with { BuildSha256 = new string('g', 64) },
             candidate with { ClientChannel = "Beta" }, candidate with { Character = new("Known", 0, 130) },
             candidate with { Character = new("Known", 10, 0) }, candidate with { Window = 0 } })
             check(Eligible(known, [invalid], [invalid]).Length == 0,
-                "Automatic roster policy rejects manual, foreign-build/channel, and incomplete identities.");
+                "Automatic roster policy rejects manual identities, invalid build hashes, other channels, and incomplete identities.");
         check(Eligible(known, [candidate, candidate with { ProcessId = 457 }], [candidate]).Length == 0
             && Eligible(known, [candidate], [candidate, candidate with { ProcessId = 457 }]).Length == 0,
             "Duplicate character names in either observation defer automatic enrollment.");
@@ -45,7 +59,8 @@ internal static partial class AppInputSessionTests
             string path = Path.Combine(directory, "known-roster-team.json");
             TeamEditing.Save(path, cold.Team, []);
             FloatingWorkspace? active = null;
-            void Configure(FloatingWorkspace workspace) { configure(workspace); active = workspace; }
+            int workspacesCreated = 0;
+            void Configure(FloatingWorkspace workspace) { configure(workspace); active = workspace; workspacesCreated++; }
             async Task Until(Func<bool> condition)
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
@@ -61,14 +76,24 @@ internal static partial class AppInputSessionTests
                 session.RecoveryPollInterval = TimeSpan.FromMilliseconds(50);
             }
             var original = await AppInputSession.Start(cold, hiddenButtons, path, Path.Combine(directory, "known-before.jsonl"), preferences, Configure);
-            Inject(original); active!.SetRecoveryBusy(true); original.RequestRosterRefresh();
-            await Until(() => scans >= 2);
-            check(ReferenceEquals(AppInputSession.Current, original) && original.ConnectedIdentities.Length == 1
-                && !AppInputSession.HasPendingReconnect && !AppInputSession.IsRecovering,
-                "Healthy roster monitoring does not interrupt a busy click or mark the host as reconnecting.");
-            active.SetRecoveryBusy(false); original.RequestRosterRefresh();
-            await Until(() => AppInputSession.Current is { Ready: true } current && current != original
-                && current.ConnectedIdentities.Length == 2 && !AppInputSession.IsRecovering);
+            Inject(original);
+            int beforeEnrollment = workspacesCreated;
+            using (var action = active!.BeginRecoveryActionFixture())
+            {
+                await Until(() => action.AcceptedCount == 1);
+                original.RequestRosterRefresh();
+                await Until(() => scans >= 2);
+                check(ReferenceEquals(AppInputSession.Current, original) && original.ConnectedIdentities.Length == 1
+                    && !AppInputSession.HasPendingReconnect && !AppInputSession.IsRecovering && action.Pending
+                    && action.CompletedCount == 0 && workspacesCreated == beforeEnrollment,
+                    "Healthy roster monitoring waits for the scheduled native release without replacing the busy host.");
+                action.Release(); original.RequestRosterRefresh();
+                await Until(() => AppInputSession.Current is { Ready: true } current && current != original
+                    && current.ConnectedIdentities.Length == 2 && !AppInputSession.IsRecovering);
+                check(action.AcceptedCount == 1 && action.CompletedCount == 1 && action.CompletedByScheduler
+                    && workspacesCreated == beforeEnrollment + 1,
+                    "One release creates exactly one roster successor without replaying its completed action.");
+            }
             var successor = AppInputSession.Current!;
             check(successor.Ready && active!.RecoverySnapshot().Buttons.Length == 1 && active.RecoverySequenceCount == 0
                 && !AppInputSession.HasPendingReconnect,

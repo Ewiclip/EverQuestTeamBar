@@ -8,7 +8,7 @@ internal sealed record NpcDropObservation(string Key, string List, uint LootId, 
     int ItemId, string ItemName, int? Quantity, ObservedZone? Zone, ObservedZone? ObservationZone, int? Level,
     string Evidence, DateTimeOffset FirstSeenUtc, DateTimeOffset LastSeenUtc)
 {
-    public string ZoneLabel => Zone?.Name ?? "Unknown";
+    public string ZoneLabel => Zone?.Name ?? (Evidence == "direct-loot-entry-source-record" ? ObservationZone?.Name : null) ?? "Unknown";
     public string LevelLabel => Level?.ToString() ?? "Unknown";
     public string QuantityLabel => Quantity?.ToString() ?? "Unknown";
     public string LastSeen => LastSeenUtc.ToLocalTime().ToString("HH:mm:ss");
@@ -26,8 +26,7 @@ internal sealed partial class DataCollectionHistory
     private readonly Dictionary<string, InspectedObservation> inspections = [];
     private readonly Dictionary<string, NpcDropObservation> drops = [];
     private readonly Dictionary<string, string> activeLootKeys = [];
-    private int zoneEpoch, generation;
-    private int? priorZone;
+    private int generation;
     private (string Channel, string Build, string Character)? source;
     private string? inspectionDecoder, inspectionDetailStatus, lootDecoder;
     internal bool HasInspectionSource => source is not null && inspectionDecoder is not null;
@@ -53,15 +52,16 @@ internal sealed partial class DataCollectionHistory
         AcceptSource(capture.ClientChannel, capture.BuildSha256, capture.CharacterName, capture.Decoder, lootDecoder);
         lootDecoder = capture.Decoder;
         var observationZone = capture.Context?.ObservationZone;
-        if (observationZone is not null && priorZone != observationZone.Id)
-        { zoneEpoch++; activeLootKeys.Clear(); priorZone = observationZone.Id; }
         var present = new HashSet<string>();
         foreach (var item in capture.Items)
         {
             LootSource?[] sources = item.Sources.Length == 0 ? new LootSource?[] { null } : item.Sources;
             foreach (var source in sources)
             {
-                string identity = $"{zoneEpoch}:{item.List}:{item.LootId}:{source?.CorpseId}:{item.ItemId}";
+                // Advanced Loot can retain a source while the player zones. Its
+                // presence in another zone is not a new source association.
+                // End continuity only after absence or a changed entry identity.
+                string identity = $"{item.List}:{item.LootId}:{source?.CorpseId}:{item.ItemId}:{source?.Name}";
                 present.Add(identity);
                 if (!activeLootKeys.TryGetValue(identity, out string? key)) activeLootKeys[identity] = key = $"{identity}:{++generation}";
                 var matched = source is null ? null : capture.Context?.Npcs.SingleOrDefault(n => n.CorpseId == source.CorpseId && n.Name.Equals(source.Name, StringComparison.OrdinalIgnoreCase));
@@ -70,14 +70,24 @@ internal sealed partial class DataCollectionHistory
                     item.ItemId, item.Name, source?.StackCount, matched?.Zone, observationZone, matched?.Level,
                     matched is not null ? "direct-loot-source-and-matched-corpse" : source?.Evidence ?? "unknown",
                     capture.ObservedAtUtc, capture.ObservedAtUtc);
-                if (drops.TryGetValue(key, out var old)) next = next with
+                if (drops.TryGetValue(key, out var old))
                 {
-                    FirstSeenUtc = old.FirstSeenUtc,
-                    // The remaining stack may shrink while looting; retain the largest observed quantity, never sum polls.
-                    Quantity = old.Quantity is null ? next.Quantity : next.Quantity is null ? old.Quantity : Math.Max(old.Quantity.Value, next.Quantity.Value),
-                    Zone = next.Zone ?? old.Zone, Level = next.Level ?? old.Level,
-                    Evidence = matched is not null || old.Zone is null ? next.Evidence : old.Evidence
-                };
+                    bool sameZone = old.ObservationZone is null || observationZone is null || old.ObservationZone == observationZone;
+                    next = next with
+                    {
+                        FirstSeenUtc = old.FirstSeenUtc,
+                        // The remaining stack may shrink while looting; retain the largest observed quantity, never sum polls.
+                        Quantity = old.Quantity is null ? next.Quantity : next.Quantity is null ? old.Quantity : Math.Max(old.Quantity.Value, next.Quantity.Value),
+                        // If the first sighting had no zone, a later current-zone
+                        // reading alone cannot prove the entry did not travel.
+                        ObservationZone = old.ObservationZone ?? next.Zone,
+                        // A recycled corpse ID in a different zone must not
+                        // relabel or enrich a continuously retained loot entry.
+                        Zone = sameZone ? next.Zone ?? old.Zone : old.Zone,
+                        Level = sameZone ? next.Level ?? old.Level : old.Level,
+                        Evidence = sameZone && (matched is not null || old.Zone is null) ? next.Evidence : old.Evidence
+                    };
+                }
                 drops[key] = next;
             }
         }

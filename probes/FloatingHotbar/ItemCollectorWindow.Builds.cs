@@ -23,6 +23,8 @@ public partial class ItemCollectorWindow
             (InventoryTab, CollectorCapability.Inventory, "Inventory"), (RecipesTab, CollectorCapability.Recipes, "Recipes"),
             (InspectedTab, CollectorCapability.Inspection, "Inspected items"), (DropsTab, CollectorCapability.AdvancedLoot, "NPC drops"),
             (MerchantsTab, CollectorCapability.Merchants, "Merchants"),
+            (CollectionDepotTab, CollectorCapability.CollectionDepot, "Collection Depot"),
+            (BazaarTab, CollectorCapability.Bazaar, "Bazaar"),
             (TargetTab, CollectorCapability.Target | CollectorCapability.TargetBuffs, "Target spells"),
             (GatheringTab, CollectorCapability.Target, "Foraging / fishing zone context")
         ];
@@ -48,6 +50,8 @@ public partial class ItemCollectorWindow
             : DataTabs.SelectedItem == InspectedTab ? (inspectionCapture?.ClientChannel, inspectionCapture?.BuildSha256)
             : DataTabs.SelectedItem == DropsTab ? (lootCapture?.ClientChannel, lootCapture?.BuildSha256)
             : DataTabs.SelectedItem == MerchantsTab ? (merchantCapture?.ClientChannel, merchantCapture?.BuildSha256)
+            : DataTabs.SelectedItem == CollectionDepotTab ? (depotCapture?.ClientChannel, depotCapture?.BuildSha256)
+            : DataTabs.SelectedItem == BazaarTab ? (bazaarCapture?.ClientChannel, bazaarCapture?.BuildSha256)
             : (current?.ClientChannel, current?.BuildSha256);
         if (source.Channel is null && ClientChoice.SelectedItem is DetectedClient client)
             source = (client.ClientChannel, client.BuildSha256);

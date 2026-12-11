@@ -21,8 +21,10 @@ public partial class SpellOverlayManagerWindow
     private DetectedClient[] ConfiguredInputClients(SpellOverlayDefinition[] configured) => detected
         .Where(c => configured.Any(d => d.Character.Equals(c.Character.Name, StringComparison.OrdinalIgnoreCase)))
         .Concat(SpellDockRules.RecipientsFor(configured, savedDockButtons, detected)).DistinctBy(c => c.ProcessId).ToArray();
-    private string ConfiguredCharacters(SpellOverlayDefinition[] configured) => string.Join("|", configured.Select(d => d.Character.ToUpperInvariant())
-        .Concat(ConfiguredInputClients(configured).Select(c => c.Character.Name.ToUpperInvariant())).Distinct().Order());
+    // Keep the configured roster stable while known characters are offline.
+    // AppInputSession recovery enrolls returning clients once input is idle.
+    private string ConfiguredCharacters(SpellOverlayDefinition[] configured) => string.Join("|",
+        SpellOverlayInputHost.KnownCharacters(configured, savedDockButtons).Select(name => name.ToUpperInvariant()).Order());
     private string HostAttemptKey(SpellOverlayDefinition[] configured) => ConfiguredCharacters(configured) + ":" + string.Join("|",
         ConfiguredInputClients(configured)
             .OrderBy(c => c.ProcessId).Select(c => $"{c.ProcessId}:{c.StartedUtcTicks}:{c.Character.Class}"));
@@ -141,9 +143,8 @@ public partial class SpellOverlayManagerWindow
     private async Task<SpellClickReply?> ConnectSavedClicks(SpellOverlayDefinition[] configured, int epoch)
     {
         if (connectingClicks) return null;
-        var waiting = configured.Select(d => d.Character).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(name => detected.Count(c => c.Character.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) != 1).ToArray();
-        if (waiting.Length > 0) return new(false, "Waiting for exactly one loaded " + string.Join(", ", waiting) + " client");
+        try { SpellOverlayInputHost.LoadedOwners(configured, detected); }
+        catch (InvalidOperationException error) { return new(false, error.Message); }
         string attempt = HostAttemptKey(configured);
         if (lastHostAttempt == attempt && ClickClock() < nextHostRetry)
             return new(false, hostConnectionMessage ?? "Spell input could not connect · Show overlays to retry");

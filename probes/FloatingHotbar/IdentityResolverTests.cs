@@ -17,6 +17,10 @@ internal static class IdentityResolverTests
             "PC fields derive from validated virtual-base metadata rather than the old layout offsets");
         Check(Identity.Decode(memory.Read, Fixture.Image, layout).Character == new CharacterIdentity("Fixture", 10, 130),
             "Resolved layout passes the actual two-name/two-class/player/profile/loading decoder");
+        IdentityResolver.Session.VerifyBinding(resolved, memory.Read, Fixture.Image, layout);
+        Check(true, "Identity-only collection sessions accept the same verified identity binding without target-window evidence");
+        Reject(() => IdentityResolver.Session.VerifyBinding(resolved, memory.Read, Fixture.Image, layout with { PcName = layout.PcName + 8 }),
+            "Identity-only sessions reject a changed binding at capture completion");
 
         var shifted = new Fixture(0x7000, 0x1500, 0x2a00);
         var shiftedResult = IdentityResolver.Resolve(shifted.File);
@@ -47,6 +51,8 @@ internal static class IdentityResolverTests
 
         memory.Bytes(Fixture.Image + sample.Rva, [0]);
         Reject(() => resolved.VerifyLoaded(memory.Read, Fixture.Image), "Running-image instruction mismatch rejects a stale or modified executable");
+        Reject(() => IdentityResolver.Session.VerifyBinding(resolved, memory.Read, Fixture.Image, layout),
+            "Identity-only session completion rechecks loaded code rather than trusting cached file evidence");
         memory = f.Memory(resolved);
         memory.U64(Fixture.Pc + 8, Fixture.Image + f.Fields["PcRoot"]);
         Reject(() => resolved.Bind(memory.Read, Fixture.Image), "Writable image data cannot stand in for virtual-base metadata");

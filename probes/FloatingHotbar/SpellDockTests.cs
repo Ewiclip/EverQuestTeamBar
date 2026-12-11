@@ -99,6 +99,7 @@ internal static class SpellDockTests
             "An offline shared-button recipient is remembered for reconnect without blocking the connected owner.");
         var legacySetup = SpellOverlayInputHost.CreateLiveSetup(new(3, [definition]), buttons, new(clients, []), "fixture-controller");
         check(legacySetup.Identities!.Length == 2, "Legacy bars still enroll their dock button recipients before container migration.");
+        TestPartialRoster(definition, capture, buttons, clients, check);
         var conflicted = WithConflict(buttons);
         var conflictEntry = SpellDockRules.Describe("invis", conflicted, clients);
         check(conflictEntry.Visible && conflictEntry.HasConflict && !conflictEntry.Available && conflictEntry.Hint.Contains("Conflicting selectors")
@@ -135,6 +136,72 @@ internal static class SpellDockTests
         Invalid(definition with { DockGroups = [explicitGroup with { Placements = [new("assist", 1, -1), new("invis", 1, 0)] }] },
             "A negative saved row is rejected.");
         TestDockMoves(definition, check);
+    }
+
+    private static void TestPartialRoster(SpellOverlayDefinition definition, TargetCapture capture, SavedButton[] buttons,
+        DetectedClient[] clients, Action<bool, string> check)
+    {
+        var owner = definition with { DockGroups = [], Spells = [definition.Spells[0] with { ClickKey = "Alt+1" }] };
+        var offlineOwner = owner with { Id = "other-owner", Character = "Runa", PersonaClass = "Shadowknight" };
+        var library = new SpellOverlayLibrary(3, [owner, offlineOwner]);
+        LiveSetup Setup(DetectedClient[] discovered, SpellOverlayLibrary? configured = null, SavedButton[]? saved = null) =>
+            SpellOverlayInputHost.CreateLiveSetup(configured ?? library, saved ?? [], new(discovered, []), "fixture-controller");
+        var partial = Setup([clients[0]]);
+        check(partial.Identities!.Single() == clients[0]
+            && partial.AutoConnectCharacterNames.Order().SequenceEqual(new[] { "Fellwort", "Runa" })
+            && Setup([clients[1]]).Identities!.Single() == clients[1],
+            "A fresh spell sender starts with either loaded owner and remembers the other configured owner.");
+        var late = AppInputSession.KnownRosterCandidates(partial, [], partial.Identities!, partial.Identities!, clients, clients);
+        check(late.SequenceEqual([clients[1]]) && Setup(clients).Identities!.Length == 2,
+            "An owner missing at startup becomes eligible after stable discovery and joins the complete roster.");
+        check(AppInputSession.KnownRosterCandidates(partial, [], partial.Identities!, partial.Identities!, clients, [clients[0]]).Length == 0,
+            "A newly loaded owner still requires two stable observations before joining a partial sender.");
+
+        string Rejected(DetectedClient[] discovered, SpellOverlayLibrary? configured = null, SavedButton[]? saved = null)
+        {
+            try { Setup(discovered, configured, saved); }
+            catch (InvalidOperationException error) { return error.Message; }
+            return "";
+        }
+        check(Rejected([]).StartsWith("Waiting for a loaded spell bar character:", StringComparison.Ordinal),
+            "All-offline spell owners leave the sender waiting without constructing an empty input roster.");
+        check(Rejected([clients[1]], new(3, [definition]), buttons).StartsWith("Waiting for a loaded spell bar character:", StringComparison.Ordinal),
+            "An online dock-only recipient cannot start a spell sender when every owner is offline.");
+        var duplicate = clients[0] with { ProcessId = 303, StartedUtcTicks = 3003, Window = 33, Character = new("fElLwOrT", 2, 130) };
+        check(Rejected([.. clients, duplicate]).Contains("More than one Fellwort client", StringComparison.Ordinal),
+            "Duplicate owner identities remain ambiguous even when their classes differ and another owner is online.");
+        var otherPersona = owner with { Id = "other-persona", PersonaClass = "Cleric" };
+        check(Setup([clients[0]], new(3, [owner, otherPersona, offlineOwner])).Identities!.Length == 1,
+            "Multiple configured personas for one character share its single identified client.");
+
+        var recipientButton = buttons[0].Value with { Rules = [new(new(CharacterId: "runa"), "5")] };
+        SavedButton[] recipientButtons = [buttons[0] with { Value = recipientButton, Bytes = JsonSerializer.SerializeToUtf8Bytes(recipientButton, Program.Json) }];
+        var ownerWithButton = owner with { DockGroups = [Groups()[0] with { ButtonIds = ["invis"] }] };
+        var recipientLibrary = new SpellOverlayLibrary(3, [ownerWithButton, offlineOwner]);
+        var recipientSetup = Setup([clients[0]], recipientLibrary, recipientButtons);
+        var unavailable = SpellDockRules.Describe("invis", recipientButtons, recipientSetup.Identities!);
+        check(!unavailable.Available && unavailable.Recipients == "" && recipientSetup.AutoConnectCharacterNames.Contains("Runa"),
+            "A button for an offline recipient remains unavailable while the loaded owner's spell sender connects.");
+        var request = new SpellClickRequest("dock-tap", OverlayId: owner.Id, ProcessId: clients[0].ProcessId,
+            Started: clients[0].StartedUtcTicks, Class: clients[0].Character.Class, ZoneId: capture.Zone.Id,
+            TargetId: capture.Target!.SpawnId, TargetName: capture.Target.Name, GroupId: "support", ButtonId: "invis",
+            ButtonRevision: unavailable.Revision, Recipients: unavailable.Recipients);
+        bool missingRecipientRejected = false;
+        try { SpellDockRules.Resolve(recipientLibrary, recipientButtons, request, recipientSetup.Identities!, (_, _) => capture); }
+        catch (InputRosterChangedException) { missingRecipientRejected = true; }
+        check(missingRecipientRejected, "A forged click cannot route an unavailable button through the partial sender.");
+
+        var switched = clients[0] with { Character = new("Fellwort", 2, 130) };
+        var switchedSetup = Setup([switched], recipientLibrary, recipientButtons);
+        bool personaRejected = false, targetRead = false;
+        try
+        {
+            SpellDockRules.Resolve(recipientLibrary, recipientButtons, request with { Class = "Cleric" }, switchedSetup.Identities!,
+                (_, _) => { targetRead = true; return capture; });
+        }
+        catch (InputRosterChangedException) { personaRejected = true; }
+        check(switchedSetup.Identities!.Single() == switched && personaRejected && !targetRead,
+            "Partial startup enrolls by character name but a mismatched overlay persona still rejects clicks before reading its target.");
     }
 
     private static void TestDockMoves(SpellOverlayDefinition definition, Action<bool, string> check)

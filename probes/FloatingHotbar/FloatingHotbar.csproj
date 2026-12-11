@@ -61,11 +61,20 @@
     <Compile Include="..\ItemCollectorProbe\TargetBuffDecoder.cs" Link="TargetBuffDecoder.cs" />
     <Compile Include="..\ItemCollectorProbe\CollectionLayoutResolver.cs" Link="CollectionLayoutResolver.cs" />
     <EmbeddedResource Include="..\ItemCollectorProbe\CollectionPatterns.json" LogicalName="TeamBar.CollectionPatterns.json" />
+    <Compile Include="..\ItemCollectorProbe\CollectionDepotDecoder.cs" Link="CollectionDepotDecoder.cs" />
+    <Compile Include="..\ItemCollectorProbe\CollectionDepotLayoutResolver.cs" Link="CollectionDepotLayoutResolver.cs" />
+    <Compile Include="..\ItemCollectorProbe\CollectionDepotDecoderTests.cs" Link="CollectionDepotDecoderTests.cs" Condition="'$(TeamBarReleaseBuild)' != 'true'" />
+    <EmbeddedResource Include="..\ItemCollectorProbe\CollectionDepotPatterns.json" LogicalName="TeamBar.CollectionDepotPatterns.json" />
+    <Compile Include="..\ItemCollectorProbe\BazaarDecoder.cs" Link="BazaarDecoder.cs" />
+    <Compile Include="..\ItemCollectorProbe\BazaarLayoutResolver.cs" Link="BazaarLayoutResolver.cs" />
+    <Compile Include="..\ItemCollectorProbe\BazaarDecoderTests.cs" Link="BazaarDecoderTests.cs" Condition="'$(TeamBarReleaseBuild)' != 'true'" />
+    <EmbeddedResource Include="..\ItemCollectorProbe\BazaarPatterns.json" LogicalName="TeamBar.BazaarPatterns.json" />
     <Compile Include="..\ItemCollectorProbe\TargetLayoutResolver.cs" Link="TargetLayoutResolver.cs" />
     <Compile Include="..\ItemCollectorProbe\TargetBuffDecoderTests.cs" Link="TargetBuffDecoderTests.cs" Condition="'$(TeamBarReleaseBuild)' != 'true'" />
     <EmbeddedResource Include="..\ItemCollectorProbe\TargetPatterns.json" LogicalName="TeamBar.TargetPatterns.json" />
     <Compile Include="..\ItemCollectorProbe\SpellNameCatalog.cs" Link="SpellNameCatalog.cs" />
     <Compile Include="..\ItemCollectorProbe\InstalledSpellDescriptions.cs" Link="InstalledSpellDescriptions.cs" />
+    <Compile Include="..\ItemCollectorProbe\InstalledItemLoreGroups.cs" Link="InstalledItemLoreGroups.cs" />
     <Compile Include="..\ItemCollectorProbe\SurfaceDecoderTests.cs" Link="SurfaceDecoderTests.cs" Condition="'$(TeamBarReleaseBuild)' != 'true'" />
     <Compile Include="..\ItemCollectorProbe\CollectorTests.cs" Link="CollectorTests.cs" Condition="'$(TeamBarReleaseBuild)' != 'true'" />
   </ItemGroup>

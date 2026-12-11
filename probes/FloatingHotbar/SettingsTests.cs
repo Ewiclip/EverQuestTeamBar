@@ -74,6 +74,7 @@ public partial class SetupWindow
             && selected.ManagementName == "Ctrl+Shift+H",
             "Clearing a button name autosaves an empty label while its shortcut still identifies the action in Settings.");
         TestSettingsButtonIcons(directory, check);
+        TestSavedInputRefresh(check);
         NameField.Text = "Assist target"; FlushAutoSave();
         File.AppendAllText(StandaloneButtons.PathFor(profilePath, selected.Id), " ");
         NameField.Text = "Conflicting edit";

@@ -49,7 +49,13 @@ internal static class PipeDisconnectTests
         }))
         {
             await BreakReply(BarSession.Name(profile), "clear-hotkeys", handling, resume, deadline.Token);
-            var status = await BarSession.Request(profile, "status").WaitAsync(deadline.Token);
+            // Recovery is eventual: the server still has to process the broken
+            // reply and resume listening. Retry only a read-only status probe.
+            using var recovery = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+            recovery.CancelAfter(TimeSpan.FromSeconds(5));
+            BarState? status;
+            while ((status = await BarSession.Request(profile, "status").WaitAsync(recovery.Token)) is null)
+                await Task.Delay(100, recovery.Token);
             check(status is { Ready: true } && status.ProcessId == Environment.ProcessId,
                 "bar control pipe recovers after writing to a disconnected peer");
             check(cleared == 1 && closed == 0, "bar recovery neither replays clear nor closes the host");

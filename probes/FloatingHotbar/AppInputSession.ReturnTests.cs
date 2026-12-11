@@ -8,18 +8,21 @@ internal static partial class AppInputSessionTests
     {
         var primary = live.Identities!.Single();
         var missing = primary with { ProcessId = 987654, StartedUtcTicks = 123, Window = 123, Character = new("Returning", 5, 130) };
-        var candidate = missing with { ProcessId = 456, StartedUtcTicks = 789, Window = 456, Character = new("Returning", 2, 130) };
+        var candidate = missing with { ProcessId = 456, StartedUtcTicks = 789, Window = 456, Character = new("Returning", 2, 130),
+            BuildSha256 = new string('a', 64) };
         check(AppInputSession.ReturningClients([missing], [], [candidate], []).Length == 0,
             "One discovery observation cannot reconnect a new process.");
         check(AppInputSession.ReturningClients([missing], [], [candidate], [candidate]).Single() == candidate,
-            "Two matching observations allow the selected character's new process and changed persona.");
+            "Two matching observations allow the selected character's new process, validated Live build, and changed persona.");
+        check(AppInputSession.ReturningClients([missing], [], [candidate], [candidate with { BuildSha256 = missing.BuildSha256 }]).Length == 0,
+            "A returning process must retain the same validated build across both discovery observations.");
         check(AppInputSession.ReturningClients([missing], [], [candidate, missing], [candidate]).Length == 0
             && AppInputSession.ReturningClients([missing], [], [candidate], [candidate, missing]).Length == 0,
             "Ambiguous names in either observation defer reconnection.");
         foreach (var wrong in new[] { candidate with { Character = new("Unselected", 2, 130) }, candidate with { UserAssigned = true },
             candidate with { ClientChannel = "Beta" }, candidate with { BuildSha256 = "different" }, candidate with { Character = new("Returning", 2, 0) } })
             check(AppInputSession.ReturningClients([missing], [], [wrong], [wrong]).Length == 0,
-                "Reconnection excludes unselected names, manual identity substitutions, other builds/channels, and incomplete identities.");
+                "Reconnection excludes unselected names, manual identity substitutions, invalid build hashes, other channels, and incomplete identities.");
         check(AppInputSession.ReturningClients([missing with { UserAssigned = true }], [], [candidate], [candidate]).Length == 0,
             "A manually assigned character cannot silently become an automatically identified process.");
         check(AppInputSession.ReturningClients([missing], [candidate], [candidate], [candidate]).Length == 0,
@@ -37,7 +40,8 @@ internal static partial class AppInputSessionTests
             string path = Path.Combine(directory, "returning-team.json");
             TeamEditing.Save(path, team, []);
             FloatingWorkspace? active = null;
-            void ConfigureReturn(FloatingWorkspace workspace) { configure(workspace); active = workspace; }
+            int workspacesCreated = 0;
+            void ConfigureReturn(FloatingWorkspace workspace) { configure(workspace); active = workspace; workspacesCreated++; }
             async Task Until(Func<bool> condition)
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
@@ -61,16 +65,26 @@ internal static partial class AppInputSessionTests
             var survivor = AppInputSession.Current!;
             check(AppInputSession.HasPendingReconnect && active!.RecoverySnapshot().Setup.Clients.Length == 1,
                 "Healthy survivors remain connected while the app watches for missing selected characters.");
-            active!.SetRecoveryBusy(true);
-            int previousScans = scans; discovery = [newClient];
-            await Until(() => scans >= previousScans + 3);
-            check(ReferenceEquals(AppInputSession.Current, survivor), "A returning character cannot interrupt an active click.");
-            active.SetRecoveryBusy(false);
-            await Until(() => !AppInputSession.HasPendingReconnect);
+            int beforeReturn = workspacesCreated;
+            using (var action = active!.BeginRecoveryActionFixture())
+            {
+                await Until(() => action.AcceptedCount == 1);
+                int previousScans = scans; discovery = [newClient];
+                await Until(() => scans >= previousScans + 3);
+                check(ReferenceEquals(AppInputSession.Current, survivor) && action.Pending && action.CompletedCount == 0
+                    && workspacesCreated == beforeReturn, "A returning character cannot interrupt a scheduled action awaiting native release.");
+                action.Release();
+                await Until(() => !AppInputSession.HasPendingReconnect);
+                check(action.AcceptedCount == 1 && action.CompletedCount == 1 && action.CompletedByScheduler
+                    && workspacesCreated == beforeReturn + 1,
+                    "Exactly one native completion permits exactly one automatic successor without replaying the held action.");
+            }
             var returned = active.RecoverySnapshot();
             check(AppInputSession.Current is { Ready: true } && returned.Setup.Identities!.Any(c => Identity.Same(c, newClient))
                 && returned.Setup.Clients.Length == 2 && returned.Buttons.Length == buttons.Length && active.RecoverySequenceCount == 0,
-                "A restarted character reconnects automatically with its current persona, saved buttons, and no replayed keys.");
+                "A restarted character on a newly validated Live build reconnects alongside its older-build peer with current persona, saved buttons, and no replayed keys.");
+            check(returned.Setup.Identities!.Select(c => c.BuildSha256).Distinct().Count() == 2,
+                "Mixed-build recovery preserves each client's independently verified image identity.");
             original.CloseIfOwned(); survivor.CloseIfOwned();
             check(AppInputSession.Current is null && !AppInputSession.HasPendingReconnect,
                 "The original manager owner closes its automatically reconnected runtime without leaving a watch.");
@@ -119,5 +133,53 @@ internal static partial class AppInputSessionTests
 
 internal sealed partial class FloatingWorkspace
 {
-    internal void SetRecoveryBusy(bool value) { busy = value; pendingSince = TapClock(); }
+    // These commands exist only in BarUiTestController. The real scheduler,
+    // pending native batch and production completion handler remain in use.
+    internal RecoveryActionFixture BeginRecoveryActionFixture() => new(this);
+    internal sealed class RecoveryActionFixture : IDisposable
+    {
+        private readonly FloatingWorkspace workspace;
+        private readonly Backend controller;
+        private readonly long id;
+        private int accepted, completed;
+        private bool released;
+        internal int AcceptedCount => Volatile.Read(ref accepted);
+        internal int CompletedCount => Volatile.Read(ref completed);
+        internal bool Pending => workspace.busy && workspace.tapInFlight && workspace.remainingTaps.InFlight
+            && workspace.sequence == id && !workspace.CanReconnect;
+        internal bool CompletedByScheduler => !workspace.Failed && !workspace.busy && !workspace.tapInFlight
+            && workspace.sequence == id;
+        internal RecoveryActionFixture(FloatingWorkspace workspace)
+        {
+            if (!workspace.CanReconnect || workspace.backend is null
+                || Path.GetFileName(workspace.live.Controller) != "BarUiTestController.exe")
+                throw new InvalidOperationException("The held-action fixture requires an idle input-free test controller.");
+            this.workspace = workspace; controller = workspace.backend; id = workspace.sequence + 1;
+            controller.Message += Observe;
+            try
+            {
+                controller.Send("hold-completions");
+                var client = workspace.current[0];
+                workspace.busy = true;
+                workspace.BeginTapSequence([new(client.ProcessId, "recovery-fixture", "Fixture action", "1", InputKeys.Scan("1"))]);
+                if (!Pending) throw new InvalidOperationException("The fixture action did not enter the scheduler's pending native state.");
+            }
+            catch { Dispose(); throw; }
+        }
+        private void Observe(System.Text.Json.JsonElement data)
+        {
+            // Count every tap reply during the hold, including an unexpected
+            // second ID, so a duplicate or replay cannot hide behind filtering.
+            if (!data.TryGetProperty("id", out _)) return;
+            if (data.GetProperty("type").GetString() == "accepted") Interlocked.Increment(ref accepted);
+            if (data.GetProperty("type").GetString() == "complete") Interlocked.Increment(ref completed);
+        }
+        internal void Release()
+        {
+            if (released) return;
+            released = true;
+            if (!workspace.IsDisposed && !workspace.Disposing) controller.Send("release-completions");
+        }
+        public void Dispose() { try { Release(); } finally { controller.Message -= Observe; } }
+    }
 }

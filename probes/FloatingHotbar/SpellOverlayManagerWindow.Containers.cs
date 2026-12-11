@@ -118,11 +118,6 @@ public partial class SpellOverlayManagerWindow
         if(index<0 || next<0 || next>=ids.Length) return; (ids[index],ids[next])=(ids[next],ids[index]); ChangeContainer(c with { BarIds=ids },true); }
     private void RemoveBarReferences(string id)
     { foreach(var c in containers.Where(c=>c.BarIds.Contains(id)).ToArray()) ChangeContainer(c with { BarIds=c.BarIds.Where(b=>b!=id).ToArray() }); }
-    private void OpenContainerPicker(string barId)
-    {
-        var container=containers.FirstOrDefault(c=>c.BarIds.Contains(barId)); if(container is null) return;
-        ReopenSettings(); selectedContainerId=container.Id; loadingContainers=true; containerList.SelectedItem=container; loadingContainers=false; ShowContainerEditor(true);
-    }
     private SpellOverlayDefinition SaveContainerPlacement(SpellOverlayDefinition original, SpellOverlayLayoutChange change)
     {
         if(!FlushAutoSave()) throw new IOException("Finish saving container settings first.");

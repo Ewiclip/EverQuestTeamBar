@@ -17,6 +17,11 @@ internal static class CollectionResolverTests
         Check(resolved.Capabilities == all, "Every collection surface resolves: " + string.Join("; ", resolved.Errors.Values));
         var definitions = CollectionLayoutResolver.Patterns.Groups.Values.SelectMany(d => d).ToDictionary(d => d.Id);
         var evidence = resolved.Surfaces.Values.SelectMany(s => s.Evidence).DistinctBy(e => e.Id).ToDictionary(e => e.Id);
+        var inventorySurface = resolved.Require(CollectorCapability.Inventory);
+        Check(inventorySurface.Definition.ReadExtended && resolved.Require(CollectorCapability.Inspection).Definition.ReadExtended,
+            "Full definition-schema evidence enables extended inventory and inspected item properties");
+        Reject(() => _ = (inventorySurface with { Evidence = inventorySurface.Evidence.Where(e => e.Id != "item-definition-schema").ToArray() }).Definition,
+            "An item surface without the complete definition schema cannot enable extended details");
         int Raw(uint rva) { var s = image.Sections.Single(s => rva >= s.Rva && rva - s.Rva < s.RawSize); return s.Raw + (int)(rva - s.Rva); }
         uint Rva(int raw) { var s = image.Sections.Single(s => raw >= s.Raw && raw - s.Raw < s.RawSize); return s.Rva + (uint)(raw - s.Raw); }
         byte[] Copy() => (byte[])image.Image.Clone();
@@ -62,12 +67,48 @@ internal static class CollectionResolverTests
         var client = new DetectedClient(1, 2, 3, 0, new("Fixture", 10, 130), BuildSha256: unknown.Hash) { ExecutablePath = executable };
         Check((CollectorBuild.ForClient(client).Capabilities & all) == all,
             "An unknown executable in a custom folder reaches the application's collection capability registry");
+        CollectorBuild RegistryFor(byte[] bytes, string name)
+        {
+            string location = Directory.CreateDirectory(Path.Combine(folder, name)).FullName;
+            string file = Path.Combine(location, "eqgame.exe");
+            File.WriteAllBytes(file, bytes);
+            File.WriteAllText(Path.Combine(location, "LaunchPad.ini"), "[Settings]\nid=eq\nappName=EverQuest\n");
+            return CollectorBuild.ForClient(client with { ExecutablePath = file,
+                BuildSha256 = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant() });
+        }
+        changed = Copy();
+        var targetEvidence = TargetLayoutResolver.Resolve(image).Evidence.Single(e => e.Id == "target-selection");
+        changed[Raw(targetEvidence.Rva)] ^= 1;
+        var independent = RegistryFor(changed, "unsupported-target");
+        var independentSurfaces = CollectorCapability.Inventory | CollectorCapability.Inspection | CollectorCapability.Recipes;
+        try { _ = CollectionDepotLayoutResolver.ForImage(image); independentSurfaces |= CollectorCapability.CollectionDepot; }
+        catch (InvalidDataException) { }
+        try { _ = BazaarLayoutResolver.ForImage(image); independentSurfaces |= CollectorCapability.Bazaar; }
+        catch (InvalidDataException) { }
+        Check(independent.Capabilities == (CollectorCapability.Identity | independentSurfaces),
+            "Broken target evidence preserves independently validated inventory, inspection, recipes, depot and bazaar while blocking target-dependent merchant and loot capture");
+        Check(independent.DiscoveryErrors.ContainsKey(CollectorCapability.Target)
+            && independent.DiscoveryErrors.ContainsKey(CollectorCapability.Merchants)
+            && independent.DiscoveryErrors.ContainsKey(CollectorCapability.AdvancedLoot),
+            "Unavailable target-dependent surfaces retain an explicit discovery reason");
+        changed = Copy(); changed[Raw(image.Evidence[0].Rva)] ^= 1;
+        Reject(() => RegistryFor(changed, "unsupported-identity"),
+            "Independent collection capabilities cannot bypass missing identity evidence");
         foreach (var (group, patterns) in CollectionLayoutResolver.Patterns.Groups)
             foreach (var d in patterns)
             {
                 changed = Copy(); changed[Raw(evidence[d.Id].Rva)] ^= 1;
                 OnlyReject(changed, Affected(group), "Missing " + d.Id + " disables only its dependent readers");
             }
+        foreach (int member in new[] { 0xcc, 0xf0, 0x160, 0x174, 0x17c, 0x180, 0x560, 0x5ac })
+        {
+            byte[] write = [0x89, 0x8f, .. BitConverter.GetBytes(member)];
+            var schema = evidence["item-definition-schema"];
+            int within = schema.Bytes.AsSpan().IndexOf(write);
+            Check(within >= 0, $"Definition schema covers extended member +{member:x}");
+            changed = Copy(); changed[Raw(schema.Rva) + within + 2] ^= 1;
+            OnlyReject(changed, Affected("item"), $"A moved extended member +{member:x} cannot enter captured properties");
+        }
         changed = Copy(); Field(changed, "recipe-registration", "RootAgain", resolved.Require(CollectorCapability.Recipes).Fields["Root"] + 8);
         OnlyReject(changed, CollectorCapability.Recipes, "Independent recipe-root disagreement is rejected");
         changed = Copy(); Field(changed, "merchant-registration", "WindowConstructor", resolved.Require(CollectorCapability.Merchants).Fields["WindowConstructor"] + 16);

@@ -1,5 +1,8 @@
 namespace TeamBar;
 
+internal sealed class GameViewPictureUnavailableException(string message, Exception inner)
+    : InvalidOperationException(message, inner);
+
 internal sealed class GameViewTile : Form
 {
     private enum PreviewAction { None, Promote, ClickGame, EndLayout }
@@ -19,14 +22,33 @@ internal sealed class GameViewTile : Form
     private PreviewAction pendingAction;
     private Rectangle clickTolerance;
     private bool ending;
+    private long? pictureUnavailableAt;
+    internal const int PictureRetryMilliseconds = 2000;
     internal nint Source { get; }
 #if !TEAMBAR_PUBLIC_RELEASE
     internal string? ThumbnailDiagnostics { get; private set; }
+    internal Func<nint, Size>? ThumbnailSizeForTest;
+    internal Func<long>? PictureClockForTest;
 #endif
+    internal bool WaitingForPicture => pictureUnavailableAt.HasValue;
+    private Size ThumbnailSize()
+    {
+#if !TEAMBAR_PUBLIC_RELEASE
+        if (ThumbnailSizeForTest is { } read) return read(thumbnail);
+#endif
+        return GameViewWindows.ThumbnailSize(thumbnail);
+    }
+    private long PictureClock()
+    {
+#if !TEAMBAR_PUBLIC_RELEASE
+        if (PictureClockForTest is { } read) return read();
+#endif
+        return Environment.TickCount64;
+    }
     internal bool TryGetDisplayedClient(out Rectangle visible)
     {
         visible = Rectangle.Empty;
-        if (ending || displayedClient.Width <= 0 || displayedClient.Height <= 0 || !GameViewWindows.SameOwner(Source, pid)
+        if (ending || WaitingForPicture || displayedClient.Width <= 0 || displayedClient.Height <= 0 || !GameViewWindows.SameOwner(Source, pid)
             || GameViewWindows.Minimized(Source) || !GameViewWindows.SourceLinkAlive(thumbnail)) return false;
         visible = RectangleToScreen(displayedClient);
         return true;
@@ -75,14 +97,24 @@ internal sealed class GameViewTile : Form
         var visibleFrame = GameViewPlacements.VisibleFrame(Source, frame, out var paintedFrame);
         var client = GameViewPlacements.ClientBounds(Source, pid);
         var destination = ClientRectangle;
-        var surface = GameViewWindows.ThumbnailSize(thumbnail);
+        var surface = ThumbnailSize();
+        // Native geometry remains a hard requirement. Only DWM's bitmap can
+        // lag behind an otherwise valid window during a compositor refresh.
+        if (client.Width <= 0 || client.Height <= 0 || !frame.Contains(client))
+            throw new InvalidOperationException("The game window changed while its live preview was measured.");
+        Rectangle MeasureBitmap(Func<Rectangle> measure)
+        {
+            try { return measure(); }
+            catch (InvalidOperationException error)
+            { throw new GameViewPictureUnavailableException("The live preview is waiting for the game's picture to settle. " + error.Message, error); }
+        }
         Rectangle? sourceCrop = null;
         Rectangle clientDestination;
         if (visibleFrame == client && frame != client)
         {
             // A clipped window can still supply its entire framed bitmap to DWM.
             // Crop in source pixels before scaling so each slot edge is a game pixel.
-            sourceCrop = GameViewWindows.ClientThumbnailCrop(surface, frame, client);
+            sourceCrop = MeasureBitmap(() => GameViewWindows.ClientThumbnailCrop(surface, frame, client));
             clientDestination = destination;
         }
         else if (useSlotResolution && frame == client && client == RectangleToScreen(destination))
@@ -91,7 +123,7 @@ internal sealed class GameViewTile : Form
         }
         else
         {
-            var bitmap = GameViewWindows.ThumbnailBounds(surface, frame, paintedFrame, visibleFrame, client);
+            var bitmap = MeasureBitmap(() => GameViewWindows.ThumbnailBounds(surface, frame, paintedFrame, visibleFrame, client));
             // Native selectors align with the actual game. Scaled previews fill the slot with
             // the painted frame even when the bitmap includes transparent resize handles.
             var painted = bitmap.Contains(visibleFrame) && visibleFrame.Contains(client) ? visibleFrame : bitmap;
@@ -121,9 +153,25 @@ internal sealed class GameViewTile : Form
 #endif
     }
 
-    internal void RefreshSource()
+    internal bool RefreshSource()
     {
-        if (!MatchesSourceGeometry()) SetPicture();
+        try
+        {
+            if (!MatchesCurrentGeometry()) SetPicture();
+            pictureUnavailableAt = null;
+            return true;
+        }
+        catch (GameViewPictureUnavailableException error)
+        {
+            // Keep the last valid picture and its registration while DWM catches
+            // up. Never project input through its old coordinates during this gap.
+            long now = PictureClock();
+            pictureUnavailableAt ??= now;
+            ClearPress();
+            if (now - pictureUnavailableAt.Value >= PictureRetryMilliseconds)
+                throw new InvalidOperationException("The game's live preview remained unavailable for two seconds. " + error.Message, error);
+            return false;
+        }
     }
 
     private static Rectangle Map(Rectangle rect, Rectangle from, Rectangle to)
@@ -143,7 +191,8 @@ internal sealed class GameViewTile : Form
             to.Bottom - Inset(from.Bottom - rect.Bottom, from.Height, to.Height));
     }
 
-    internal bool MatchesSourceGeometry() => GameViewWindows.ThumbnailSize(thumbnail) == sourceSurface &&
+    internal bool MatchesSourceGeometry() => !WaitingForPicture && MatchesCurrentGeometry();
+    private bool MatchesCurrentGeometry() => ThumbnailSize() == sourceSurface &&
         GameViewPlacements.ClientBounds(Source, pid) == sourceClient && GameViewPlacements.Bounds(Source) == sourceFrame &&
         GameViewPlacements.VisibleFrame(Source, sourceFrame, out var paintedFrame) == sourceVisibleFrame &&
         paintedFrame == sourcePaintedFrame;

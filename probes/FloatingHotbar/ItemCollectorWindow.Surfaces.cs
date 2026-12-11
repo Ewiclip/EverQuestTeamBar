@@ -56,17 +56,26 @@ public partial class ItemCollectorWindow
         DropDetails.Text = drop is null ? "Loot entries appear here as the selected character receives them."
             : $"Item {drop.ItemId} · {drop.SourceLabel} · Entry {drop.LootId}\nFirst seen {drop.FirstSeenUtc.ToLocalTime():g} · Last seen {drop.LastSeenUtc.ToLocalTime():HH:mm:ss}\n"
                 + (drop.Zone is not null ? "Zone and level matched by corpse ID, source name and corpse type."
-                    : $"Zone and level unconfirmed. Observed while in {drop.ObservationZone?.Name ?? "an unknown zone"}; that alone does not prove where the drop originated.");
+                    : drop.ObservationZone is not null && drop.Evidence == "direct-loot-entry-source-record"
+                        ? $"Direct loot source, first observed in {drop.ObservationZone.Name}. Corpse level unavailable; the source association can be shared when Drops is enabled."
+                        : "Source zone and level unavailable. This entry cannot be shared.");
     }
     private void InspectionFilter_Changed(object sender, System.Windows.RoutedEventArgs e) => FilterInspections();
     private void Inspection_Changed(object sender, C.SelectionChangedEventArgs e) => ShowInspection(InspectionList.SelectedItem as InspectedObservation);
     private void DropFilter_Changed(object sender, System.Windows.RoutedEventArgs e) => FilterDrops();
     private void Drop_Changed(object sender, C.SelectionChangedEventArgs e) => ShowDrop(DropList.SelectedItem as NpcDropObservation);
-    private void Tab_Changed(object sender, C.SelectionChangedEventArgs e)
-    { if (initialized && ReferenceEquals(e.Source, DataTabs)) UpdateSummary(); }
+    private async void Tab_Changed(object sender, C.SelectionChangedEventArgs e)
+    {
+        if (!initialized || !ReferenceEquals(e.Source, DataTabs)) return;
+        if (DataTabs.SelectedItem != BazaarTab) ResetBazaar();
+        UpdateSummary();
+        if (DataTabs.SelectedItem == BazaarTab && runtimeInitialized && !review) await ReadNow();
+    }
 
     private object? SelectedSnapshot()
     {
+        if (DataTabs.SelectedItem == BazaarTab) return null;
+        if (DataTabs.SelectedItem == CollectionDepotTab) return TryDepotExport(out var depot, out _) ? depot : null;
         if (DataTabs.SelectedItem == GatheringTab) return gatheringSnapshot;
         if (DataTabs.SelectedItem == MerchantsTab) return merchantCapture is null || !history.HasMerchantSource ? null : history.MerchantSnapshot(merchantCapture.CharacterName);
         if (DataTabs.SelectedItem == TargetTab) return targetError is null && targetCapture is not null ? MyTargetSpells.Export(targetCapture) : null;
@@ -78,8 +87,27 @@ public partial class ItemCollectorWindow
     private void UpdateSummary()
     {
         if (!initialized) return;
-        string? error; DateTimeOffset? time; string? character;
-        if (DataTabs.SelectedItem == GatheringTab)
+        UpdateDepotLayout();
+        UpdateBazaar();
+        string? error; DateTimeOffset? time; string? character; bool depotReady = false;
+        if (DataTabs.SelectedItem == BazaarTab)
+        {
+            error = bazaarError; time = bazaarCapture?.ObservedAtUtc; character = bazaarCapture?.CharacterName;
+            ComparisonHint.Text = "For sale is the trader's quantity. In depot is your current stock; — means it could not be verified. Prices are per item.";
+        }
+        else if (DataTabs.SelectedItem == CollectionDepotTab)
+        {
+            error = depotError; time = depotCapture?.ObservedAtUtc; character = depotCapture?.CharacterName;
+            bool complete = depotCapture is { IsOpen: true, Complete: true };
+            Counts.Text = complete ? $"{depotCapture!.Items.Length:N0} distinct depot items · {depotCapture.Items.Sum(item => (long)item.Quantity):N0} total quantity"
+                : "Waiting for the complete Collection Depot…";
+            ComparisonHint.Text = complete ? "Complete depot stock. Search filters this view; export includes every item and quantity."
+                : depotCapture?.IsOpen == true ? "Wait for the depot's items to finish loading in EverQuest." : "Open Collection Depot in EverQuest.";
+            depotReady = TryDepotExport(out _, out string depotState);
+            DepotExportState.Text = depotState;
+            DepotExportState.SetResourceReference(C.TextBlock.ForegroundProperty, depotReady ? "Success" : "Muted");
+        }
+        else if (DataTabs.SelectedItem == GatheringTab)
         {
             error = null; time = gathering.Count == 0 ? null : gathering.Values.Max(row => row.SeenAtUtc); character = (ClientChoice.SelectedItem as DetectedClient)?.Character.Name;
             Counts.Text = $"{gathering.Count:N0} observed item / zone / gathering associations";
@@ -135,10 +163,12 @@ public partial class ItemCollectorWindow
         if (source.Length > 0) SourceState.Text = source + " · " + SourceState.Text;
         if (review) Status($"SAVED SNAPSHOT · {character} · {latest}");
         else if (paused) Status($"Paused · {character ?? (ClientChoice.SelectedItem as DetectedClient)?.Character.Name ?? "Select a character"} · Showing the last reading");
+        else if (waitingForClient is not null) Status(waitingForClient);
         else if (error is not null) Status("Reading unavailable for this tab; retained data may be stale. " + error, true);
         else Status((time is null ? "Waiting" : "Reading") + $" · {character ?? (ClientChoice.SelectedItem as DetectedClient)?.Character.Name ?? "Select a character"}"
             + (source.Length == 0 ? "" : " · " + source) + " · Read only");
         BaselineControl.IsEnabled = DataTabs.SelectedItem == InventoryTab && current is not null && itemError is null;
-        ExportControl.IsEnabled = SelectedSnapshot() is not null;
+        ExportControl.Content = DataTabs.SelectedItem == CollectionDepotTab ? "Export depot" : "Save snapshot";
+        ExportControl.IsEnabled = DataTabs.SelectedItem == CollectionDepotTab ? depotReady : SelectedSnapshot() is not null;
     }
 }

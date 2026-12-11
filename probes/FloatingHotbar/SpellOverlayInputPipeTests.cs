@@ -84,22 +84,53 @@ internal static class SpellOverlayInputPipeTests
         check(staleRoster is { Ok: false, RefreshCharactersRequired: true, ReconnectRequired: false } && staleRoster.Session == session
             && handled == beforeRoster + 1, "typed roster-refresh rejection crosses the authenticated pipe exactly once without action retry");
 
+        async Task AbandonAndObserveReset(Func<Task> abandon, string stage)
+        {
+            long expectedConnection = endpoint.FixtureConnectionCount + 1;
+            var reset = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var listening = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            endpoint.ConnectionResetForTest = (connection, reusable) =>
+            {
+                if (connection == expectedConnection) reset.TrySetResult(reusable);
+            };
+            endpoint.ConnectionListeningForTest = connection =>
+            {
+                if (connection == expectedConnection + 1) listening.TrySetResult();
+            };
+            try
+            {
+                await abandon();
+                check(await reset.Task.WaitAsync(deadline.Token), "abandoned spell connection reaches a reusable server reset: " + stage);
+                await listening.Task.WaitAsync(deadline.Token);
+                check(true, "spell pipe resumes listening after the abandoned connection: " + stage);
+            }
+            finally { endpoint.ConnectionResetForTest = null; endpoint.ConnectionListeningForTest = null; }
+        }
+
         // A peer can vanish during a request or before acknowledging its reply.
         // Both paths leave a .NET pipe Broken (IsConnected == false), not reusable.
+        // Disposing that peer does not guarantee the server already observed EOF.
+        // Await its actual reset and next listen after the existing failure delay.
+        // On a single-worker pool ConnectAsync can otherwise occupy the worker
+        // until its 300 ms timeout while the server's delay continuation waits.
+        // That scheduling limit is not a permanently broken listener.
         foreach (bool afterReply in new[] { false, true })
         {
             int before = handled;
-            await PipeDisconnectTests.Abandon(name, JsonSerializer.Serialize(new SpellClickRequest("status")), afterReply, deadline.Token);
+            await AbandonAndObserveReset(() => PipeDisconnectTests.Abandon(name, JsonSerializer.Serialize(new SpellClickRequest("status")),
+                afterReply, deadline.Token), afterReply ? "before acknowledgment" : "mid-request");
             var reply = await SpellOverlayInputPipe.RequestNamed(new("status"), name).WaitAsync(deadline.Token);
             check(reply is { Ok: true } && reply.Session == session,
-                "spell pipe recovers after peer closes " + (afterReply ? "before acknowledgment" : "mid-request"));
+                "spell pipe recovers after peer closes " + (afterReply ? "before acknowledgment" : "mid-request")
+                + (reply is null ? " (connection timed out)" : ""));
             check(handled == before + (afterReply ? 2 : 1), "abandoned spell request is never replayed");
         }
 
         int beforeBrokenWrite = handled;
         // Force the reply write to happen after the peer is gone, not merely race
         // a successful reply against Dispose. This is the observed Broken state.
-        await PipeDisconnectTests.BreakReply(name, JsonSerializer.Serialize(new SpellClickRequest("disconnect-before-reply")), handling, resumeReply, deadline.Token);
+        await AbandonAndObserveReset(() => PipeDisconnectTests.BreakReply(name,
+            JsonSerializer.Serialize(new SpellClickRequest("disconnect-before-reply")), handling, resumeReply, deadline.Token), "during reply write");
         var recovered = await SpellOverlayInputPipe.RequestNamed(new("status"), name).WaitAsync(deadline.Token);
         check(recovered is { Ok: true } && recovered.Session == session, "spell pipe recovers after writing to a disconnected peer");
         check(handled == beforeBrokenWrite + 2, "failed reply does not replay its handled request");

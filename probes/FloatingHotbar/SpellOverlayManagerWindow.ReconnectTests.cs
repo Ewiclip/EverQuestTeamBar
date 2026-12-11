@@ -18,6 +18,33 @@ public partial class SpellOverlayManagerWindow
             RequestSpellInput = request => { requests.Add(request); return Task.FromResult<SpellClickReply?>(null); };
             StartSpellInputHost = () => { starts++; throw new IOException(timeout); };
             var configured = applied.Where(d => d.HasClickMappings).ToArray();
+            var startupClients = detected;
+            int transitions = 0;
+            AcquireClickTransition = () => { transitions++; return new MemoryStream(); };
+            try
+            {
+                detected = []; ResetHostRetry(); nextClickCheck = DateTime.MinValue;
+                for (int i = 0; i < 4; i++) { await RefreshClickSession(); now = now.AddSeconds(1); }
+                check(starts == 0 && transitions == 0 && lastHostAttempt is null && hostRetryFailures == 0
+                    && !connectingClicks && ClickSessionStatus.Text.StartsWith("Waiting for a loaded spell bar character:", StringComparison.Ordinal),
+                    "all-offline manager polls wait without starting an empty host, taking its transition lock or consuming retry attempts");
+                var owner = startupClients.First(c => configured.Any(d => d.Character.Equals(c.Character.Name, StringComparison.OrdinalIgnoreCase)));
+                detected = [owner, owner with { ProcessId = owner.ProcessId + 1, Character = owner.Character with { ClassId = owner.Character.ClassId == 2 ? 10 : 2 } }];
+                var ambiguous = await ConnectSavedClicks(configured, generation);
+                check(ambiguous is { Ok: false } && ambiguous.Message.Contains("More than one", StringComparison.Ordinal)
+                    && starts == 0 && transitions == 0 && lastHostAttempt is null,
+                    "an ambiguous owner reports duplicate identity instead of an offline wait and cannot start the manager's sender");
+                detected = startupClients;
+                var partial = await ConnectSavedClicks([.. configured, configured[0] with { Id = "offline-owner", Character = "Offline" }], generation);
+                check(starts == 1 && transitions == 1 && hostRetryFailures == 1 && partial is { Ok: false }
+                    && partial.Message.Contains("retrying automatically", StringComparison.Ordinal),
+                    "the manager starts a sender for its available owner even with another configured owner offline");
+            }
+            finally
+            {
+                detected = startupClients; starts = 0; ResetHostRetry();
+                AcquireClickTransition = () => new MemoryStream();
+            }
             ResetHostRetry(); nextClickCheck = DateTime.MinValue;
             await RefreshClickSession();
             check(starts == 1 && hostRetryFailures == 1 && nextHostRetry == now.AddSeconds(5)
@@ -87,6 +114,15 @@ public partial class SpellOverlayManagerWindow
             {
                 detected = SpellDockTests.Clients(); savedDockButtons = SpellDockTests.Buttons();
                 var dockDefinition = configured[0] with { Character = "Fellwort", DockGroups = SpellDockTests.Groups() };
+                string configuredRoster = ConfiguredCharacters([dockDefinition]);
+                var fullRoster = detected;
+                detected = [fullRoster[0]];
+                string partialAttempt = HostAttemptKey([dockDefinition]);
+                check(configuredRoster == ConfiguredCharacters([dockDefinition]),
+                    "offline dock-only recipients remain in the manager's configured ownership roster");
+                detected = fullRoster;
+                check(configuredRoster == ConfiguredCharacters([dockDefinition]) && partialAttempt != HostAttemptKey([dockDefinition]),
+                    "a returning known recipient refreshes failed-start identity without forcing an owned host restart ahead of safe roster recovery");
                 string before = HostAttemptKey([dockDefinition]);
                 detected = detected.Select(c => c.Character.Name == "Runa" ? c with { StartedUtcTicks = c.StartedUtcTicks + 1 } : c).ToArray();
                 check(before != HostAttemptKey([dockDefinition]),

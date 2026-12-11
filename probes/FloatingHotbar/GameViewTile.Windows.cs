@@ -108,7 +108,24 @@ internal static class GameViewWindows
         if (hr < 0) throw new InvalidOperationException($"Windows could not display the live game view (0x{hr:X8}).", Marshal.GetExceptionForHR(hr));
     }
 
-    internal static bool TryFocus(nint h) => Native.GetForegroundWindow() == h || SetForegroundWindow(h);
+    internal static bool TryFocus(nint h)
+    {
+        if (Native.GetForegroundWindow() == h) return true;
+        int error = Marshal.GetLastPInvokeError();
+        var operation = GameViewTrace.Begin(h, "SetForegroundWindow", "Request foreground activation.");
+        try
+        {
+            bool result = SetForegroundWindow(h);
+            error = Marshal.GetLastPInvokeError();
+            operation?.Complete(result, detail: "Foreground activation request returned; actual foreground is verified by the caller.");
+            return result;
+        }
+        finally
+        {
+            try { operation?.Dispose(); }
+            finally { Marshal.SetLastPInvokeError(error); }
+        }
+    }
 
     internal static bool StillOwnsForeground(nint original)
     {

@@ -9,8 +9,14 @@ internal sealed partial class FloatingWorkspace
     {
         pressed = dragged = null; pressedAction = -1; Capture = false;
     }
-    private void CancelPendingInput(string source)
+    private void CancelPendingInput(string source, string? reasonCode = null)
     {
+        if (repeatingActionKey is not null)
+        {
+            lastRepeatCancellationStatus = "Repeat stopped · " + source;
+            Write("repeat_stopped", new { id = sequence, actionKey = repeatingActionKey, reasonCode = reasonCode ?? "cancelled",
+                source, pendingNativeRelease = tapInFlight });
+        }
         repeatingActionKey = null;
         repeatSourceWindow = 0; repeatSourceValid = null;
         bool awaitingTap = tapInFlight;
@@ -23,7 +29,7 @@ internal sealed partial class FloatingWorkspace
         controlPendingSince = ControlClock(); cancelInFlight = true;
         try { backend!.Send("cancel"); }
         catch (InvalidOperationException error) { FailSession("Controller unavailable · " + error.Message); }
-        Write("input_cancelled", new { source }); Invalidate();
+        Write("input_cancelled", new { source, reasonCode }); Invalidate();
     }
     private void ReceiveCancelled()
     {
@@ -33,7 +39,7 @@ internal sealed partial class FloatingWorkspace
         cancelInFlight = false;
         if (busy) userCancelledTap = sequence;
         if (!tapInFlight) busy = pendingSpellTap = false;
-        ClearCapturedClick(); status = BuildEdition.ReadyHint;
+        ClearCapturedClick(); status = lastRepeatCancellationStatus ?? BuildEdition.ReadyHint;
     }
     private bool CheckControlTimeout()
     {

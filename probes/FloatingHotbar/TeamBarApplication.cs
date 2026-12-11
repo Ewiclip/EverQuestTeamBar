@@ -7,6 +7,7 @@ internal sealed partial class TeamBarApplication : IDisposable
     internal static TeamBarApplication? Current { get; private set; }
     private readonly W.Application application;
     private readonly Func<string, string, SetupWindow> createSetup;
+    private readonly Func<ItemCollectorWindow> createCollector;
     private readonly Dictionary<string, SetupWindow> setups = new(StringComparer.OrdinalIgnoreCase);
     private ItemCollectorWindow? collector;
     private readonly F.NotifyIcon tray;
@@ -40,11 +41,13 @@ internal sealed partial class TeamBarApplication : IDisposable
         return InstalledAppData.DefaultProfile();
     }
     private TeamBarApplication(W.Application app, Func<string, string, SetupWindow>? setupFactory = null,
-        IUserSettingsStore? preferences = null, Action<int, string, string, F.ToolTipIcon>? inputBalloon = null)
+        IUserSettingsStore? preferences = null, Action<int, string, string, F.ToolTipIcon>? inputBalloon = null,
+        Func<ItemCollectorWindow>? collectorFactory = null)
     {
         application = app;
         this.preferences = preferences ?? new LocalUserSettingsStore(LocalUserSettingsStore.DefaultPath);
         createSetup = setupFactory ?? ((selectedProfile, selectedController) => new(selectedProfile, selectedController));
+        createCollector = collectorFactory ?? (() => new ItemCollectorWindow());
         menu = new();
         menu.Items.Add("Open Team Bar", null, (_, _) => OpenSafely(() => Open([])));
         menu.Items.Add(layoutMenu);
@@ -107,6 +110,11 @@ internal sealed partial class TeamBarApplication : IDisposable
                     host.tray.ShowBalloonTip(5000, "Team Bar window layout", layoutRecoveryMessage, F.ToolTipIcon.Warning);
                 }
                 app.Dispatcher.BeginInvoke(() => OpenSafely(host.RestoreSpellOverlays));
+                app.Dispatcher.BeginInvoke(async () =>
+                {
+                    try { await host.RestoreDataCollection(); }
+                    catch (Exception error) { ShowError(error); }
+                });
                 app.Run();
             }
             finally
@@ -191,12 +199,28 @@ internal sealed partial class TeamBarApplication : IDisposable
     {
         ShowDefaultSetup();
         if (!DataCollectionAccess.CanCollect) { setups[profile!].OpenMemorySettings(); return; }
+        setups[profile!].ShowDataSettings(EnsureCollector());
+    }
+    private ItemCollectorWindow EnsureCollector()
+    {
         if (collector is null)
         {
-            collector = new();
-            collector.Closed += (_, _) => { collector = null; CheckIdle(); };
+            var created = collector = createCollector();
+            created.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(collector, created)) collector = null;
+                CheckIdle();
+            };
         }
-        setups[profile!].ShowDataSettings(collector);
+        return collector;
+    }
+    private async Task RestoreDataCollection()
+    {
+        if (exiting || disposed || application.Dispatcher.HasShutdownStarted || installerExit?.IsRequested == true
+            || !DataCollectionAccess.CanCollect) return;
+        // Collection is owned by the app, not by whichever settings tab is visible.
+        // Its existing startup gate preserves pause state and one upload session.
+        await EnsureCollector().StartCollection();
     }
     internal async Task MemoryPreferenceChanged(MemoryFeature feature, bool enabled)
     {
@@ -213,6 +237,7 @@ internal sealed partial class TeamBarApplication : IDisposable
             try { await setup.RefreshMemoryPreference(feature); }
             catch (Exception error) { setup.InputRecoveryStatus("Could not refresh preferences: " + error.Message); }
         if (enabled && feature == MemoryFeature.SpellBarData) RestoreSpellOverlays();
+        if (enabled && feature == MemoryFeature.DataCollection) await RestoreDataCollection();
     }
     private void RestoreSpellOverlays()
     {
@@ -233,7 +258,7 @@ internal sealed partial class TeamBarApplication : IDisposable
             try
             {
                 if (!IsIdle) return;
-                await Backend.WaitForNativeShutdown();
+                await Task.WhenAll(Backend.WaitForNativeShutdown(), ContributionLifetime.Shared.WaitForShutdown());
                 if (IsIdle) application.Shutdown();
             }
             catch (Exception error) { ShowError(error); }
@@ -267,7 +292,8 @@ internal sealed partial class TeamBarApplication : IDisposable
             { await manager.ExitOverlays(preserveLoadedState: true); if (SpellOverlayManagerWindow.CurrentManager is not null) return; }
             EndGameView();
             collector?.Close(); AppInputSession.Stop();
-            await ReleaseUpdateCoordinator.Shared.FinishExit(Backend.WaitForNativeShutdown, () => installerExit?.IsRequested == true);
+            await ReleaseUpdateCoordinator.Shared.FinishExit(
+                () => Task.WhenAll(Backend.WaitForNativeShutdown(), ContributionLifetime.Shared.WaitForShutdown()), () => installerExit?.IsRequested == true);
             application.Shutdown();
             shutdownCommitted = true;
         }
@@ -295,6 +321,10 @@ internal sealed partial class TeamBarApplication : IDisposable
                 CheckLaunchSettings(force: true);
             }
         }
-        finally { AppInputSession.Stop(); tray.Dispose(); menu.Dispose(); }
+        finally
+        {
+            try { collector?.Close(); }
+            finally { AppInputSession.Stop(); tray.Dispose(); menu.Dispose(); }
+        }
     }
 }

@@ -20,6 +20,7 @@ internal static class ContributionSources
     private sealed record ZoneWire(int? Id, string? ShortName, string Name);
     private sealed record NpcWire(string Name, ZoneWire Zone, int Level, string Evidence);
     private sealed record DropWire(string Name, int ItemId, ZoneWire Zone, string NpcName, int? Level, string Evidence);
+    private sealed record LogDropWire(string Name, ZoneWire Zone, string NpcName, string Evidence);
     private sealed record GatheringWire(string Name, ZoneWire Zone, string Evidence);
 
     private static string Text(string text, int max)
@@ -42,7 +43,9 @@ internal static class ContributionSources
     }
     internal static ContributionRecord[] Npc(TargetCapture capture)
     {
-        if (capture.ClientChannel != "Live" || capture.Target is not { RawType: 1, Type: "NPC", Level: > 0 and <= 255 } npc) return [];
+        // NPC spawn type also includes player pets. Only a verified negative
+        // ownership result qualifies; older/unclassified captures stay local.
+        if (capture.ClientChannel != "Live" || capture.Target is not { RawType: 1, Type: "NPC", Level: > 0 and <= 255, IsPlayerPet: false } npc) return [];
         return [Record("npc", new NpcWire(Text(npc.Name, 64), Zone(capture.Zone), npc.Level, "selected-npc"),
             new("Team Bar", capture.ClientChannel, "1", capture.BuildSha256, capture.Decoder))];
     }
@@ -52,13 +55,43 @@ internal static class ContributionSources
         var records = new List<ContributionRecord>();
         foreach (var row in observations)
         {
-            // A current observation zone or matching name alone is insufficient.
-            if (row.Evidence != "direct-loot-source-and-matched-corpse" || row.Zone is null || row.CorpseId is null
-                || row.ItemId is < 1 or > 10_000_000 || row.Level is < 1 or > 255) continue;
-            records.Add(Record("drop", new DropWire(Text(row.ItemName, 255), row.ItemId, Zone(row.Zone),
-                Text(row.NpcName, 64), row.Level, "matched-corpse"), source));
+            var verifiedZone = row.Zone ?? row.ObservationZone;
+            bool directLootSource = row.Evidence is "direct-loot-entry-source-record" or "direct-loot-source-and-matched-corpse";
+            if (!directLootSource || verifiedZone is null || row.ItemId is < 1 or > 10_000_000) continue;
+            int? level = row.Level is >= 1 and <= 255 ? row.Level : null;
+            bool matchedCorpse = row.Evidence == "direct-loot-source-and-matched-corpse" && row.Zone is not null
+                && row.CorpseId is not null && level is not null;
+            records.Add(Record("drop", new DropWire(Text(row.ItemName, 255), row.ItemId, Zone(verifiedZone),
+                Text(row.NpcName, 64), level, matchedCorpse ? "matched-corpse" : "advanced-loot-entry-and-verified-zone"), source));
         }
         return records.DistinctBy(ContributionPayload.RecordKey).ToArray();
+    }
+    internal static ContributionRecord[] DropsFromLog(IEnumerable<LootLogDropObservation> observations, ContributionSource source,
+        IEnumerable<NpcDropObservation>? directDrops = null)
+    {
+        if (source.ClientChannel != "Live") return [];
+        var records = new List<ContributionRecord>();
+        // A log association has no item ID. Prefer an already observed direct
+        // source, whose payload otherwise has a different queue fingerprint.
+        var direct = Drops(directDrops ?? [], source).Select(row => DropAssociation(row.Payload)).ToHashSet();
+        foreach (var row in observations)
+        {
+            try
+            {
+                var record = Record("drop", new LogDropWire(Text(row.ItemName, 255), Zone(row.Zone),
+                    Text(row.NpcName, 64), "loot-log-line-and-verified-zone"), source);
+                if (!direct.Contains(DropAssociation(record.Payload))) records.Add(record);
+            }
+            catch (InvalidDataException) { }
+        }
+        return records.DistinctBy(ContributionPayload.RecordKey).ToArray();
+    }
+    private static (string Item, string Npc, int Zone, string ShortName) DropAssociation(JsonElement payload)
+    {
+        var zone = payload.GetProperty("zone");
+        return (payload.GetProperty("name").GetString()!.ToUpperInvariant(),
+            payload.GetProperty("npcName").GetString()!.ToUpperInvariant(), zone.GetProperty("id").GetInt32(),
+            zone.GetProperty("shortName").GetString()!.ToUpperInvariant());
     }
     internal static ContributionRecord Gathering(GatheringObservation row, ContributionSource source)
     {

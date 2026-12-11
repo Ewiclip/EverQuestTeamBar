@@ -5,6 +5,9 @@ internal sealed record ItemDefinitionLayout(int Size, int ItemId, int Name, int 
     int QuestItem, int Droppable, int Attuneable, int Heirloom, int LoreGroup, int ArmorClass,
     int HitPoints, int Mana, int Endurance, int Damage, int Delay, int AugmentationType, int StackSize)
 {
+    // Only the full item-definition deserializer signature enables the extra
+    // fields. Legacy adapters keep their previous, narrower observation shape.
+    internal bool ReadExtended { get; init; }
     internal static readonly ItemDefinitionLayout Live = new(0x640, 0xb8, 0, 0x40, 0xc4,
         0xbc, 0x140, 0x144, 0x110, 0x114, 0xea, 0x5a8, 0xd1, 0xd2, 0xd3, 0xec, 0x10c,
         0x104, 0x108, 0x56c, 0x158, 0x152, 0x1d8, 0x590);
@@ -49,13 +52,13 @@ internal static class InventoryDecoder
         if (build.UsesResolvedIdentity)
         {
             build.Require(CollectorCapability.Inventory);
-            using var session = new TargetLayoutResolver.Session(pid, expectedStartedUtcTicks);
+            using var session = new IdentityResolver.Session(pid, expectedStartedUtcTicks);
             var m = session.Memory;
-            if (session.Resolved.Image.Hash != build.BuildSha256) throw new InvalidDataException("Inventory build changed.");
-            var surface = CollectionLayoutResolver.ForImage(session.Resolved.Image).Require(CollectorCapability.Inventory);
+            if (session.Resolved.Hash != build.BuildSha256) throw new InvalidDataException("Inventory build changed.");
+            var surface = CollectionLayoutResolver.ForImage(session.Resolved).Require(CollectorCapability.Inventory);
             surface.VerifyLoaded(m.Read, m.Base);
-            var current = ObservedSurfaceReader.Stable(() => Decode(m.Read, m.Base, session.Target.Identity,
-                surface.Inventory, ItemDefinitionLayout.For(build)));
+            var current = ObservedSurfaceReader.Stable(() => Decode(m.Read, m.Base, session.Layout,
+                surface.Inventory, surface.Definition));
             surface.VerifyLoaded(m.Read, m.Base); session.Verify();
             return Result(current, build);
         }
@@ -65,9 +68,11 @@ internal static class InventoryDecoder
     }
     private static InventoryCapture Result(InventorySnapshot snapshot, CollectorBuild build)
     {
+        var groups = InstalledItemLoreGroups.Read(snapshot.Items.Select(entry => entry.Item), Path.Combine(build.InstallationPath, "dbstr_us.txt"));
+        var items = snapshot.Items.Select(entry => entry with { Item = InstalledItemLoreGroups.Enrich(entry.Item, groups) }).ToArray();
         return new(CollectorFormat.SchemaVersion, Guid.NewGuid(), DateTimeOffset.UtcNow,
             build.Channel, build.BuildSha256, build.Channel == "Live" ? CollectorFormat.Decoder : "beta-inventory-research-2", "inventory", CollectorFormat.DetailStatus,
-            snapshot.Character.Name, snapshot.Character.Class, snapshot.Items);
+            snapshot.Character.Name, snapshot.Character.Class, items);
     }
 
     internal static InventorySnapshot ReadStable(Func<ulong, int, byte[]> read, ulong image, CollectorBuild? build = null)
@@ -160,6 +165,16 @@ internal static class InventoryDecoder
             U32(layout.Classes), U32(layout.Races), I32(layout.RequiredLevel), I32(layout.RecommendedLevel), Flag(layout.Tradeskill), Flag(layout.QuestItem),
             Flag(layout.Droppable), Flag(layout.Attuneable), Flag(layout.Heirloom), I32(layout.LoreGroup), I32(layout.ArmorClass), I32(layout.HitPoints), I32(layout.Mana),
             I32(layout.Endurance), I32(layout.Damage), bytes[layout.Delay], I32(layout.AugmentationType), I32(layout.StackSize)));
+        if (layout.ReadExtended)
+        {
+            // Exact offsets and widths are covered by item-definition-schema,
+            // including the separate lore-equipped group at +f0. This is not
+            // the ordinary lore group at +ec. Weight uses tenths of a unit.
+            var extended = new ExtendedItemDetails(I32(0xcc), bytes[0xe8], I32(0x560),
+                I32(0x160), I32(0x174), I32(0x16c), I32(0x170), I32(0x164), I32(0x168), I32(0x178),
+                I32(0x17c), I32(0x180), I32(0x5ac), I32(0xf0));
+            result = result with { CandidateDetails = result.CandidateDetails with { Extended = extended } };
+        }
         ValidateItem(result);
         return result;
     }
@@ -171,6 +186,17 @@ internal static class InventoryDecoder
         if (item is null || item.ItemId is < 1 or > 10_000_000 || !Text(item.Name, 63) || item.CandidateDetails is null)
             throw new InvalidDataException("Invalid item identity.");
         var d = item.CandidateDetails;
+        if (d.Extended is { } extra)
+        {
+            int[] bonuses = [extra.HeroicStrength, extra.HeroicStamina, extra.HeroicAgility, extra.HeroicDexterity,
+                extra.HeroicIntelligence, extra.HeroicWisdom, extra.HeroicCharisma, extra.HealAmount,
+                extra.SpellDamage, extra.Clairvoyance];
+            if (extra.WeightTenths is < 0 or > 1_000_000 || extra.Size is < 0 or > 255 || extra.Tribute < 0
+                || bonuses.Any(value => value is < -1_000_000 or > 1_000_000)
+                || extra.LoreEquippedGroup is < -1 or > 10_000_000
+                || extra.LoreEquippedGroupName is { } groupName && !Text(groupName, 200))
+                throw new InvalidDataException($"Item {item.ItemId} extended properties failed structural validation.");
+        }
         // Retain raw masks: e.g. mercenary gear uses bits outside the 16 player-class bits.
         if (!Text(d.LoreName, 79, true) || d.IconId is < 0 or > 10_000_000
             || d.RequiredLevel is < 0 or > 255 || d.RecommendedLevel is < 0 or > 255

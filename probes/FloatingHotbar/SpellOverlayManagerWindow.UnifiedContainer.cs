@@ -2,16 +2,16 @@ using D=System.Drawing;
 namespace TeamBar;
 public partial class SpellOverlayManagerWindow
 {
-    private void ReconcileColumnOwners(SpellOverlayDefinition[] configured,Dictionary<string,GameFrame?> frames)
+    private void ReconcileColumnOwners(ColumnGroupLayout[] groups)
     {
         var hosts=new Dictionary<string,SpellOverlayWindow>();
         var owners=new Dictionary<SpellOverlayWindow,SpellOverlayWindow>();
-        foreach(var group in configured.Where(b=>b.ColumnGroup is not null).GroupBy(b=>b.ColumnGroup!))
+        foreach(var group in groups)
         {
-            if(containers.FirstOrDefault(c=>c.Id==group.Key)?.DockGroups is null) continue;
-            var visible=group.Where(b=>frames[b.Id] is not null).OrderBy(b=>b.ColumnOrder).ThenBy(b=>b.Id,StringComparer.Ordinal).ToArray();
+            if(group.Container is not { DockGroups: not null } container) continue;
+            var visible=group.Visible;
             if(visible.Length==0) continue;
-            var host=floating[visible[0].Id];hosts[group.Key]=host;
+            var host=floating[visible[0].Id];hosts[container.Id]=host;
             foreach(var bar in visible.Skip(1)) owners[floating[bar.Id]]=host;
         }
         // Only detach relationships that changed. Detaching unchanged members lets a

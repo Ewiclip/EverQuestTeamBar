@@ -20,12 +20,13 @@ internal sealed partial class FloatingWorkspace
             var point = PointToClient(new(bar.Bounds.Left + (int)(40 * scale), bar.Bounds.Top + (int)(60 * scale)));
             Native.SendMessageW(Handle, message, message == 0x201 ? 1 : 0, (nint)((point.Y << 16) | (point.X & 0xffff)));
         }
-        Edge(0x201); now += 60000; CheckDelivery(); Check(sequence == 0, "Holding a button sent input.");
+        Edge(0x201); now += RepeatActionKeys.LongClickMilliseconds - 1; CheckDelivery();
+        Check(sequence == 0, "A short bar press sent input before release or the long-click threshold.");
         Edge(0x202); Check(sequence == 1 && busy, "The first click must send exactly one request without a resume command.");
         Edge(0x201); Edge(0x202); Check(sequence == 1, "A busy bar queued another click.");
         EditionWait(() => !busy);
         for (int i = 0; i < 100; i++) { now += 60000; CheckDelivery(); RefreshPlacement(); RefreshAppearance(); CheckIdentities(); }
-        Edge(0x202); Check(sequence == 1, "Elapsed time or mouse-up without mouse-down sent another tap.");
+        Edge(0x202); Check(sequence == 1, "A short click replayed from elapsed time or mouse-up without mouse-down.");
         Edge(0x201); downForeground = -1; Edge(0x202);
         Check(sequence == 1, "A changed foreground identity allowed a pending click to send input.");
         Edge(0x201); downBounds.Offset(1, 0); Edge(0x202);

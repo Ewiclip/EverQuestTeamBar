@@ -13,14 +13,22 @@ public partial class ItemCollectorWindow
             "loaded-tradeskill-window-results", "Fixture container", 1, 30,
             [new(30, "Patchwork Boots", 26, 1, 1, 0, true, [new(0, 1, 10, "Fixture ingredient")])], "Synthetic fixture");
         window.AcceptRecipes(fixture);
+        window.AcceptDepot(new CollectionDepotCapture(DateTimeOffset.UtcNow, "Live", Identity.BuildHash,
+            "Fellwort", "Berserker", true, true, 1, [new(701, "Fixture collectible", 44)]));
+        window.AcceptBazaar(new BazaarCapture(DateTimeOffset.UtcNow, "Live", Identity.BuildHash,
+            "Fellwort", "Berserker", true, true, 1, [new(0, 701, "Fixture collectible", 3, 15000, "Fixture trader")]));
         window.ClientChoice.SelectedItem = second;
-        check(window.recipeSnapshot is null && window.current is null && window.targetCapture is null && window.history.Inspections.Length == 0,
+        check(window.recipeSnapshot is null && window.current is null && window.targetCapture is null && window.history.Inspections.Length == 0
+            && window.depotCapture is null && window.DepotList.Items.Count == 0
+            && window.bazaarCapture is null && window.BazaarList.Items.Count == 0,
             "switching Live clients clears prior snapshots and history");
         check(live.CollectorLabel.Contains("Live")
             && window.SourceState.Text.Contains("Live") && window.SourceState.Text.Contains(Identity.BuildHash[..12]),
             "collector selection and status distinguish channel and exact build");
         check(window.InventoryTab.IsEnabled && window.InspectedTab.IsEnabled && window.DropsTab.IsEnabled
             && !window.MerchantsTab.IsEnabled
+            && !window.CollectionDepotTab.IsEnabled
+            && !window.BazaarTab.IsEnabled
             && window.TargetTab.IsEnabled
             && window.CapabilityNotice.Text.Contains("will not be read")
             && window.RecipesTab.IsEnabled,
@@ -33,6 +41,14 @@ public partial class ItemCollectorWindow
         try { ReadSupported(CollectorBuild.Beta, CollectorCapability.Merchants, () => ++attempted); }
         catch (InvalidDataException) { rejected = true; }
         check(rejected && attempted == 0, "unsupported Beta merchants never call the Live capture function");
+        rejected = false;
+        try { ReadSupported(CollectorBuild.Live, CollectorCapability.CollectionDepot, () => ++attempted); }
+        catch (InvalidDataException) { rejected = true; }
+        check(rejected && attempted == 0, "a legacy build without verified depot evidence never calls the new capture function");
+        rejected = false;
+        try { ReadSupported(CollectorBuild.Live, CollectorCapability.Bazaar, () => ++attempted); }
+        catch (InvalidDataException) { rejected = true; }
+        check(rejected && attempted == 0, "a legacy build without verified bazaar evidence never calls the new capture function");
         rejected = false;
         try { RequireCaptureSource(live, "Beta", CollectorBuild.BetaBuildHash); }
         catch (InvalidDataException) { rejected = true; }

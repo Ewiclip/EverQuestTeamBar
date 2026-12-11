@@ -48,15 +48,15 @@ internal static class InspectionDecoder
         if (build.UsesResolvedIdentity)
         {
             build.Require(CollectorCapability.Inspection);
-            using var session = new TargetLayoutResolver.Session(pid, expectedStartedUtcTicks);
+            using var session = new IdentityResolver.Session(pid, expectedStartedUtcTicks);
             var m = session.Memory;
-            if (session.Resolved.Image.Hash != build.BuildSha256) throw new InvalidDataException("Inspection build changed.");
+            if (session.Resolved.Hash != build.BuildSha256) throw new InvalidDataException("Inspection build changed.");
             var surface = build.BuildSha256 == AdvancedLootMemoryLayout.NovemberBuildHash ? null
-                : CollectionLayoutResolver.ForImage(session.Resolved.Image).Require(CollectorCapability.Inspection);
-            void Verify() { if (surface is null) InspectionMemoryLayout.VerifyCode(session.Resolved.Image, m.Read, m.Base); else surface.VerifyLoaded(m.Read, m.Base); }
+                : CollectionLayoutResolver.ForImage(session.Resolved).Require(CollectorCapability.Inspection);
+            void Verify() { if (surface is null) InspectionMemoryLayout.VerifyCode(session.Resolved, m.Read, m.Base); else surface.VerifyLoaded(m.Read, m.Base); }
             Verify();
-            var current = ObservedSurfaceReader.Stable(() => Decode(m.Read, m.Base, session.Target.Identity,
-                surface?.Inspection ?? InspectionMemoryLayout.For(build), surface?.Item ?? ItemMemoryLayout.For(build), ItemDefinitionLayout.For(build), true));
+            var current = ObservedSurfaceReader.Stable(() => Decode(m.Read, m.Base, session.Layout,
+                surface?.Inspection ?? InspectionMemoryLayout.For(build), surface?.Item ?? ItemMemoryLayout.For(build), surface?.Definition ?? ItemDefinitionLayout.For(build), true));
             Verify();
             session.Verify();
             return Result(current, build);
@@ -70,7 +70,9 @@ internal static class InspectionDecoder
     {
         var names = SpellNameCatalog.ReadObserved(state.Items.SelectMany(i => i.Effects ?? []).Select(e => e.SpellId),
             Path.Combine(build.InstallationPath, "spells_us.txt"));
-        var items = state.Items.Select(i => i with { Effects = i.Effects?.Select(e => e with { Name = e.Name ?? names.Names.GetValueOrDefault(e.SpellId) }).ToArray() }).ToArray();
+        var groups = InstalledItemLoreGroups.Read(state.Items.Select(item => item.Item), Path.Combine(build.InstallationPath, "dbstr_us.txt"));
+        var items = state.Items.Select(i => i with { Item = InstalledItemLoreGroups.Enrich(i.Item, groups),
+            Effects = i.Effects?.Select(e => e with { Name = e.Name ?? names.Names.GetValueOrDefault(e.SpellId) }).ToArray() }).ToArray();
         return new(1, Guid.NewGuid(), DateTimeOffset.UtcNow, build.Channel, build.BuildSha256,
             build.Channel == "Live" ? "live-item-display-effects-3" : "beta-item-display-effects-3",
             "item-display", CollectorFormat.DetailStatus, state.Character.Name, state.Character.Class, items,

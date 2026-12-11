@@ -21,7 +21,8 @@ internal static class TargetBuffDecoder
         var target = CaptureTarget(pid, expectedStartedUtcTicks);
         return target.Buffs ?? throw new InvalidDataException(target.BuffsError ?? "Target effects unavailable.");
     }
-    internal static TargetCapture CaptureTarget(int pid, long? expectedStartedUtcTicks = null, MemoryFeature feature = MemoryFeature.DataCollection)
+    internal static TargetCapture CaptureTarget(int pid, long? expectedStartedUtcTicks = null,
+        MemoryFeature feature = MemoryFeature.DataCollection, bool classifyPets = false)
     {
         // Cached until the installed file changes; never rescan all spell names on each poll.
         using var session = new TargetLayoutResolver.Session(pid, expectedStartedUtcTicks, feature);
@@ -33,6 +34,18 @@ internal static class TargetBuffDecoder
         catch (Exception e) when (e is InvalidDataException or IOException or System.ComponentModel.Win32Exception) { error = e.Message; }
         if (TargetDecoder.Decode(memory.Read, memory.Base, session.Target) != target) throw new InvalidDataException("Target changed during effect capture.");
         var health = TargetHealthReader.Capture(session, target);
+        string? ownershipError = null;
+        if (classifyPets)
+        {
+            (target, ownershipError) = TargetDecoder.CaptureCollectionOwnership(target, () =>
+            {
+                var ownership = ActionTargetReader.For(session.Resolved);
+                ownership.VerifyLoaded(memory.Read, memory.Base);
+                var observed = ObservedSurfaceReader.Stable(() => TargetDecoder.DecodeForActions(memory.Read, memory.Base, session.Target, ownership.Layout));
+                ownership.VerifyLoaded(memory.Read, memory.Base);
+                return observed;
+            }, () => TargetDecoder.Decode(memory.Read, memory.Base, session.Target));
+        }
         session.Verify();
         DateTimeOffset at = DateTimeOffset.UtcNow;
         TargetBuffCapture? captured = buffs is null ? null : new(1, Guid.NewGuid(), at, "Live", session.Resolved.Image.Hash, "live-target-effects-resolved-1", "target-buffs",
@@ -42,7 +55,7 @@ internal static class TargetBuffDecoder
         return new(1, Guid.NewGuid(), at, "Live", session.Resolved.Image.Hash, "live-selected-target-resolved-1", "selected-target",
             memory.ProcessId, memory.StartedUtcTicks, target.Character.Name, target.Character.Class, target.Zone, target.Target,
             "Selected target and available target-window effects. No distance, coordinates, loot attribution or kill count is collected.", captured, error)
-            { TargetHealthPercent = health.Percent, TargetHealthError = health.Error };
+            { TargetHealthPercent = health.Percent, TargetHealthError = health.Error, PlayerPetOwnershipError = ownershipError };
     }
     internal static TargetBuffState Decode(Func<ulong, int, byte[]> read, ulong image, TargetState expected,
         TargetMemoryLayout? targetLayout = null, TargetEffectLayout? layout = null)

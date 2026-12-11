@@ -23,7 +23,17 @@ internal sealed partial class GameViewPlacements
 
     private static void SetFramePolicy(nint window, int policy)
     {
-        Marshal.ThrowExceptionForHR(DwmSetWindowAttribute(window, nonClientRenderingPolicy, ref policy, sizeof(int)));
+        int error = Marshal.GetLastPInvokeError();
+        var operation = GameViewTrace.Begin(window, "DwmSetWindowAttribute", $"attribute={nonClientRenderingPolicy}; policy={policy}");
+        int result;
+        try
+        {
+            result = DwmSetWindowAttribute(window, nonClientRenderingPolicy, ref policy, sizeof(int));
+            error = Marshal.GetLastPInvokeError();
+            operation?.Complete(result >= 0, result < 0 ? result : null, $"HRESULT=0x{result:X8}");
+        }
+        finally { FinishNativeTrace(operation, error); }
+        Marshal.ThrowExceptionForHR(result);
         GameViewWindows.FlushComposition();
     }
 

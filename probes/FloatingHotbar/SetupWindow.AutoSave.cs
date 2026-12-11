@@ -6,6 +6,14 @@ public partial class SetupWindow
 {
     private readonly W.Threading.DispatcherTimer autoSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private bool libraryChanged;
+    private bool savedInputRefreshPending;
+    private bool incompleteSave;
+    private int inputRefreshRetryMilliseconds = 500;
+    internal Action<string, TeamDefinition, SavedButton[]> PublishSavedInput = (profile, team, buttons) =>
+    {
+        AppInputSession.UpdateSavedConfiguration(profile, team, buttons);
+        SpellOverlayManagerWindow.CurrentManager?.ButtonsChanged();
+    };
     private void InitializeAutoSave()
     {
         autoSaveTimer.Tick += (_, _) => FlushAutoSave();
@@ -14,6 +22,8 @@ public partial class SetupWindow
     private void ScheduleAutoSave()
     {
         if (review || closed) return;
+        incompleteSave = false;
+        autoSaveTimer.Interval = TimeSpan.FromMilliseconds(500);
         autoSaveTimer.Stop(); autoSaveTimer.Start();
     }
     // Saves each complete button independently so an unfinished new button
@@ -30,35 +40,41 @@ public partial class SetupWindow
         {
             try
             {
-                ValidateStandaloneDraft(draft);
-                var doc = DocumentFor(draft);
-                draft.SavedBytes = StandaloneButtons.Save(StandaloneButtons.PathFor(profilePath, draft.Id), doc, draft.SavedBytes);
-                draft.Document = doc; draft.Dirty = false; written = true;
+                SaveStandaloneDraft(draft); written = true;
             }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
             { errors.Add(draft.ManagementName + ": " + e.Message); }
         }
         if (changed || written)
         {
-            try { Save(includeClients: false); written = true; }
+            try { Save(includeClients: false); written = true; libraryChanged = false; }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException) { errors.Add(e.Message); }
         }
-        if (written)
+        if (written) { savedInputRefreshPending = true; inputRefreshRetryMilliseconds = 500; }
+        string? refreshError = null;
+        if (savedInputRefreshPending)
         {
             try
             {
                 // Read the last committed group definitions, never an incomplete draft.
-                AppInputSession.UpdateSavedConfiguration(profilePath, TeamEditing.Load(profilePath), StandaloneButtons.Load(profilePath));
-                libraryChanged = false;
-                SpellOverlayManagerWindow.CurrentManager?.ButtonsChanged();
+                PublishSavedInput(profilePath, TeamEditing.Load(profilePath), StandaloneButtons.Load(profilePath));
+                savedInputRefreshPending = false; inputRefreshRetryMilliseconds = 500;
             }
-            catch (Exception e) { errors.Add("Saved; live update pending: " + e.Message); }
+            catch (Exception e)
+            {
+                refreshError = "Changes saved. Live update pending; retrying: " + e.Message;
+                autoSaveTimer.Interval = TimeSpan.FromMilliseconds(inputRefreshRetryMilliseconds);
+                inputRefreshRetryMilliseconds = Math.Min(5000, inputRefreshRetryMilliseconds * 2);
+                autoSaveTimer.Start();
+            }
         }
+        incompleteSave = errors.Count > 0;
         UpdatePreview();
-        SaveState.Text = errors.Count == 0 ? "All changes saved automatically" : "Incomplete changes not saved";
-        SaveState.SetResourceReference(C.TextBlock.ForegroundProperty, errors.Count == 0 ? "Success" : "Unsaved");
+        SaveState.Text = errors.Count > 0 ? "Incomplete changes not saved" : savedInputRefreshPending ? "Changes saved · live update pending" : "All changes saved automatically";
+        SaveState.SetResourceReference(C.TextBlock.ForegroundProperty, errors.Count == 0 && !savedInputRefreshPending ? "Success" : "Unsaved");
         ReviewDraftControl.Visibility = errors.Count > 0 && (changed || standaloneDrafts.Any(d => d.Dirty)) ? W.Visibility.Visible : W.Visibility.Collapsed;
-        Status(errors.Count == 0 ? "Changes save automatically. Connected buttons update when the current click finishes." : string.Join(" ", errors), errors.Count > 0);
+        Status(errors.Count == 0 ? refreshError ?? "Changes save automatically. Connected buttons update when the current click finishes."
+            : string.Join(" ", errors) + (refreshError is null ? "" : " " + refreshError), errors.Count > 0 || savedInputRefreshPending);
         return errors.Count == 0;
     }
 }

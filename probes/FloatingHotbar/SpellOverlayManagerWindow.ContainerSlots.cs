@@ -27,9 +27,11 @@ public partial class SpellOverlayManagerWindow
         EndContainerBarDrag();emptyContainerBounds.Clear();
         foreach(var slot in containerSlots.Values) slot.Close();containerSlots.Clear();editingContainers.Clear();
         lastColumnDefinitions=[];lastColumnFrames=[];
+        columnOffsets.Clear();columnSizes.Clear();
     }
     private void PruneContainerSlots(SpellOverlayDefinition[] active)
     {
+        PruneColumnPlacements(active);
         var visible=active.Select(b=>b.ColumnGroup).OfType<string>().ToHashSet();
         visible.UnionWith(containers.Where(c=>c.Enabled && c.BarIds.Length==0 && emptyContainerBounds.ContainsKey(c.Id)).Select(c=>c.Id));
         editingContainers.IntersectWith(visible);

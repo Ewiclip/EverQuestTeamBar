@@ -24,6 +24,7 @@ internal static partial class GameViewRuntimeTests
         }
         private readonly Color[] cornerColors = [.. EdgeColors];
         internal List<(int Message, Point Point)> Input { get; } = [];
+        internal Action<Message>? ObserveMouse;
         internal List<SizingSample>? ResizeTrace;
         internal Action? NextResizeEnd;
         internal Point? LastMoveEndOrigin { get; private set; }
@@ -79,6 +80,7 @@ internal static partial class GameViewRuntimeTests
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg is PointerMove or LeftDown or LeftUp or RightDown or RightUp) ObserveMouse?.Invoke(m);
             if (m.Msg == ExitSizeMove && IsHandleCreated && m.HWnd == Handle)
             {
                 LastMoveEndOrigin = PointToScreen(Point.Empty);
@@ -143,19 +145,121 @@ internal static partial class GameViewRuntimeTests
         throw new InvalidOperationException(description + (lastSample is null ? "" : " Last fixture pixel: " + lastSample));
     }
 
-    private static void AcquireFixtureFocus(Form source)
+    private static bool FixtureDesktopReceivesInput() =>
+        GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), 6 /* UOI_IO */,
+            out int receivingInput, sizeof(int), out _) && receivingInput != 0;
+
+    private static void AcquireFixtureFocus(Source source)
     {
-        if (Native.GetForegroundWindow() == source.Handle || SetForegroundWindow(source.Handle)) return;
-        using var prompt = new Form { Text = "Team Bar · Start layout test", ClientSize = new(240, 68),
-            StartPosition = FormStartPosition.CenterScreen, TopMost = true, MinimizeBox = false, MaximizeBox = false };
-        using var start = new Button { Text = "Start window test", Dock = DockStyle.Fill, DialogResult = DialogResult.OK };
-        using var timeout = new System.Windows.Forms.Timer { Interval = 60000 };
-        timeout.Tick += (_, _) => prompt.Close();
-        prompt.Controls.Add(start);
-        prompt.AcceptButton = start;
-        timeout.Start();
-        if (prompt.ShowDialog(source) != DialogResult.OK)
-            throw new InvalidOperationException("The fixture needs one click to exercise real Windows focus changes.");
+        if (source.IsDisposed || !source.IsHandleCreated)
+            throw new InvalidOperationException("Focus acquisition requires a live, owned Source fixture.");
+        nint window = source.Handle;
+        bool OwnedSource() => !source.IsDisposed && source.IsHandleCreated && source.Handle == window &&
+            ReferenceEquals(Control.FromHandle(window), source) &&
+            GetWindowThreadProcessId(window, out uint process) != 0 && process == Environment.ProcessId;
+        bool OwnedVisibleSource() => OwnedSource() && source.Visible && source.Enabled &&
+            source.WindowState != FormWindowState.Minimized;
+        InvalidOperationException Unavailable(string reason) => new($"Fixture focus unavailable: {reason} " +
+            $"Target {WindowDescription(window)}, foreground {WindowDescription(Native.GetForegroundWindow())}, " +
+            $"capture {GetCapture()}, mouse buttons {Control.MouseButtons}, cursor {Cursor.Position}, " +
+            $"input desktop active {FixtureDesktopReceivesInput()}, client {source.RectangleToScreen(source.ClientRectangle)}. " +
+            "No external window is eligible for fixture input.");
+        if (!OwnedVisibleSource() || !FixtureDesktopReceivesInput())
+            throw Unavailable("The owned source or interactive desktop is unavailable.");
+        if (Native.GetForegroundWindow() == window) return;
+        SetForegroundWindow(window);
+        Application.DoEvents();
+        if (OwnedVisibleSource() && FixtureDesktopReceivesInput() && Native.GetForegroundWindow() == window) return;
+
+        // Windows can deny the initial foreground request to an unattended test.
+        // Bootstrap with one real click only on this fixture's uncovered client area;
+        // ordinary NativeGesture calls still require an already-owned foreground.
+        bool IdleInput()
+        {
+            var foreground = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
+            return Control.MouseButtons == MouseButtons.None && GetCapture() == 0 &&
+                new[] { 0x01, 0x02, 0x04, 0x05, 0x06, 0x10, 0x11, 0x12, 0x5B, 0x5C }
+                    .All(key => (GetAsyncKeyState(key) & 0x8000) == 0) &&
+                GetGUIThreadInfo(0, ref foreground) && foreground.Capture == 0 &&
+                foreground.MenuOwner == 0 && foreground.MoveSize == 0 && (foreground.Flags & 0x1E) == 0;
+        }
+        bool SafePoint(Point point) => OwnedVisibleSource() && FixtureDesktopReceivesInput() && IdleInput() &&
+            source.RectangleToScreen(source.ClientRectangle).Contains(point) &&
+            Screen.AllScreens.Any(screen => screen.Bounds.Contains(point)) && WindowFromPoint(point) == window;
+        Point? FindPoint()
+        {
+            var bounds = source.RectangleToScreen(source.ClientRectangle);
+            foreach (int y in new[] { 2, 1, 3 })
+                foreach (int x in new[] { 2, 1, 3 })
+                {
+                    var point = new Point(bounds.Left + bounds.Width * x / 4, bounds.Top + bounds.Height * y / 4);
+                    if (SafePoint(point)) return point;
+                }
+            return null;
+        }
+        if (!OwnedVisibleSource() || !FixtureDesktopReceivesInput() || !IdleInput())
+            throw Unavailable("The desktop is not idle and available for the fixture bootstrap.");
+        const uint keepBoundsAndFocus = 0x0001 | 0x0002 | 0x0010 | 0x0200;
+        bool temporarilyPinned = false;
+        var cursor = Cursor.Position;
+        Point? clicked = null;
+        int previous = source.Input.Count;
+        try
+        {
+            var exposed = FindPoint();
+            if (exposed is null)
+            {
+                // Foreground restrictions can keep a normal-band fixture behind the
+                // foreground app even after HWND_TOP. Expose only this owned fixture
+                // temporarily, then restore its original band before the test resumes.
+                temporarilyPinned = !GameViewStacking.IsTopmost(window);
+                if (!Native.SetWindowPos(window, -1, 0, 0, 0, 0, keepBoundsAndFocus))
+                    throw Unavailable("Could not expose the owned fixture's client area.");
+                Application.DoEvents();
+                exposed = FindPoint();
+            }
+            if (exposed is not { } click)
+            {
+                var bounds = source.RectangleToScreen(source.ClientRectangle);
+                var center = new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
+                throw Unavailable($"No uncovered, owned client point is available; center {center} " +
+                    $"hits {WindowDescription(WindowFromPoint(center))}.");
+            }
+            clicked = click;
+            Cursor.Position = click;
+            Application.DoEvents();
+            if (Cursor.Position != click || !SafePoint(click))
+                throw Unavailable("The validated fixture point changed before the focus click.");
+            MousePacket[] packets = [new() { Mouse = new() { Flags = 2 } }, new() { Mouse = new() { Flags = 4 } }];
+            if (SendInput((uint)packets.Length, packets, Marshal.SizeOf<MousePacket>()) != packets.Length)
+                throw Unavailable("Windows rejected the complete fixture focus click.");
+            var timeout = Stopwatch.StartNew();
+            bool acquired = false;
+            do
+            {
+                Application.DoEvents();
+                if (OwnedVisibleSource() && FixtureDesktopReceivesInput() && Native.GetForegroundWindow() == window &&
+                    IdleInput() && source.Input.Skip(previous).Select(entry => entry.Message).SequenceEqual([LeftDown, LeftUp]))
+                {
+                    // Focus setup is outside the input assertions of the following scenario.
+                    source.Input.RemoveRange(previous, 2);
+                    acquired = true;
+                    break;
+                }
+                Thread.Sleep(15);
+            } while (timeout.Elapsed < TimeSpan.FromSeconds(4));
+            if (!acquired) throw Unavailable("The fixture did not receive both click edges and become the foreground within four seconds.");
+        }
+        finally
+        {
+            if (clicked is { } click && Cursor.Position == click && Control.MouseButtons == MouseButtons.None && FixtureDesktopReceivesInput())
+                Cursor.Position = cursor;
+            if (temporarilyPinned && OwnedSource() &&
+                (!Native.SetWindowPos(window, -2, 0, 0, 0, 0, keepBoundsAndFocus) || GameViewStacking.IsTopmost(window)))
+                throw Unavailable("Could not restore the fixture's ordinary band after focus setup.");
+        }
+        if (!OwnedVisibleSource() || !FixtureDesktopReceivesInput() || Native.GetForegroundWindow() != window)
+            throw Unavailable("The fixture lost foreground while restoring its original stacking band.");
     }
 
     private static nint OwnerAt(Point p) => GetAncestor(WindowFromPoint(p), 2);
@@ -390,6 +494,31 @@ internal static partial class GameViewRuntimeTests
         if (FixtureMouseInput(previousOwner) is null || (blocker is null && !session.SourceHandles.Contains(previousOwner)))
             throw new InvalidOperationException("The mapped pointer destination must be inside this fixture's own layout.");
         Func<bool>? decline = blocker is null ? null : () => session.PreviewNotice?.Contains("covered", StringComparison.OrdinalIgnoreCase) == true;
+        nint uiDpi = GetThreadDpiAwarenessContext();
+        int uiAwareness = GetAwarenessFromDpiAwarenessContext(uiDpi);
+        var sourceForm = Control.FromHandle(source) as Source;
+        var sourceTrace = NativeWindow.FromHandle(source) as NativeGameSizeTrace;
+        var previousObserver = sourceForm is not null ? sourceForm.ObserveMouse : sourceTrace!.ObserveMouse;
+        var sourceEvents = new List<string>();
+        void ObserveSource(Message message)
+        {
+            previousObserver?.Invoke(message);
+            if (message.Msg is LeftDown or LeftUp or RightDown or RightUp && sourceEvents.Count < 16)
+            {
+                bool physicalRead = GetPhysicalCursorPos(out var physical);
+                nint dpi = GetThreadDpiAwarenessContext();
+                var point = new Point((short)message.LParam.ToInt64(), (short)(message.LParam.ToInt64() >> 16));
+                sourceEvents.Add($"0x{message.Msg:X} at {Environment.TickCount64}: client {point}, cursor {Cursor.Position}, " +
+                    $"physical {physical} (read {physicalRead}), button down {(GetAsyncKeyState(right ? 2 : 1) & 0x8000) != 0}, " +
+                    $"foreground {Native.GetForegroundWindow()}, mapped owner {OwnerAt(nativePoint)}, " +
+                    $"DPI {dpi}/{GetAwarenessFromDpiAwarenessContext(dpi)}");
+            }
+        }
+        void SetObserver(Action<Message>? observer)
+        {
+            if (sourceForm is not null) sourceForm.ObserveMouse = observer;
+            else sourceTrace!.ObserveMouse = observer;
+        }
         using var stop = new CancellationTokenSource();
         using var ready = new ManualResetEventSlim();
         var polling = Task.Factory.StartNew(() =>
@@ -397,10 +526,24 @@ internal static partial class GameViewRuntimeTests
             long began = 0, held = 0;
             bool observedUp = false, pressedAtDestination = false, reachedPoint = false;
             nint lastOwner = 0, lastForeground = 0;
+            nint observerDpi = GetThreadDpiAwarenessContext();
+            int observerAwareness = GetAwarenessFromDpiAwarenessContext(observerDpi);
+            long polls = 0, longestGap = 0, lastPoll = Environment.TickCount64, closestSquared = long.MaxValue;
+            Point lastCursor = default, closestCursor = default, lastPhysical = default;
+            bool physicallyReached = false;
             ready.Set();
             while (!stop.IsCancellationRequested)
             {
-                if (AtRequestedPixel(Cursor.Position, nativePoint))
+                long tick = Environment.TickCount64;
+                longestGap = Math.Max(longestGap, tick - lastPoll);
+                lastPoll = tick;
+                polls++;
+                lastCursor = Cursor.Position;
+                long dx = (long)lastCursor.X - nativePoint.X, dy = (long)lastCursor.Y - nativePoint.Y;
+                long distance = dx * dx + dy * dy;
+                if (distance < closestSquared) { closestSquared = distance; closestCursor = lastCursor; }
+                if (GetPhysicalCursorPos(out lastPhysical)) physicallyReached |= AtRequestedPixel(lastPhysical, nativePoint);
+                if (AtRequestedPixel(lastCursor, nativePoint))
                 {
                     reachedPoint = true;
                     bool down = (GetAsyncKeyState(right ? 2 : 1) & 0x8000) != 0;
@@ -420,12 +563,16 @@ internal static partial class GameViewRuntimeTests
                 }
                 Thread.Sleep(2);
             }
-            return (held, observedUp, pressedAtDestination, reachedPoint, lastOwner, lastForeground);
+            return (held, observedUp, pressedAtDestination, reachedPoint, lastOwner, lastForeground,
+                polls, longestGap, lastPoll, lastCursor, closestCursor, lastPhysical, physicallyReached, observerDpi, observerAwareness);
         }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        (long held, bool observedUp, bool pressedAtDestination, bool reachedPoint, nint lastOwner, nint lastForeground) sample;
+        (long held, bool observedUp, bool pressedAtDestination, bool reachedPoint, nint lastOwner, nint lastForeground,
+            long polls, long longestGap, long lastPoll, Point lastCursor, Point closestCursor, Point lastPhysical,
+            bool physicallyReached, nint observerDpi, int observerAwareness) sample;
         Exception? failure = null;
         try
         {
+            SetObserver(ObserveSource);
             if (!ready.Wait(TimeSpan.FromSeconds(2))) throw new InvalidOperationException("The physical mouse observer did not start.");
             NativeGesture(tile.Handle, local, right ? local : null, previewSource: source,
                 settled: () => OwnerAt(nativePoint) == previousOwner && GameViewStacking.IsTopmost(source) == originalBand,
@@ -436,6 +583,7 @@ internal static partial class GameViewRuntimeTests
         {
             stop.Cancel();
             sample = polling.GetAwaiter().GetResult();
+            SetObserver(previousObserver);
         }
         if (failure is not null || (blocker is null && (sample.held < 10 || !sample.observedUp)))
             throw new InvalidOperationException($"Projected click failed. {failure?.Message} " +
@@ -444,6 +592,10 @@ internal static partial class GameViewRuntimeTests
                 $"cursor {Cursor.Position}, foreground {Native.GetForegroundWindow()}, capture {GetCapture()}. " +
                 $"Observed at destination: reached {sample.reachedPoint}, button went down {sample.pressedAtDestination}, " +
                 $"held {sample.held} ms, release {sample.observedUp}, owner {sample.lastOwner}, foreground {sample.lastForeground}. " +
+                $"Polls {sample.polls}, longest gap {sample.longestGap} ms, last tick {sample.lastPoll}, " +
+                $"last cursor {sample.lastCursor}, closest {sample.closestCursor}, last physical {sample.lastPhysical}, " +
+                $"physical destination reached {sample.physicallyReached}, UI DPI {uiDpi}/{uiAwareness}, " +
+                $"observer DPI {sample.observerDpi}/{sample.observerAwareness}. Events: {string.Join("; ", sourceEvents)}. " +
                 $"Source messages: {string.Join(", ", FixtureMouseInput(source)!)}.", failure);
         if (blocker is not null && sample.pressedAtDestination)
             throw new InvalidOperationException("The desktop mouse button went down over a blocked destination.");
@@ -489,8 +641,11 @@ internal static partial class GameViewRuntimeTests
                 $"capture {GetCapture()}, mouse buttons {Control.MouseButtons}.");
         bool drag = dragEnd.HasValue;
         MousePacket Button(uint flag) => new() { Mouse = new() { Flags = flag } };
+        // A same-point right click already starts at the exact preview pixel.
+        // Absolute motion can round one pixel away, which scaling magnifies at
+        // the native destination. Keep actual drags on the hardware motion path.
         MousePacket[] packets = drag
-            ? [Button(8), Motion(b), Button(16)]
+            ? a == b ? [Button(8), Button(16)] : [Button(8), Motion(b), Button(16)]
             : [Button(2), Button(4)];
         var cursor = Cursor.Position;
         int previous = input.Count;
@@ -729,8 +884,8 @@ internal static partial class GameViewRuntimeTests
             StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(overlayPoint.X - 8, overlayPoint.Y - 8, 16, 16) };
         overlay.Show();
         AcquireFixtureFocus(second);
-        // The focus prompt can leave an unrelated app between these ordinary-band
-        // fixtures. Establish the controlled stack after it closes, without moving
+        // Initial focus acquisition can leave an unrelated app between these ordinary-band
+        // fixtures. Establish the controlled stack afterward, without moving
         // any external window or changing foreground focus.
         const uint keepBoundsAndFocus = 0x0001 | 0x0002 | 0x0010 | 0x0200;
         foreach (var fixture in new[] { ordinary, first, second })
@@ -1909,6 +2064,12 @@ internal static partial class GameViewRuntimeTests
     [StructLayout(LayoutKind.Sequential)] private struct MouseData { internal int X, Y; internal uint Data, Flags, Time; internal nuint Extra; }
     [StructLayout(LayoutKind.Sequential)] private struct MousePacket { internal uint Type; internal MouseData Mouse; }
     [StructLayout(LayoutKind.Sequential)] private struct RegionBounds { internal int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] private struct GuiThreadInfo
+    {
+        internal uint Size, Flags;
+        internal nint Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        internal RegionBounds CaretBounds;
+    }
     // Two adjacent chat windows, each anchored at the bottom center. Once clamped
     // in one profile, their widths stay reduced on a later larger size in that profile.
     private sealed class BottomCenterChats(int leftWidth, int rightWidth)
@@ -2023,4 +2184,12 @@ internal static partial class GameViewRuntimeTests
     [DllImport("gdi32.dll")] private static extern nint GetStockObject(int brush);
     [DllImport("user32.dll")] private static extern bool IsZoomed(nint window);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] private static extern nint GetThreadDesktop(uint thread);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetUserObjectInformationW(
+        nint handle, int index, out int information, uint length, out uint needed);
+    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo information);
+    [DllImport("user32.dll")] private static extern nint GetThreadDpiAwarenessContext();
+    [DllImport("user32.dll")] private static extern int GetAwarenessFromDpiAwarenessContext(nint context);
+    [DllImport("user32.dll")] private static extern bool GetPhysicalCursorPos(out Point position);
 }

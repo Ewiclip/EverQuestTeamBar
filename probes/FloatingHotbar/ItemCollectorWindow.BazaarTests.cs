@@ -1,0 +1,181 @@
+using System.ComponentModel;
+using System.Windows.Data;
+using W = System.Windows;
+
+namespace TeamBar;
+
+public partial class ItemCollectorWindow
+{
+    internal static void RunBazaarUiTests(string output)
+    {
+        var app = new W.Application();
+        var window = new ItemCollectorWindow(reviewOnly: true);
+        var checks = new List<string>(); Exception? failure = null;
+        void Check(bool condition, string message)
+        { if (!condition) throw new InvalidOperationException(message); checks.Add(message); }
+        async Task Layout()
+        { await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ContextIdle); window.UpdateLayout(); }
+        window.ContentRendered += async (_, _) =>
+        {
+            using var permissions = GameDataAccess.FixtureScope(true);
+            try
+            {
+                var at = new DateTimeOffset(2026, 12, 3, 18, 0, 0, TimeSpan.Zero);
+                var client = new DetectedClient(900001, 100, 11, 0, new("Fixture", 2, 130));
+                var depot = new CollectionDepotCapture(at, "Live", Identity.BuildHash, "Fixture", "Cleric", true, true, 1,
+                    [new(100001, "Fixture collectible", 5)]);
+                var bazaar = new BazaarCapture(at, "Live", Identity.BuildHash, "Fixture", "Cleric", true, true, 3,
+                    [new(0, 100001, "Fixture collectible", 9, 1_900_000, "First trader"),
+                     new(1, 100002, "Needed collectible", 2, 2_000, "Second trader"),
+                     new(2, 100001, "Fixture collectible", 4, 30_000, "Another trader")]);
+                foreach (AppearanceTheme theme in new[] { AppearanceTheme.Light, AppearanceTheme.Dark })
+                {
+                    ThemePalette.Apply(window.Resources, theme);
+                    window.Width = 1180; window.Height = 850;
+                    window.preservingClient = true;
+                    try { window.ClientChoice.ItemsSource = new[] { client }; window.ClientChoice.SelectedItem = client; }
+                    finally { window.preservingClient = false; }
+                    window.BazaarTab.IsEnabled = true;
+                    window.DataTabs.SelectedItem = window.BazaarTab;
+                    window.review = false; window.paused = false; window.BazaarClock = () => at;
+                    window.ResetDepot(); window.ResetBazaar(); window.UpdateSummary(); await Layout();
+                    Check(!window.timer.IsEnabled && !window.targetTimer.IsEnabled && window.BazaarEmpty.IsVisible
+                        && !window.ExportControl.IsEnabled && window.SelectedSnapshot() is null,
+                        $"{theme}: an empty Bazaar preview has no runtime readers, input controls or fabricated export.");
+
+                    window.AcceptDepot(depot); window.AcceptBazaar(bazaar); window.UpdateSummary(); await Layout();
+                    Check(window.BazaarList.Items.Count == 3 && !window.BazaarEmpty.IsVisible
+                        && window.bazaarRows[0].Quantity == 9 && window.bazaarRows[0].DepotQuantity == 5
+                        && window.bazaarRows[0].PriceDisplay == BazaarDepotComparison.FormatPrice(1_900_000)
+                        && window.bazaarRows[1].DepotQuantity == 0 && window.bazaarRows[2].DepotQuantity == 5,
+                        $"{theme}: separate trader listings show price each, for-sale quantity and verified depot stock, including real zero.");
+                    Check(window.BazaarList.Items.Cast<BazaarDepotRow>().Select(row => row.ListingIndex).SequenceEqual([0, 1, 2])
+                        && window.BazaarList.Columns.Single(column => Equals(column.Header, "Price each")).SortMemberPath == "PriceCopper"
+                        && window.BazaarList.Columns.Single(column => Equals(column.Header, "In depot")).SortMemberPath == "DepotQuantity",
+                        $"{theme}: initial ordering follows the game and price/stock columns use numeric sort values.");
+                    var view = CollectionViewSource.GetDefaultView(window.BazaarList.ItemsSource);
+                    view.SortDescriptions.Add(new(nameof(BazaarDepotRow.PriceCopper), ListSortDirection.Ascending));
+                    string selectedKey = window.bazaarRows[0].Key;
+                    window.BazaarList.SelectedItem = window.bazaarRows[0];
+                    window.AcceptDepot(depot with { ObservedAtUtc = at.AddSeconds(2), Items = [depot.Items[0] with { Quantity = 6 }] });
+                    window.AcceptBazaar(bazaar with { ObservedAtUtc = at.AddSeconds(2) });
+                    window.BazaarClock = () => at.AddSeconds(2); window.UpdateSummary(); await Layout();
+                    Check(window.BazaarList.Items.Cast<BazaarDepotRow>().Select(row => row.PriceCopper).SequenceEqual([2_000L, 30_000L, 1_900_000L])
+                        && (window.BazaarList.SelectedItem as BazaarDepotRow)?.Key == selectedKey
+                        && window.bazaarRows[0].DepotQuantity == 6,
+                        $"{theme}: a stock refresh preserves numeric price sorting and selected listing.");
+                    var source = window.BazaarList.ItemsSource;
+                    window.AcceptBazaar(bazaar with { ObservedAtUtc = at.AddSeconds(3) });
+                    Check(ReferenceEquals(source, window.BazaarList.ItemsSource), $"{theme}: unchanged polling does not replace grid rows.");
+
+                    window.AcceptDepot(depot with { Items = [depot.Items[0] with { Quantity = 30 }] }); window.UpdateSummary();
+                    window.BazaarList.SelectedItem = window.bazaarRows.Single(row => row.ListingIndex == 1);
+                    window.BazaarStockThreshold.Text = "30"; await Layout();
+                    Check(window.bazaarRows.Length == 1 && window.bazaarRows[0].ListingIndex == 1
+                        && (window.BazaarList.SelectedItem as BazaarDepotRow)?.ListingIndex == 1
+                        && window.Counts.Text.Contains("1 of 3") && window.Counts.Text.Contains("2 hidden"),
+                        $"{theme}: entering thirty immediately hides both sellers at exactly thirty owned, retaining a visible selection and honest counts.");
+                    source = window.BazaarList.ItemsSource;
+                    window.AcceptBazaar(bazaar);
+                    Check(ReferenceEquals(source, window.BazaarList.ItemsSource), $"{theme}: unchanged polling with an active filter does not replace grid rows.");
+                    window.AcceptDepot(depot with { Items = [depot.Items[0] with { Quantity = 29 }] }); window.UpdateSummary();
+                    Check(window.bazaarRows.Length == 3
+                        && window.BazaarList.Items.Cast<BazaarDepotRow>().Select(row => row.PriceCopper).SequenceEqual([2_000L, 30_000L, 1_900_000L]),
+                        $"{theme}: refreshed stock below the threshold returns listings with the chosen price sort intact.");
+                    window.BazaarList.SelectedItem = window.bazaarRows[0];
+                    window.AcceptDepot(depot with { Items = [depot.Items[0] with { Quantity = 31 }] }); window.UpdateSummary();
+                    Check(window.bazaarRows.Length == 1 && window.BazaarList.SelectedItem is null,
+                        $"{theme}: stock rising above the threshold hides listings and clears a now-hidden selection.");
+                    foreach (string invalid in new[] { "0", "-1", "30.5", "not a number", "2147483648" })
+                    {
+                        window.BazaarStockThreshold.Text = invalid;
+                        Check(window.bazaarRows.Length == 3 && window.BazaarStockFilterHint.Text.Contains("Enter a whole number")
+                            && !window.Counts.Text.Contains("hidden"),
+                            $"{theme}: invalid filter '{invalid}' visibly explains the error and shows all listings instead of retaining the previous filter.");
+                    }
+                    window.BazaarStockThreshold.Text = "30";
+                    window.AcceptBazaar(bazaar with { ReportedResultCount = 2, Items = [bazaar.Items[0], bazaar.Items[2]] });
+                    Check(window.bazaarRows.Length == 0 && window.BazaarEmpty.Visibility == W.Visibility.Visible
+                        && window.BazaarEmpty.Text.Contains("All 2 listings have at least 30") && window.BazaarEmpty.Text.Contains("clear"),
+                        $"{theme}: an entirely filtered search explains why it is empty and how to reveal its results.");
+                    window.ClearBazaarStockFilter_Click(window, new());
+                    Check(window.BazaarStockThreshold.Text.Length == 0 && window.bazaarRows.Length == 2
+                        && !window.Counts.Text.Contains("hidden") && !window.BazaarStockFilterHint.Text.Contains("Enter a whole number"),
+                        $"{theme}: Clear restores all current listings and removes the filter warning without a new game search.");
+                    window.AcceptBazaar(bazaar); window.BazaarStockThreshold.Text = "30"; await Layout();
+
+                    string directory = Path.GetDirectoryName(Path.GetFullPath(output))!;
+                    GroupEditorTests.Screenshot(window.CollectorRoot, Path.Combine(directory, "bazaar-" + theme.ToString().ToLowerInvariant() + ".png"));
+                    window.Width = window.MinWidth; window.Height = window.MinHeight; await Layout();
+                    GroupEditorTests.Screenshot(window.CollectorRoot, Path.Combine(directory, "bazaar-minimum-" + theme.ToString().ToLowerInvariant() + ".png"));
+                    Check(window.BazaarList.ActualHeight > 80
+                        && window.BazaarList.TranslatePoint(new W.Point(0, window.BazaarList.ActualHeight), window.CollectorRoot).Y <= window.CollectorRoot.ActualHeight,
+                        $"{theme}: Bazaar stock remains scrollable at minimum viewer size.");
+                    Check(window.BazaarStockThreshold.IsVisible && window.BazaarStockThreshold.ActualWidth >= 100
+                        && window.BazaarStockFilterHint.TranslatePoint(new W.Point(0, window.BazaarStockFilterHint.ActualHeight), window.CollectorRoot).Y
+                            < window.BazaarList.TranslatePoint(new W.Point(0, 0), window.CollectorRoot).Y,
+                        $"{theme}: the quantity filter and explanation remain visible above the list at minimum viewer size.");
+
+                    window.depotError = "Synthetic failed read"; window.UpdateSummary();
+                    Check(window.bazaarRows.Length == 3 && window.bazaarRows.All(row => row.DepotQuantity is null && row.DepotQuantityDisplay == "—")
+                        && window.BazaarState.Text.Contains("unknown", StringComparison.OrdinalIgnoreCase)
+                        && window.BazaarState.Text.Contains("Stock filter will apply") && window.Counts.Text.Contains("0 hidden"),
+                        $"{theme}: depot read failure reveals all current listings as unknown despite the active filter, without fabricating zero.");
+                    window.depotError = null; window.AcceptDepot(depot with { IsOpen = false, Complete = false, Items = [] }); window.UpdateSummary();
+                    Check(window.bazaarRows.All(row => row.DepotQuantity is null), $"{theme}: a closed depot cannot certify previously displayed quantities.");
+                    window.AcceptDepot(depot); window.BazaarClock = () => at.AddSeconds(20);
+                    window.AcceptBazaar(bazaar with { ObservedAtUtc = at.AddSeconds(20) }); window.UpdateSummary();
+                    Check(window.bazaarRows.Length == 3 && window.bazaarRows.All(row => row.DepotQuantity is null),
+                        $"{theme}: fresh bazaar listings never reuse expired depot counts.");
+                    window.BazaarClock = () => at.AddSeconds(40); window.UpdateBazaar();
+                    Check(window.bazaarRows.Length == 0 && window.Counts.Text.Contains("Waiting"),
+                        $"{theme}: listings and their summary expire even while a reader could still be busy.");
+
+                    window.BazaarClock = () => at; window.AcceptBazaar(bazaar); window.paused = true; window.UpdateSummary();
+                    Check(window.bazaarRows.Length == 0 && window.BazaarState.Text.Contains("Resume"),
+                        $"{theme}: pausing immediately removes actionable comparison rows.");
+                    window.paused = false; window.UpdateSummary();
+                    using (GameDataAccess.FixtureScope(false))
+                    {
+                        window.UpdateSummary();
+                        Check(window.bazaarRows.Length == 0 && window.BazaarState.Text.Contains("Enable Data Collection"),
+                            $"{theme}: permission loss immediately clears the current comparison.");
+                    }
+                    window.AcceptBazaar(bazaar with { CharacterClass = "Warrior" }); window.UpdateSummary();
+                    Check(window.bazaarRows.Length == 0, $"{theme}: selected-character persona mismatches cannot show stock for another reading.");
+                    window.AcceptBazaar(bazaar with { Complete = false, Items = [] }); window.UpdateSummary();
+                    Check(window.bazaarRows.Length == 0 && window.BazaarState.Text.Contains("loading"),
+                        $"{theme}: a changing search clears the previous listing set until a complete reading arrives.");
+                    window.AcceptBazaar(bazaar); window.bazaarError = "Synthetic failed read"; window.UpdateSummary();
+                    Check(window.bazaarRows.Length == 0, $"{theme}: failed Bazaar refresh does not retain actionable old listings.");
+                    for (int retry = 0; retry < 3; retry++)
+                    {
+                        window.bazaarError = null; window.AcceptBazaar(bazaar); window.UpdateSummary();
+                        window.bazaarError = "Synthetic failed read"; window.UpdateSummary();
+                    }
+                    window.bazaarError = null; window.AcceptBazaar(bazaar); window.UpdateSummary();
+                    Check(CollectionViewSource.GetDefaultView(window.BazaarList.ItemsSource).SortDescriptions.Count == 1
+                        && window.BazaarList.Items.Cast<BazaarDepotRow>().Select(row => row.PriceCopper).SequenceEqual([2_000L, 30_000L, 1_900_000L]),
+                        $"{theme}: repeated failed and successful refreshes preserve one price sort without accumulating hidden sorts.");
+                    window.bazaarError = "Synthetic failed read"; window.UpdateSummary();
+                    window.ResetBazaar(); window.AcceptBazaar(bazaar); window.UpdateSummary();
+                    Check(CollectionViewSource.GetDefaultView(window.BazaarList.ItemsSource).SortDescriptions.Count == 0
+                        && window.BazaarList.Columns.All(column => column.SortDirection is null)
+                        && window.BazaarList.Items.Cast<BazaarDepotRow>().Select(row => row.ListingIndex).SequenceEqual([0, 1, 2]),
+                        $"{theme}: resetting an unavailable sorted comparison restores game order without hidden sorting.");
+                    window.bazaarError = null; window.AcceptBazaar(bazaar); window.UpdateSummary();
+                    window.DataTabs.SelectedItem = window.CollectionDepotTab;
+                    Check(window.bazaarCapture is null && window.BazaarList.Items.Count == 0 && window.BazaarStockThreshold.Text == "30",
+                        $"{theme}: leaving the tab clears its listing cache while retaining the stock filter for the next visit.");
+                    window.BazaarStockThreshold.Clear();
+                    window.review = true;
+                }
+                CollectorFormat.WriteNew(output, new { passed = true, checks, gameInputSent = false, processMemoryRead = false });
+            }
+            catch (Exception error) { failure = error; }
+            finally { window.Close(); }
+        };
+        app.Run(window);
+        if (failure is not null) throw failure;
+    }
+}

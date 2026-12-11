@@ -10,6 +10,7 @@ internal sealed record GatheringObservation(string Kind, string Name, ObservedZo
     public string ZoneName => Zone.Name;
     public string Seen => SeenAtUtc.ToLocalTime().ToString("g");
 }
+internal sealed record LootLogDropObservation(string ItemName, string NpcName, ObservedZone Zone, DateTimeOffset SeenAtUtc);
 internal sealed record GatheringHistorySnapshot(int SchemaVersion, string SourceKind, string ClientChannel,
     string BuildSha256, string Decoder, GatheringObservation[] Observations);
 
@@ -24,8 +25,10 @@ internal sealed class GatheringLogReader
     private DateTimeOffset previousRead;
     private bool waitingForZone;
     private string? requiredZoneName;
+    internal LootLogDropObservation[] LootDrops { get; private set; } = [];
     internal string Status { get; private set; } = "Waiting for a verified zone and a character log.";
     private static readonly Regex Success = new(@"\A(?:You have scrounged up (?<foraged>[^\r\n]+)\.|You caught (?<fished>[^\r\n]+)!)\z", RegexOptions.CultureInvariant);
+    private static readonly Regex LootDrop = new(@"\A--You have looted (?<item>.+?) from (?<npc>.+?) ?\.--\z", RegexOptions.CultureInvariant);
     internal static bool MatchesClientLog(string path, string installation, string character) =>
         string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), Path.GetFullPath(Path.Combine(installation, "Logs")), StringComparison.OrdinalIgnoreCase)
         && Path.GetFileName(path).StartsWith("eqlog_" + character + "_", StringComparison.OrdinalIgnoreCase)
@@ -41,8 +44,24 @@ internal sealed class GatheringLogReader
             || name.Equals("nothing", StringComparison.OrdinalIgnoreCase)) return null;
         return (kind, name);
     }
+    internal static (string ItemName, string NpcName)? ParseLootDrop(string text)
+    {
+        if (text.Length > 512) return null;
+        var match = LootDrop.Match(text);
+        if (!match.Success) return null;
+        string item = match.Groups["item"].Value.Trim();
+        string npc = match.Groups["npc"].Value.Trim();
+        int article = item.IndexOf(' ');
+        if (article > 0 && item[..article] is "a" or "an" or "the")
+            item = item[(article + 1)..].Trim();
+        if (npc.EndsWith("'s corpse", StringComparison.Ordinal)) npc = npc[..^9].TrimEnd();
+        if (item.Length is < 1 or > 255 || npc.Length is < 1 or > 64
+            || item.Any(c => char.IsControl(c) || c == '\ufffd') || npc.Any(c => char.IsControl(c) || c == '\ufffd')) return null;
+        return (item, npc);
+    }
     internal GatheringObservation[] Poll(string path, ObservedZone zone, DateTimeOffset now)
     {
+        LootDrops = [];
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var creation = File.GetCreationTimeUtc(path);
         bool reset = activePath != path || creation != created || file.Length < offset || now - previousRead > TimeSpan.FromSeconds(15);
@@ -58,7 +77,7 @@ internal sealed class GatheringLogReader
         {
             activePath = path; created = creation; offset = file.Length;
             waitingForZone = false; requiredZoneName = null;
-            Status = "Watching new successes. Enable game logging with /log on; old log entries are not imported.";
+            Status = "Watching new successes and loot. Enable game logging with /log on; old log entries are not imported.";
             return [];
         }
         file.Position = offset;
@@ -70,6 +89,7 @@ internal sealed class GatheringLogReader
         if (last < 0) { if (!stable) offset = file.Length; return []; }
         offset += last + 1;
         var result = new List<GatheringObservation>();
+        var lootDrops = new List<LootLogDropObservation>();
         string[] lines = Encoding.UTF8.GetString(bytes, 0, last + 1).Split('\n');
         foreach (string raw in lines)
         {
@@ -83,16 +103,19 @@ internal sealed class GatheringLogReader
                 requiredZoneName = message.StartsWith("You have entered ", StringComparison.Ordinal) ? message[17..].TrimEnd('.') : null;
                 continue;
             }
-            if (!stable || ParseSuccess(message) is not { } success) continue;
-            if (!DateTimeOffset.TryParseExact(line[1..end], ["ddd MMM dd HH:mm:ss yyyy", "ddd MMM  d HH:mm:ss yyyy", "ddd MMM d HH:mm:ss yyyy"],
+            if (!stable || !DateTimeOffset.TryParseExact(line[1..end], ["ddd MMM dd HH:mm:ss yyyy", "ddd MMM  d HH:mm:ss yyyy", "ddd MMM d HH:mm:ss yyyy"],
                 CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var at) || now - at > TimeSpan.FromSeconds(15) || at > now.AddSeconds(2)) continue;
+            if (ParseLootDrop(message) is { } loot)
+            { lootDrops.Add(new(loot.ItemName, loot.NpcName, zone, at.ToUniversalTime())); continue; }
+            if (ParseSuccess(message) is not { } success) continue;
             result.Add(new(success.Kind, success.Name, zone, at.ToUniversalTime()));
         }
+        LootDrops = lootDrops.ToArray();
         // Discard any unfinished line if its zone interval was uncertain. It
         // must not become attributed to a different zone when completed later.
         if (!stable) offset = file.Length;
         Status = waitingForZone ? "Waiting for the logged zone transition to match a fresh game reading."
-            : "Watching new forage and fishing successes; zone verified. Only source associations are shared.";
+            : "Watching new gathering successes and loot; zone verified. Only source associations are shared.";
         return result.ToArray();
     }
 }

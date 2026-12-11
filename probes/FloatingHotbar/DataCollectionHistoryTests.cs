@@ -71,8 +71,43 @@ internal static class DataCollectionHistoryTests
         sourceHistory.Accept(novemberLoot with { ObservedAtUtc = at.AddSeconds(6), Items = [] });
         Check(sourceHistory.Drops.Length == 4, "looted entries remain visible in the current collection session");
         var unmatched = new DataCollectionHistory(); unmatched.Accept(novemberLoot with { Context = new(freeport, []) });
-        Check(unmatched.Drops.Length == 4 && TeamBar.ContributionSources.Drops(unmatched.Drops, sharingSource).Length == 0,
-            "unmatched drops remain inspectable but cannot be shared with an inferred zone");
+        Check(unmatched.Drops.Length == 4 && TeamBar.ContributionSources.Drops(unmatched.Drops, sharingSource).Length == 3,
+            "direct loot sources can share their verified first observation zone without a matching corpse");
+        var firstKeys = unmatched.Drops.Select(d => d.Key).Order().ToArray();
+        var nextZone = new ObservedZone(382, "freeporteast", "East Freeport");
+        var carriedLoot = novemberLoot with { ObservedAtUtc = at.AddSeconds(8), Context = new(nextZone,
+            [new(rat.CorpseId, rat.Name, 30, nextZone), new(secondRat.CorpseId, secondRat.Name, 30, nextZone),
+                new(pawn.CorpseId, pawn.Name, 30, nextZone)]) };
+        unmatched.Accept(carriedLoot);
+        var retained = TeamBar.ContributionSources.Drops(unmatched.Drops, sharingSource);
+        Check(unmatched.Drops.Length == 4 && unmatched.Drops.Select(d => d.Key).Order().SequenceEqual(firstKeys)
+            && unmatched.Drops.All(d => d.ObservationZone == freeport && d.Zone is null && d.Level is null
+                && d.Evidence == "direct-loot-entry-source-record" && d.FirstSeenUtc == at && d.LastSeenUtc == at.AddSeconds(8))
+            && retained.Length == 3 && retained.All(d => d.Payload.GetProperty("zone").GetProperty("id").GetInt32() == freeport.Id),
+            "continuously retained loot stays associated with its first verified zone even if corpse IDs and names match in the next zone");
+        unmatched.Accept(carriedLoot with { ObservedAtUtc = at.AddSeconds(10), Context = null });
+        Check(unmatched.Drops.All(d => d.ObservationZone == freeport),
+            "a temporarily unavailable zone cannot erase the first verified source zone");
+        var matchedHistory = new DataCollectionHistory(); matchedHistory.Accept(novemberLoot); matchedHistory.Accept(carriedLoot);
+        Check(matchedHistory.Drops.All(d => d.Zone == freeport && d.ObservationZone == freeport && d.Level is 1 or 2),
+            "retained matched-corpse context is not relabeled or enriched by recycled corpse IDs in another zone");
+        unmatched.Accept(carriedLoot with { Items = [], ObservedAtUtc = at.AddSeconds(12) });
+        unmatched.Accept(carriedLoot with { ObservedAtUtc = at.AddSeconds(14) });
+        Check(unmatched.Drops.Length == 8 && unmatched.Drops.Count(d => d.ObservationZone == freeport) == 4
+            && unmatched.Drops.Count(d => d.ObservationZone == nextZone && d.Zone == nextZone && d.Level == 30) == 4
+            && TeamBar.ContributionSources.Drops(unmatched.Drops, sharingSource).Length == 6,
+            "an entry observed again after absence starts a new source association in its newly verified zone");
+        var unknownZone = new DataCollectionHistory(); unknownZone.Accept(novemberLoot with { Context = null });
+        Check(TeamBar.ContributionSources.Drops(unknownZone.Drops, sharingSource).Length == 0,
+            "direct sources with no verified zone cannot be shared");
+        unknownZone.Accept(novemberLoot with { ObservedAtUtc = at.AddSeconds(2), Context = new(freeport, []) });
+        Check(unknownZone.Drops.All(d => d.ObservationZone is null && d.FirstSeenUtc == at)
+            && TeamBar.ContributionSources.Drops(unknownZone.Drops, sharingSource).Length == 0,
+            "an initially unavailable zone stays unverified because a later current-zone reading cannot prove the retained source did not travel");
+        unknownZone.Accept(novemberLoot with { ObservedAtUtc = at.AddSeconds(4) });
+        Check(unknownZone.Drops.All(d => d.Zone == freeport && d.ObservationZone == freeport)
+            && TeamBar.ContributionSources.Drops(unknownZone.Drops, sharingSource).Length == 3,
+            "a matched corpse can establish a retained source's zone after its first reading lacked context");
         var effectsHistory = new DataCollectionHistory();
         var withEffects = inspection with { Items = [inspection.Items[0] with { Effects = [new("Focus", 32015, "Radiant Resurgence")] }] };
         effectsHistory.Accept(withEffects);

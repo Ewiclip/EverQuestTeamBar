@@ -27,6 +27,18 @@ internal static class Program
             // These suites use only isolated fixture state, before even reading
             // real user preferences or setting up any UI/input service.
             if (args.Length == 2 && args[0] == "--game-view-layout-test") { GameViewLayoutTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--game-view-diagnostics-test") { TeamBar.GameViewDiagnosticsTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--game-view-trace-test") { TeamBar.GameViewTraceTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--game-view-exit-watch-test") { TeamBar.GameViewClientExitWatchTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--game-view-trace-exit-fixture") return TeamBar.GameViewClientExitWatchTests.RunFixture(args[1]);
+            if (args.Length == 2 && args[0] == "--collection-depot-export-test") { TeamBar.CollectionDepotExportTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--collector-startup-test") { TeamBar.TeamBarApplication.RunCollectorStartupTests(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--extended-item-contribution-test") { TeamBar.ExtendedItemContributionTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--collection-depot-decoder-test") { CollectorFormat.WriteNew(args[1], CollectionDepotDecoderTests.Run()); return 0; }
+            if (args.Length == 3 && args[0] == "--collection-depot-resolver-test") { CollectorFormat.WriteNew(args[2], CollectionDepotDecoderTests.RunResolver(args[1])); return 0; }
+            if (args.Length == 2 && args[0] == "--bazaar-compare-test") { TeamBar.BazaarDepotComparisonTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--bazaar-decoder-test") { CollectorFormat.WriteNew(args[1], BazaarDecoderTests.Run()); return 0; }
+            if (args.Length == 3 && args[0] == "--bazaar-resolver-test") { CollectorFormat.WriteNew(args[2], BazaarDecoderTests.RunResolver(args[1])); return 0; }
             if (args.Length == 2 && args[0] == "--action-sequence-model-test") { ActionSequenceModelTests.Run(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--repeat-settings-test") { RepeatSettingsTests.Run(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--saved-input-settings-test") { TeamBar.SavedInputSettingsTests.Run(args[1]); return 0; }
@@ -51,7 +63,7 @@ internal static class Program
                 TeamBar.GameViewRuntimeTests.RunRendererFixture(new(int.Parse(args[1]), int.Parse(args[2])));
                 return 0;
             }
-            if (args.Length == 2 && args[0] is "--game-view-runtime-test" or "--game-view-multiscreen-test" or "--game-view-editor-test" or "--game-view-switch-matrix-test")
+            if (args.Length == 2 && args[0] is "--game-view-runtime-test" or "--game-view-multiscreen-test" or "--game-view-editor-test" or "--game-view-switch-matrix-test" or "--game-view-restore-test" or "--game-view-picture-recovery-test" or "--game-view-trace-integration-test")
             {
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.EnableVisualStyles();
@@ -59,6 +71,9 @@ internal static class Program
                 if (args[0] == "--game-view-runtime-test") TeamBar.GameViewRuntimeTests.Run(args[1]);
                 else if (args[0] == "--game-view-multiscreen-test") TeamBar.GameViewRuntimeTests.Run(args[1], multiScreenOnly: true);
                 else if (args[0] == "--game-view-switch-matrix-test") TeamBar.GameViewRuntimeTests.RunSwitchMatrix(args[1]);
+                else if (args[0] == "--game-view-restore-test") TeamBar.GameViewRuntimeTests.RunRestoreTests(args[1]);
+                else if (args[0] == "--game-view-picture-recovery-test") TeamBar.GameViewRuntimeTests.RunPictureRecovery(args[1]);
+                else if (args[0] == "--game-view-trace-integration-test") TeamBar.GameViewRuntimeTests.RunTraceIntegration(args[1]);
                 else TeamBar.GameViewEditorTests.Run(args[1]);
                 return 0;
             }
@@ -87,6 +102,7 @@ internal static class Program
             if (args.Length == 1 && args[0] == "--spell-input-host") { return TeamBar.TeamBarApplication.Run(["--spell-overlays"]); }
             if (args.Length == 2 && args[0] == "--spell-overlay-test") { TeamBar.SpellOverlayTests.Run(args[1]); return 0; }
             if (args.Length == 3 && args[0] == "--spell-columns-test") { TeamBar.SpellColumnTests.Run(args[1], args[2]); return 0; }
+            if (args.Length == 2 && args[0] == "--spell-container-test") { TeamBar.SpellColumnTests.Run(null, args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--pipe-disconnect-test") { TeamBar.PipeDisconnectTests.Run(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--spell-overlay-ui-test")
             {
@@ -107,7 +123,19 @@ internal static class Program
             if (args.Length == 3 && args[0] == "--inspection-export-fixture") { TeamBar.ItemSpellCollectionTests.ExportCapture(args[1], args[2]); return 0; }
             if (args.Length == 2 && args[0] == "--collector-identity-scan") { CollectorFormat.WriteNew(args[1], CollectorIdentity.Discover()); return 0; }
             if (args.Length == 2 && args[0] == "--items-ui-test") { TeamBar.ItemCollectorWindow.RunUiTests(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--bazaar-ui-test") { TeamBar.ItemCollectorWindow.RunBazaarUiTests(args[1]); return 0; }
+            if (args.Length == 3 && args[0] == "--bazaar-capture")
+            { CollectorFormat.WriteNew(args[2], BazaarDecoder.Capture(int.Parse(args[1]))); return 0; }
             if (args.Length == 2 && args[0] == "--contribution-payload-test") { TeamBar.ContributionPayloadTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--loot-contribution-test")
+            {
+                string fixtures = Path.GetFullPath(args[1]) + ".fixtures";
+                if (Directory.Exists(fixtures)) throw new IOException("Choose a fresh loot fixture path.");
+                Directory.CreateDirectory(fixtures);
+                CollectorFormat.WriteNew(args[1], new { passed = true, checks = TeamBar.LootContributionTests.Run(fixtures),
+                    gameInputSent = false, processMemoryRead = false, uploadsSent = false });
+                return 0;
+            }
             if (args.Length == 2 && args[0] == "--contribution-client-test") { TeamBar.ContributionClientTests.Run(args[1]).GetAwaiter().GetResult(); return 0; }
             if (args.Length == 2 && args[0] == "--beta-merchant-import-test") { TeamBar.BetaMerchantImportFixtureTests.Run(args[1]); return 0; }
             if (args.Length is 3 or 4 && args[0] == "--items-review") { TeamBar.ItemCollectorWindow.Review(args[1], args[2], args.Length == 4 ? Enum.Parse<TeamBar.AppearanceTheme>(args[3], true) : TeamBar.AppearanceTheme.Light); return 0; }
@@ -124,7 +152,7 @@ internal static class Program
             if (args.Length == 3 && args[0] == "--target-layout-report") { CollectorFormat.WriteNew(args[2], TargetLayoutResolver.Describe(args[1])); return 0; }
             if (args.Length == 3 && args[0] == "--collection-resolver-test") { CollectionResolverTests.Run(args[1], args[2]); return 0; }
             if (args.Length == 3 && args[0] == "--target-resolver-test") { TargetResolverTests.Run(args[1], args[2]); return 0; }
-            if (args.Length == 3 && args[0] == "--target-capture") { CollectorFormat.WriteNew(args[2], TargetBuffDecoder.CaptureTarget(int.Parse(args[1]))); return 0; }
+            if (args.Length == 3 && args[0] == "--target-capture") { CollectorFormat.WriteNew(args[2], TargetBuffDecoder.CaptureTarget(int.Parse(args[1]), classifyPets: true)); return 0; }
             if (args.Length == 3 && args[0] == "--installation-path-test") { TeamBar.InstallationInputPathTests.Run(int.Parse(args[1]), args[2]); return 0; }
             if (args.Length == 2 && args[0] == "--target-buffs-test") { CollectorFormat.WriteNew(args[1], TargetBuffDecoderTests.Run()); return 0; }
             if (args.Length == 2 && args[0] == "--surface-test") { CollectorFormat.WriteNew(args[1], SurfaceDecoderTests.Run()); return 0; }
@@ -145,6 +173,7 @@ internal static class Program
             if (args.Length == 2 && args[0] == "--app-instance-test") { TeamBar.AppInstanceCoordinatorTests.Run(args[1]); return 0; }
             if (args.Length >= 3 && args[0] == "--app-instance-fixture") { TeamBar.AppInstanceCoordinatorTests.RunFixture(args[1], args[2], args[3..]); return 0; }
             if (args.Length == 2 && args[0] == "--app-runtime-test") { AppInputSessionTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--app-reconnect-test") { AppInputSessionTests.Run(args[1], reconnectOnly: true); return 0; }
             if (args.Length == 2 && args[0] == "--native-host-test") { BackendNativeHostTests.Run(args[1]); return 0; }
 
             if (args.Length == 2 && args[0] == "--direct-input-test") { DirectInputTests.Run(args[1]); return 0; }
@@ -260,6 +289,7 @@ internal static class Program
     }
 }
 
+#if !TEAMBAR_PUBLIC_RELEASE
 internal sealed class Hotbar : Form
 {
     private readonly BarProfile profile;
@@ -579,6 +609,7 @@ internal sealed class Hotbar : Form
     }
 }
 
+#endif
 internal static class Native
 {
     [StructLayout(LayoutKind.Sequential)] internal struct Point { internal int X, Y; }

@@ -12,6 +12,21 @@ public partial class SpellOverlayManagerWindow
     private readonly C.ComboBox spellViewChoice = new() { ItemsSource = new[] { "Compact · three per row", "Spell list · full row" }, MinHeight = 32, Margin = new(0, 6, 0, 0) };
     private readonly Dictionary<string, D.Point> columnOffsets = [];
     private readonly Dictionary<string, D.Size> columnSizes = [];
+    private sealed record ColumnGroupLayout(SpellOverlayDefinition[] Members, SpellOverlayDefinition[] Visible,
+        SpellOverlayDefinition[] Hidden, SpellBarContainer? Container);
+    private ColumnGroupLayout[] ResolveColumnGroups(SpellOverlayDefinition[] configured, Dictionary<string, GameFrame?> frames) =>
+        configured.GroupBy(SpellColumnLayout.Key).Select(group =>
+        {
+            var members = group.OrderBy(d => d.ColumnOrder).ThenBy(d => d.Id, StringComparer.Ordinal).ToArray();
+            return new ColumnGroupLayout(members, members.Where(d => frames[d.Id] is not null).ToArray(),
+                members.Where(d => frames[d.Id] is null).ToArray(), containers.FirstOrDefault(c => c.Id == members[0].ColumnGroup));
+        }).ToArray();
+    private void PruneColumnPlacements(SpellOverlayDefinition[] active)
+    {
+        var retained = active.Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var id in columnOffsets.Keys.Where(id => !retained.Contains(id)).ToArray()) columnOffsets.Remove(id);
+        foreach (var id in columnSizes.Keys.Where(id => !retained.Contains(id)).ToArray()) columnSizes.Remove(id);
+    }
     private void InitializeColumnSettings()
     {
         var host = (C.StackPanel)BarSettingsPanel.Child;
@@ -84,16 +99,18 @@ public partial class SpellOverlayManagerWindow
             ? d with { Scale = preview.Scale } : d).ToArray();
         lastColumnDefinitions=configured;lastColumnFrames=frames;
         var liveSlots=new HashSet<(string Container,string? Before)>();
-        ReconcileColumnOwners(configured,frames);
-        foreach (var group in configured.GroupBy(SpellColumnLayout.Key))
+        // Ownership and placement must agree on the first visible column, including
+        // persona changes and host removal. Resolve their shared ordering once per pass.
+        var groups = ResolveColumnGroups(configured, frames);
+        ReconcileColumnOwners(groups);
+        foreach (var group in groups)
         {
-            var members = group.OrderBy(d => d.ColumnOrder).ThenBy(d => d.Id, StringComparer.Ordinal).ToArray();
-            var visible = members.Where(d => frames[d.Id] is not null).ToArray();
-            foreach (var hidden in members.Except(visible)) { floating[hidden.Id].ClearColumnPlacement(); floating[hidden.Id].Place(hidden, null); }
+            var members = group.Members; var visible = group.Visible;
+            foreach (var hidden in group.Hidden) { floating[hidden.Id].ClearColumnPlacement(); floating[hidden.Id].Place(hidden, null); }
             if (visible.Length == 0) { if(members[0].ColumnGroup is {} absent) editingContainers.Remove(absent); continue; }
             if (members[0].ColumnGroup is null) { floating[members[0].Id].ClearColumnPlacement(); floating[members[0].Id].Place(members[0], frames[members[0].Id]); continue; }
             var root = members[0]; var anchor = frames[root.Id] ?? frames[visible[0].Id]!;
-            var container=containers.FirstOrDefault(c=>c.Id==root.ColumnGroup);
+            var container=group.Container;
             bool adding=container is not null && editingContainers.Contains(container.Id);
             if(container is not null)
             {

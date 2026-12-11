@@ -150,11 +150,36 @@ internal sealed partial class GameViewPlacements
         return (frame, normal);
     }
 
+    private Entry ReachableRecoveryEntry(nint h, Entry entry)
+    {
+        // SetWindowPlacement brings a wholly off-screen normal window back onto
+        // the desktop. Do not demand an unreachable saved location forever, or
+        // leave its pending recovery blocking every subsequent layout. Preserve
+        // the original resolution and normal/maximized choice; only relocate a
+        // normal frame with no overlap at all with any connected display.
+        if (entry.OriginalPlacement.Maximized || Screen.AllScreens.Any(s => s.Bounds.IntersectsWith(entry.Original)))
+            return entry;
+        var display = Screen.FromRectangle(entry.Original);
+        var frame = new Rectangle(WindowLayouts.Clamp(entry.Original.Location, entry.Original.Size,
+            [display.WorkingArea]), entry.Original.Size);
+        var offset = WorkOffset(h, display);
+        var saved = entry.OriginalPlacement;
+        var normal = new Rectangle(frame.Left - offset.X, frame.Top - offset.Y,
+            saved.Right - saved.Left, saved.Bottom - saved.Top);
+        var reachable = entry with { Original = frame, OriginalPlacement = saved with
+        {
+            Left = normal.Left, Top = normal.Top, Right = normal.Right, Bottom = normal.Bottom
+        }, NormalOffset = offset };
+        entries[entries.IndexOf(entry)] = reachable;
+        Save(); // A failed or interrupted recovery retries the same verified target.
+        return reachable;
+    }
+
     private static void PositionOuter(nint h, string character, Rectangle bounds, bool exactSize = false)
     {
         const uint skipSizeNegotiation = 0x0400; // SWP_NOSENDCHANGING; Windows still delivers the resulting WM_SIZE.
         uint flags = noActivationOrOrder | (exactSize ? skipSizeNegotiation : 0u);
-        if (!Native.SetWindowPos(h, 0, bounds.X, bounds.Y, bounds.Width, bounds.Height, flags))
+        if (!SetWindowPos(h, 0, bounds.X, bounds.Y, bounds.Width, bounds.Height, flags))
             throw new InvalidOperationException($"Windows could not position {character}'s native frame.");
     }
 
@@ -199,7 +224,7 @@ internal sealed partial class GameViewPlacements
                 var origin = OriginBeforeMaximize(Bounds(h).Size, destination.Bounds);
                 const uint noSize = 0x0001;
                 if (!GameViewWindows.Available(h, pid) ||
-                    !Native.SetWindowPos(h, 0, origin.X, origin.Y, 0, 0, noActivationOrOrder | noSize))
+                    !SetWindowPos(h, 0, origin.X, origin.Y, 0, 0, noActivationOrOrder | noSize))
                     throw new InvalidOperationException($"Windows could not move {character} to its master screen.");
                 if (!GameViewWindows.Available(h, pid))
                     throw new InvalidOperationException($"{character}'s window changed while moving to its master screen.");
@@ -251,14 +276,14 @@ internal sealed partial class GameViewPlacements
                 const uint noChanging = 0x0400; // SWP_NOSENDCHANGING
                 var work = Screen.FromRectangle(target).WorkingArea;
                 int x = target.Contains(work) ? work.Left + 1 : outer.Left;
-                if (!Native.SetWindowPos(h, 0, x, outer.Y, outer.Width, outer.Height, noActivationOrOrder | noChanging))
+                if (!SetWindowPos(h, 0, x, outer.Y, outer.Width, outer.Height, noActivationOrOrder | noChanging))
                 {
                     if (natural is not null) break;
                     throw new InvalidOperationException($"Windows could not size {character}'s maximized game to its slot.");
                 }
             }
             if (Bounds(h).Location != outer.Location &&
-                !Native.SetWindowPos(h, 0, outer.X, outer.Y, 0, 0, noActivationOrOrder | 0x0401)) // NOSENDCHANGING | NOSIZE
+                !SetWindowPos(h, 0, outer.X, outer.Y, 0, 0, noActivationOrOrder | 0x0401)) // NOSENDCHANGING | NOSIZE
             {
                 if (natural is not null) break;
                 throw new InvalidOperationException($"Windows could not move {character}'s maximized game to its slot.");
@@ -393,7 +418,7 @@ internal sealed partial class GameViewPlacements
     }
 
     private static bool SendSystemCommand(nint h, int pid, nuint command) => GameViewWindows.SameOwner(h, pid) &&
-        SendMessageTimeoutW(h, 0x0112, command, 0, 0x0002 | 0x0020, 5000, out _) != 0; // WM_SYSCOMMAND
+        SendTracedMessage(h, 0x0112, command, 5000); // WM_SYSCOMMAND
 
     private readonly record struct WindowRegion(int CopyKind, int Kind, Rectangle Box)
     {
@@ -489,7 +514,7 @@ internal sealed partial class GameViewPlacements
     }
 
     private static bool SendSizingNotice(nint h, uint message, uint timeout = 1000) =>
-        SendMessageTimeoutW(h, message, 0, 0, 0x0002 | 0x0020, timeout, out _) != 0; // ABORTIFHUNG | ERRORONEXIT
+        SendTracedMessage(h, message, 0, timeout);
 
     private static uint ReadStyle(nint h, int index)
     {
@@ -513,7 +538,7 @@ internal sealed partial class GameViewPlacements
     private static void ClearFittedMaximum(nint h)
     {
         if (ChangeStyle(h, styleIndex, maximizedStyle, 0u) &&
-            !Native.SetWindowPos(h, 0, 0, 0, 0, 0, frameChanged | noActivationOrOrder | 0x0003))
+            !SetWindowPos(h, 0, 0, 0, 0, 0, frameChanged | noActivationOrOrder | 0x0003))
             throw new InvalidOperationException("Windows could not refresh the fitted game window's frame.");
     }
 
@@ -525,7 +550,7 @@ internal sealed partial class GameViewPlacements
         bool changed = ChangeStyle(h, styleIndex, changedStyles, frame.Styles);
         changed |= ChangeStyle(h, extendedIndex, frame.ExtendedStyles & frameExStyles, frame.ExtendedStyles);
         const uint keepPositionAndSize = 0x0001 | 0x0002;
-        if (changed && !Native.SetWindowPos(h, 0, 0, 0, 0, 0, frameChanged | noActivationOrOrder | keepPositionAndSize))
+        if (changed && !SetWindowPos(h, 0, 0, 0, 0, 0, frameChanged | noActivationOrOrder | keepPositionAndSize))
             throw new InvalidOperationException("Windows could not restore the game window frame.");
     }
 
@@ -553,6 +578,8 @@ internal sealed partial class GameViewPlacements
         if (saved.Any(e => e is null || e.OriginalPlacement is null || e.Window == 0 || e.Pid <= 0
             || e.Original.Width <= 0 || e.Original.Height <= 0 || e.Parked.Width <= 0 || e.Parked.Height <= 0))
             throw new InvalidDataException("The layout recovery file contains an invalid game window.");
+        foreach (var entry in saved)
+            GameViewTrace.RegisterCurrent((nint)entry.Window, entry.Pid, entry.Started, entry.OriginalPlacement.Character);
         entries.AddRange(saved);
         Restore();
     }
@@ -571,27 +598,56 @@ internal sealed partial class GameViewPlacements
             catch (Exception ex) { error ??= ex; }
         }
         Save();
-        if (error is not null) throw new InvalidOperationException("The layout could not restore every game window.", error);
+        if (error is not null) throw new InvalidOperationException("The layout could not restore every game window. " + error.Message, error);
     }
 
     private void RestoreOne(Entry entry)
     {
         nint h = (nint)entry.Window;
-        ReleaseCaptionCover(h);
-        if (!GameViewWindows.SameOwner(h, entry.Pid)) return;
-        using var process = Process.GetProcessById(entry.Pid);
-        if (process.StartTime.ToUniversalTime().Ticks != entry.Started) return;
-        if (persist)
+        bool minimized, keepUserMove;
+        WindowPlacement? minimizedPlacement;
+        Exception? snapshotError = null;
+        try
         {
-            var actual = ClientSessions.ReadScreenWindow(entry.Pid);
-            if (actual.Window != entry.Window || actual.StartedUtcTicks != entry.Started ||
-                actual.Installation is not { Channel: "Live" } installation) return;
-            // Older entries identify their installation via the journal filename.
-            if (entry.InstallationDirectory is { } directory
-                ? !ScreenInstallation.Same(directory, installation.Directory)
-                : !Path.GetFileName(Journal).Equals(ScreenInstallation.RecoveryName(journalName, installation.Directory), StringComparison.OrdinalIgnoreCase))
-                return;
+            if (!GameViewWindows.SameOwner(h, entry.Pid)) return;
+            using var process = Process.GetProcessById(entry.Pid);
+            if (process.StartTime.ToUniversalTime().Ticks != entry.Started) return;
+            if (persist)
+            {
+                var actual = ClientSessions.ReadScreenWindow(entry.Pid);
+                if (actual.Window != entry.Window || actual.StartedUtcTicks != entry.Started ||
+                    actual.Installation is not { Channel: "Live" } installation) return;
+                // Older entries identify their installation via the journal filename.
+                if (entry.InstallationDirectory is { } directory
+                    ? !ScreenInstallation.Same(directory, installation.Directory)
+                    : !Path.GetFileName(Journal).Equals(ScreenInstallation.RecoveryName(journalName, installation.Directory), StringComparison.OrdinalIgnoreCase))
+                    return;
+            }
+            // Removing an owned crop, frame policy or topmost flag can itself make
+            // EQ rebuild its native frame. Decide whether an external move already
+            // happened before any of those changes, not from the resulting frame.
+            minimized = GameViewWindows.Minimized(h);
+            minimizedPlacement = minimized ? ReadPlacement(h) : null;
+            var beforeCleanup = minimizedPlacement?.Normal.Rectangle ?? Bounds(h);
+            if (minimized) beforeCleanup.Offset(entry.NormalOffset);
+            keepUserMove = !entry.Positioning && beforeCleanup != (minimized ? entry.ParkedNormal ?? entry.Parked : entry.Parked);
+            if (!keepUserMove && !entry.Positioning)
+            {
+                int index = entries.IndexOf(entry);
+                entry = entry with { Positioning = true };
+                entries[index] = entry;
+                Save(); // An interrupted restoration still owns its intermediate frame.
+            }
         }
+        catch (Exception error) { snapshotError = error; throw; }
+        finally
+        {
+            // The owned cover must close even if the source exits or its identity
+            // cannot be read. Preserve a read failure if cover disposal also fails.
+            try { ReleaseCaptionCover(h); }
+            catch when (snapshotError is not null) { }
+        }
+        if (!keepUserMove) entry = ReachableRecoveryEntry(h, entry);
         if (entry.SlotClip is not null)
         {
             int index = entries.IndexOf(entry);
@@ -599,8 +655,6 @@ internal sealed partial class GameViewPlacements
             entry = entries[index];
         }
         if (entry.PinnedByLayout && GameViewStacking.IsTopmost(h)) GameViewStacking.SetBand(h, false);
-        bool minimized = GameViewWindows.Minimized(h);
-        bool keepUserMove = !minimized && !entry.Positioning && Bounds(h) != entry.Parked;
         if (entry.SuppressedFrameRendering) RestoreSystemFrameRendering(h);
         if (entry.RetainedFrame && ClientSessions.IsEverQuestWindow(h))
         {
@@ -630,10 +684,26 @@ internal sealed partial class GameViewPlacements
                 placement.Max == state.Max && placement.Normal.Rectangle == Rectangle.FromLTRB(normal.Left, normal.Top, normal.Right, normal.Bottom))
                 return; // EQ already owns these exact borderless bounds and placement.
         }
-        bool resizing = !minimized && RestoresClientSize(h, entry, keepUserMove);
+        bool resized = false;
+        for (int attempt = 0; ; attempt++)
+        {
+            bool resizing = !minimized && RestoresClientSize(h, entry, keepUserMove);
+            resized |= resizing;
+            WithResizeNotifications(h, entry.Pid, resizing, restoring: true,
+                () => RestorePlacement(h, entry, minimizedPlacement, keepUserMove));
+            if (keepUserMove) break;
+            try { VerifyRestoredPlacement(h, entry, minimized); break; }
+            catch (InvalidOperationException) when (attempt == 0 && GameViewWindows.SameOwner(h, entry.Pid))
+            {
+                // Crop removal can finish rebuilding EQ's frame in a later
+                // WM_WINDOWPOSCHANGED, after our first restore was delivered.
+                // Reassert the saved placement once before cycling a renderer
+                // that must never adopt that intermediate resolution.
+            }
+        }
         bool refreshNormal = !minimized && !keepUserMove && HasDecorations(entry.Frame) && !entry.OriginalPlacement.Maximized &&
             (!entry.RetainedFrame || (ReadStyle(h, styleIndex) & caption) == caption) &&
-            (resizing || entry.RefreshOnRestore || entry.OwnsFittedMaximum || !entry.RetainedFrame);
+            (resized || entry.RefreshOnRestore || entry.OwnsFittedMaximum || !entry.RetainedFrame);
         if (refreshNormal && !entry.RefreshOnRestore)
         {
             // A crash between the maximize and restore during End must still own
@@ -644,7 +714,6 @@ internal sealed partial class GameViewPlacements
             entries[index] = entry;
             Save();
         }
-        WithResizeNotifications(h, entry.Pid, resizing, restoring: true, () => RestorePlacement(h, entry, minimized, keepUserMove));
         if (refreshNormal) RefreshNormalResolution(h, entry.Pid);
         if (!minimized && !keepUserMove && entry.RestoreDefaultRegion && Bounds(h) == entry.Original &&
             HasNormalFrameShape(h, entry.Original, ClientBounds(h, entry.Pid)))
@@ -655,6 +724,32 @@ internal sealed partial class GameViewPlacements
             if (ReadRegion(h).Kind != 0 && HasNormalFrameShape(h, entry.Original, ClientBounds(h, entry.Pid)))
                 throw new InvalidOperationException("Windows retained the temporary frame shape.");
         }
+        if (!keepUserMove) VerifyRestoredPlacement(h, entry, minimized);
+    }
+
+    private static void VerifyRestoredPlacement(nint h, Entry entry, bool minimized)
+    {
+        // A successful Win32 call only means the request was delivered. A game
+        // can silently clamp or refuse the requested client size. Keep the
+        // recovery entry until its actual native geometry is back to normal.
+        if (!GameViewWindows.SameOwner(h, entry.Pid)) return;
+        GameViewWindows.FlushComposition();
+        var placement = ReadPlacement(h);
+        var original = entry.OriginalPlacement;
+        var expectedNormal = Rectangle.FromLTRB(original.Left, original.Top, original.Right, original.Bottom);
+        var actualFrame = Bounds(h);
+        Size? actualClient = GetClientRect(h, out var client) ? client.Rectangle.Size : null;
+        bool actualMinimized = GameViewWindows.Minimized(h), actualMaximized = IsZoomed(h);
+        bool correctMode = minimized ? actualMinimized && ((placement.Flags & 2) != 0) == original.Maximized
+            : !actualMinimized && actualMaximized == original.Maximized;
+        bool correctFrame = minimized || actualFrame == entry.Original;
+        bool correctClient = minimized || entry.OriginalClientSize is null || actualClient == entry.OriginalClientSize;
+        if (!correctMode || !correctFrame || !correctClient || placement.Normal.Rectangle != expectedNormal)
+            throw new InvalidOperationException("The game did not keep its original window position, size or mode after restoration. " +
+                $"Expected frame {entry.Original}, client {entry.OriginalClientSize}, normal {expectedNormal}, " +
+                $"minimized {minimized}, maximized {original.Maximized}; actual frame {actualFrame}, client {actualClient}, " +
+                $"normal {placement.Normal.Rectangle}, minimized {actualMinimized}, maximized {actualMaximized}, flags {placement.Flags}. " +
+                "Its saved placement has been retained for recovery.");
     }
 
     private static bool RestoresClientSize(nint h, Entry entry, bool keepUserMove)
@@ -667,7 +762,7 @@ internal sealed partial class GameViewPlacements
         return framed || (!keepUserMove && Bounds(h).Size != entry.Original.Size);
     }
 
-    private static void RestorePlacement(nint h, Entry entry, bool minimized, bool keepUserMove)
+    private static void RestorePlacement(nint h, Entry entry, WindowPlacement? minimizedPlacement, bool keepUserMove)
     {
         // Each source started with no explicit region. Only remove the rectangle
         // installed by this session; preserve a new shape set by another owner.
@@ -676,28 +771,55 @@ internal sealed partial class GameViewPlacements
         // Once setup has committed, a user move wins. During either synchronous
         // placement call, Windows can clamp the requested bounds before a crash;
         // the journal still owns that transient placement for this exact session.
-        if (minimized)
+        if (minimizedPlacement is { } current)
         {
-            var current = ReadPlacement(h);
-            var normal = current.Normal.Rectangle;
-            normal.Offset(entry.NormalOffset);
             if (!entry.RetainedFrame) RestoreFrame(h, entry.Frame, entry.AddedCaption, entry.ChangedPopup);
-            if (!entry.Positioning && normal != (entry.ParkedNormal ?? entry.Parked)) return;
+            if (keepUserMove) return;
             current.Normal = new Rect(entry.OriginalPlacement.Left, entry.OriginalPlacement.Top,
                 entry.OriginalPlacement.Right, entry.OriginalPlacement.Bottom);
             if (entry.State is { } state)
-            {
                 current.Max = state.Max;
-                current.Flags = (current.Flags & ~2u) | (entry.OriginalPlacement.Maximized ? 2u : 0u);
+            if (entry.OriginalPlacement.Maximized)
+            {
+                // A saved (-1,-1) maximum lets Windows choose the normal
+                // rectangle's display on the next restore. The original maximum
+                // can belong to another display. Record its explicit workspace
+                // origin without unminimizing or cycling the game's renderer.
+                var offset = WorkOffset(h, Screen.FromRectangle(entry.Original));
+                current.Max = new Point(entry.Original.Left - offset.X, entry.Original.Top - offset.Y);
             }
+            // The original maximized choice also exists in journals that predate
+            // SavedState. Restore it without depending on newer placement fields.
+            current.Flags = (current.Flags & ~2u) | (entry.OriginalPlacement.Maximized ? 2u : 0u);
             if (!SetWindowPlacement(h, ref current)) throw new InvalidOperationException("Could not restore the minimized game position.");
             return;
         }
         if (!entry.RetainedFrame) RestoreFrame(h, entry.Frame, entry.AddedCaption, entry.ChangedPopup);
         if (keepUserMove) return;
+        if (entry.OriginalPlacement.Maximized)
+            PrepareMaximizedRestore(h, entry);
         if (entry.State is not { } originalState)
         {
-            WindowLayouts.Restore(h, entry.OriginalPlacement); // Existing journals predate full placement state.
+            // Existing journals predate full placement state. Keep the existing
+            // validation/restore path, while recording its one native write.
+            var original = entry.OriginalPlacement;
+            int error = Marshal.GetLastPInvokeError();
+            var operation = GameViewTrace.Begin(h, "LegacySetWindowPlacement",
+                $"maximized={original.Maximized}; normal={Rectangle.FromLTRB(original.Left, original.Top, original.Right, original.Bottom)}");
+            try
+            {
+                WindowLayouts.Restore(h, original);
+                error = Marshal.GetLastPInvokeError();
+                operation?.Complete(true);
+            }
+            catch (Exception failure)
+            {
+                error = Marshal.GetLastPInvokeError();
+                operation?.Complete(false, failure is System.ComponentModel.Win32Exception native ? native.NativeErrorCode : null,
+                    failure.GetType().Name);
+                throw;
+            }
+            finally { FinishNativeTrace(operation, error); }
             return;
         }
         var p = entry.OriginalPlacement;
@@ -705,6 +827,37 @@ internal sealed partial class GameViewPlacements
             Show = originalState.Show == 1 ? 4u : originalState.Show, Min = originalState.Min, Max = originalState.Max,
             Normal = new Rect(p.Left, p.Top, p.Right, p.Bottom) };
         if (!SetWindowPlacement(h, ref restore)) throw new InvalidOperationException("Could not restore the original game position.");
+    }
+
+    private static void PrepareMaximizedRestore(nint h, Entry entry)
+    {
+        var destination = Screen.FromRectangle(entry.Original);
+        if (IsZoomed(h) && Screen.FromHandle(h).DeviceName == destination.DeviceName) return;
+        // Windows chooses the monitor for maximization from the current native
+        // window, not reliably from WINDOWPLACEMENT.Normal. That normal rectangle
+        // may legitimately belong to another display, so preserve it separately.
+        // Stage the current frame on the original maximized display before the
+        // saved maximum and normal rectangle are restored by the caller.
+        var size = Bounds(h).Size;
+        var origin = OriginBeforeMaximize(size, destination.Bounds);
+        var offset = WorkOffset(h, destination);
+        var staging = ReadPlacement(h);
+        staging.Show = 4; // SW_SHOWNOACTIVATE
+        staging.Flags &= ~2u;
+        staging.Normal = new Rect(origin.X - offset.X, origin.Y - offset.Y,
+            origin.X - offset.X + size.Width, origin.Y - offset.Y + size.Height);
+        if (!SetWindowPlacement(h, ref staging) || IsZoomed(h) ||
+            Screen.FromHandle(h).DeviceName != destination.DeviceName)
+            throw new InvalidOperationException("Could not return the game to its original display before restoring its maximized window.");
+        // Maximize while the staging normal rectangle still belongs to this
+        // display. Applying the saved normal rectangle in that same transition
+        // would select its display instead. Once maximized, the caller can put
+        // the independent saved normal rectangle back without relocating it.
+        staging.Show = 3;
+        staging.Max = entry.State?.Max ?? new Point(-1, -1);
+        if (!SetWindowPlacement(h, ref staging) || !IsZoomed(h) ||
+            Screen.FromHandle(h).DeviceName != destination.DeviceName)
+            throw new InvalidOperationException("Could not maximize the game on its original display during restoration.");
     }
 
     private void Save()
@@ -761,6 +914,89 @@ internal sealed partial class GameViewPlacements
         if (!GetWindowPlacement(h, ref result)) throw new InvalidOperationException("Could not read the game window placement.");
         return result;
     }
+
+    // Record before entering the game's native handler, including an unfinished
+    // call if the source exits there. Diagnostics must not change Win32 errors.
+    internal static bool SetWindowPos(nint h, nint after, int x, int y, int width, int height, uint flags)
+    {
+        int error = Marshal.GetLastPInvokeError();
+        var operation = GameViewTrace.Begin(h, "SetWindowPos",
+            $"after=0x{after:X}; x={x}; y={y}; width={width}; height={height}; flags=0x{flags:X}");
+        try
+        {
+            bool result = Native.SetWindowPos(h, after, x, y, width, height, flags);
+            error = Marshal.GetLastPInvokeError();
+            operation?.Complete(result, result ? null : error);
+            return result;
+        }
+        finally { FinishNativeTrace(operation, error); }
+    }
+
+    private static bool SetWindowPlacement(nint h, ref WindowPlacement placement)
+    {
+        int error = Marshal.GetLastPInvokeError();
+        var operation = GameViewTrace.Begin(h, "SetWindowPlacement",
+            $"show={placement.Show}; flags=0x{placement.Flags:X}; normal={placement.Normal.Rectangle}; min={placement.Min}; max={placement.Max}");
+        try
+        {
+            bool result = SetWindowPlacementNative(h, ref placement);
+            error = Marshal.GetLastPInvokeError();
+            operation?.Complete(result, result ? null : error);
+            return result;
+        }
+        finally { FinishNativeTrace(operation, error); }
+    }
+
+    private static int SetWindowRgn(nint h, nint region, bool redraw, string? detail = null)
+    {
+        int error = Marshal.GetLastPInvokeError();
+        var operation = GameViewTrace.Begin(h, "SetWindowRgn",
+            $"region={(region == 0 ? "remove" : "set")}; redraw={redraw}; {detail}");
+        try
+        {
+            int result = SetWindowRgnNative(h, region, redraw);
+            error = Marshal.GetLastPInvokeError();
+            operation?.Complete(result != 0, result != 0 ? null : error);
+            return result;
+        }
+        finally { FinishNativeTrace(operation, error); }
+    }
+
+    private static nint SetWindowLongPtrW(nint h, int index, nint value)
+    {
+        int error = Marshal.GetLastPInvokeError();
+        var operation = GameViewTrace.Begin(h, "SetWindowLongPtrW", $"index={index}; value=0x{value:X}");
+        try
+        {
+            nint result = SetWindowLongPtrNative(h, index, value);
+            error = Marshal.GetLastPInvokeError();
+            bool success = result != 0 || error == 0;
+            operation?.Complete(success, success ? null : error);
+            return result;
+        }
+        finally { FinishNativeTrace(operation, error); }
+    }
+
+    private static bool SendTracedMessage(nint h, uint message, nuint command, uint timeout)
+    {
+        int error = Marshal.GetLastPInvokeError();
+        string name = message switch { 0x0112 => "WM_SYSCOMMAND", 0x0231 => "WM_ENTERSIZEMOVE", 0x0232 => "WM_EXITSIZEMOVE", _ => "SendMessageTimeout" };
+        var operation = GameViewTrace.Begin(h, name, $"message=0x{message:X}; command=0x{command:X}; timeoutMs={timeout}");
+        try
+        {
+            bool result = SendMessageTimeoutW(h, message, command, 0, 0x0002 | 0x0020, timeout, out _) != 0; // ABORTIFHUNG | ERRORONEXIT
+            error = Marshal.GetLastPInvokeError();
+            operation?.Complete(result, result ? null : error);
+            return result;
+        }
+        finally { FinishNativeTrace(operation, error); }
+    }
+
+    private static void FinishNativeTrace(GameViewTrace.Operation? operation, int error)
+    {
+        try { operation?.Dispose(); }
+        finally { Marshal.SetLastPInvokeError(error); }
+    }
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect(int left, int top, int right, int bottom)
     {
@@ -773,17 +1009,17 @@ internal sealed partial class GameViewPlacements
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint h, int property, out Rect result, int bytes);
     [DllImport("user32.dll")] private static extern bool GetClientRect(nint h, out Rect result);
     [DllImport("user32.dll")] private static extern int GetWindowRgn(nint h, nint region);
-    [DllImport("user32.dll")] private static extern int SetWindowRgn(nint h, nint region, bool redraw);
+    [DllImport("user32.dll", EntryPoint = "SetWindowRgn", SetLastError = true)] private static extern int SetWindowRgnNative(nint h, nint region, bool redraw);
     [DllImport("gdi32.dll")] private static extern nint CreateRectRgn(int left, int top, int right, int bottom);
     [DllImport("gdi32.dll")] private static extern int GetRgnBox(nint region, out Rect box);
     [DllImport("gdi32.dll")] private static extern uint GetRegionData(nint region, uint bytes, nint data);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint obj);
-    [DllImport("user32.dll")] private static extern nint SendMessageTimeoutW(nint h, uint message, nuint wparam, nint lparam,
+    [DllImport("user32.dll", SetLastError = true)] private static extern nint SendMessageTimeoutW(nint h, uint message, nuint wparam, nint lparam,
         uint flags, uint timeout, out nuint result);
     [DllImport("user32.dll", SetLastError = true)] private static extern nint GetWindowLongPtrW(nint h, int index);
-    [DllImport("user32.dll", SetLastError = true)] private static extern nint SetWindowLongPtrW(nint h, int index, nint value);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)] private static extern nint SetWindowLongPtrNative(nint h, int index, nint value);
     [DllImport("user32.dll")] private static extern bool ClientToScreen(nint h, ref Point point);
     [DllImport("user32.dll")] private static extern bool IsZoomed(nint h);
     [DllImport("user32.dll")] private static extern bool GetWindowPlacement(nint h, ref WindowPlacement placement);
-    [DllImport("user32.dll")] private static extern bool SetWindowPlacement(nint h, ref WindowPlacement placement);
+    [DllImport("user32.dll", EntryPoint = "SetWindowPlacement", SetLastError = true)] private static extern bool SetWindowPlacementNative(nint h, ref WindowPlacement placement);
 }

@@ -90,6 +90,19 @@ internal sealed class ContributionQueue
         catch { foreach (var record in additions) pending.Remove(Key(record)); throw; }
     }
     internal ContributionBatch? Next(ContributionDataSelection? selection = null) => ContributionPayload.NextBatch(pending.Values.Where(r => selection?.Includes(r.Kind) ?? true));
+    private static ContributionDelivery[] LimitRecent(IEnumerable<ContributionDelivery> entries)
+    {
+        var retained = new List<ContributionDelivery>();
+        int bytes = 2; // The surrounding array brackets; compact JSON adds one comma between entries.
+        foreach (var entry in entries.Take(100))
+        {
+            int next = bytes + (retained.Count == 0 ? 0 : 1)
+                + System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(entry, ContributionStorage.Json).Length;
+            if (next > 4 * 1024 * 1024) break;
+            retained.Add(entry); bytes = next;
+        }
+        return retained.ToArray();
+    }
     internal void Acknowledge(ContributionBatch batch, ContributionReceipt[]? receipts = null)
     {
         var previousTime = LastUploadAtUtc;
@@ -103,11 +116,10 @@ internal sealed class ContributionQueue
         var nextRecent = Recent;
         if (receipts is not null)
         {
-            nextRecent = deliveries.Concat(Recent).Take(100).ToArray();
             // Retain inspectable payloads without allowing history to crowd out
-            // the pending queue. A single accepted batch is at most 2 MiB.
-            while (nextRecent.Length > 0 && System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(nextRecent, ContributionStorage.Json).Length > 4 * 1024 * 1024)
-                nextRecent = nextRecent[..^1];
+            // the pending queue. Count each serialized entry once instead of
+            // repeatedly serializing a large array while trimming its tail.
+            nextRecent = LimitRecent(deliveries.Concat(Recent));
         }
         foreach (var record in removed) { pending.Remove(Key(record)); acknowledged.Add(Key(record)); }
         LastUploadAtUtc = receivedAt;

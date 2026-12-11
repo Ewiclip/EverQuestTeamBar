@@ -14,10 +14,18 @@ internal static class UserSettingsTests
         Check(store.Load().Theme == AppearanceTheme.Dark && !File.Exists(path), "Missing preferences should default to dark without writing.");
         store.Save(new() { Theme = AppearanceTheme.Light });
         Check(new LocalUserSettingsStore(path).Load().Theme == AppearanceTheme.Light, "Theme was not remembered by a new store.");
-        File.WriteAllText(path, "{\"version\":1,\"theme\":\"light\",\"stopLoopsOnEscape\":true,\"futurePreference\":{\"keep\":true}}");
+        const string legacyPreferences = "{\"Version\":1,\"theme\":\"light\",\"AllowGameMemoryReading\":true,\"EnableDataCollection\":true,\"stopLoopsOnEscape\":true,\"StopLoopsOnEscape\":false,\"pauseLoopsOnEscape\":true,\"PauseLoopsOnEscape\":false,\"futurePreference\":{\"keep\":true}}";
+        File.WriteAllText(path, legacyPreferences);
+        var legacy = store.Load();
+        Check(legacy is { Version: 2, EnableScreenDetection: true, EnableSpellBarData: true, EnableDataCollection: true }
+            && legacy.Extra!.Count == 1 && legacy.Extra["futurePreference"].GetProperty("keep").GetBoolean()
+            && File.ReadAllText(path) == legacyPreferences,
+            "Loading duplicate-case retired preferences must preserve unknown data and effective permissions without changing the source file.");
         store.Save(new() { Theme = AppearanceTheme.Dark });
         Check(store.Load().Extra!["futurePreference"].GetProperty("keep").GetBoolean(), "Saving appearance dropped unrelated settings.");
-        Check(!File.ReadAllText(path).Contains("stopLoopsOnEscape", StringComparison.OrdinalIgnoreCase), "Saving appearance retained an obsolete loop preference.");
+        Check(!File.ReadAllText(path).Contains("stopLoopsOnEscape", StringComparison.OrdinalIgnoreCase)
+            && !File.ReadAllText(path).Contains("pauseLoopsOnEscape", StringComparison.OrdinalIgnoreCase),
+            "Saving appearance retained an obsolete loop preference.");
         Check(!store.Load().SpellOverlaysLoaded, "Older settings should not start overlays until they have been opened.");
         store.SaveSpellOverlaysLoaded(true);
         var reopened = new LocalUserSettingsStore(path);
@@ -51,8 +59,10 @@ internal static class UserSettingsTests
                 "Saving appearance must persist the migrated permissions, preserve spell startup and unknown fields, and retire the old gate.");
         }
 
-        File.WriteAllText(path, "{\"version\":2,\"enableScreenDetection\":false,\"enableSpellBarData\":false,\"enableDataCollection\":false}");
+        File.WriteAllText(path, "{\"version\":2,\"enableScreenDetection\":false,\"enableSpellBarData\":false,\"enableDataCollection\":false,\"stopLoopsOnEscape\":true,\"StopLoopsOnEscape\":false,\"PauseLoopsOnEscape\":true,\"pauseLoopsOnEscape\":false}");
         var stale = reopened.Load();
+        Check(stale is { EnableScreenDetection: false, EnableSpellBarData: false, EnableDataCollection: false },
+            "Retired duplicate-case preferences in a current file cannot enable memory-reading permissions.");
         store.SaveScreenDetection(true);
         reopened.SaveDataCollection(true);
         store.SaveSpellBarData(true);

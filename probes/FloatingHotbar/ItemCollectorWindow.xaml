@@ -40,7 +40,7 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
-  <Style TargetType="TabItem"><Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="Padding" Value="18,10"/>
+  <Style TargetType="TabItem"><Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="Padding" Value="12,10"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem"><Border x:Name="TabShell" Background="{TemplateBinding Background}" CornerRadius="7,7,0,0" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,2" Margin="0,0,6,0"><ContentPresenter ContentSource="Header" Margin="{TemplateBinding Padding}"/></Border><ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="TabShell" Property="Background" Value="{DynamicResource SelectedSurface}"/><Setter TargetName="TabShell" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style TargetType="DataGrid"><Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="RowBackground" Value="{DynamicResource Surface}"/><Setter Property="AlternatingRowBackground" Value="{DynamicResource Field}"/><Setter Property="BorderThickness" Value="0"/><Setter Property="GridLinesVisibility" Value="None"/><Setter Property="HeadersVisibility" Value="Column"/><Setter Property="RowHeaderWidth" Value="0"/><Setter Property="AutoGenerateColumns" Value="False"/><Setter Property="IsReadOnly" Value="True"/><Setter Property="CanUserAddRows" Value="False"/></Style>
@@ -61,14 +61,14 @@
    </ControlTemplate></Setter.Value></Setter>
   </Style>
  </Window.Resources>
- <Border x:Name="CollectorRoot" Background="{DynamicResource AppBackground}" Padding="24"><Grid>
+ <Border x:Name="CollectorRoot" Background="{DynamicResource AppBackground}" Padding="24" SizeChanged="CollectorRoot_SizeChanged"><Grid>
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <DockPanel Margin="0,0,0,20">
+  <DockPanel x:Name="CollectorHeading" Margin="0,0,0,20">
    <Button x:Name="ContributionsControl" Content="Contributions" DockPanel.Dock="Right" Click="Contributions_Click" VerticalAlignment="Center" Margin="12,0,0,0"/>
    <Border DockPanel.Dock="Right" Background="{DynamicResource BrandSurface}" CornerRadius="8" Padding="12,7" VerticalAlignment="Center"><TextBlock x:Name="CollectorBrand" Text="TEAM BAR · LOCAL ONLY" Foreground="{DynamicResource Accent}" FontSize="11" FontWeight="SemiBold"/></Border>
    <StackPanel><TextBlock Text="Data Collection" FontSize="26" FontWeight="SemiBold"/><TextBlock Text="Items, recipes, NPCs and item sources observed as you play." Style="{StaticResource Hint}" Margin="0,5,0,0"/></StackPanel>
   </DockPanel>
-  <Border Grid.Row="1" Background="{DynamicResource Surface}" CornerRadius="10" Padding="16" Margin="0,0,0,14">
+  <Border x:Name="CharacterPanel" Grid.Row="1" Background="{DynamicResource Surface}" CornerRadius="10" Padding="16" Margin="0,0,0,14">
    <StackPanel>
    <DockPanel>
     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -76,7 +76,7 @@
      <Button x:Name="BaselineControl" Content="Inventory baseline" Click="Baseline_Click" IsEnabled="False"/>
      <Button x:Name="ExportControl" Content="Save snapshot" Click="Export_Click" Margin="8,0,0,0" IsEnabled="False"/>
     </StackPanel>
-    <StackPanel><TextBlock Text="CHARACTER" Style="{StaticResource Hint}" FontSize="10" Margin="0,0,0,5"/>
+    <StackPanel><TextBlock x:Name="CharacterCaption" Text="CHARACTER" Style="{StaticResource Hint}" FontSize="10" Margin="0,0,0,5"/>
      <DockPanel><Button x:Name="RefreshControl" Content="↻" DockPanel.Dock="Right" Click="Refresh_Click" Padding="10,5" Margin="8,0,0,0" ToolTip="Refresh the character list"/>
       <ComboBox x:Name="ClientChoice" MinHeight="34" MinWidth="200" MaxWidth="360" DisplayMemberPath="CollectorLabel" SelectionChanged="Client_Changed" AutomationProperties.Name="Character and channel to collect"/>
      </DockPanel>
@@ -172,6 +172,49 @@
      <Border Grid.Row="3" Background="{DynamicResource PreviewSurface}" CornerRadius="7" Padding="12" Margin="0,12,0,0"><TextBlock Text="Zone and level require a matching loaded corpse. Unknown means that evidence was unavailable. Qty* is the largest stack observed, not a drop-rate statistic. Repeated reads do not add quantities." Style="{StaticResource Hint}"/></Border>
     </Grid></Border>
    </TabItem>
+   <TabItem x:Name="CollectionDepotTab" Header="Collection Depot">
+    <Border Background="{DynamicResource Surface}" CornerRadius="10" Padding="14"><Grid>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+     <DockPanel Margin="0,0,0,8"><TextBlock Text="Search" DockPanel.Dock="Left" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,14,0"/><TextBox x:Name="DepotSearch" TextChanged="DepotFilter_Changed" Padding="10,5" Background="{DynamicResource Field}" Foreground="{DynamicResource Text}" BorderBrush="{DynamicResource Line}" AutomationProperties.Name="Filter Collection Depot items" ToolTip="Filter this view by item name or ID. Export still includes every depot item."/></DockPanel>
+     <TextBlock x:Name="DepotExportState" Grid.Row="1" Text="Open Collection Depot in EverQuest and wait for all items to load." Style="{StaticResource Hint}" Margin="0,0,0,8"/>
+     <Grid Grid.Row="2">
+      <DataGrid x:Name="DepotList" RowHeight="30" SelectionMode="Single" SelectionUnit="FullRow" AutomationProperties.Name="Collection Depot item quantities" EnableRowVirtualization="True">
+       <DataGrid.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}"><Setter Property="Padding" Value="10,5"/></Style></DataGrid.CellStyle>
+       <DataGrid.Columns><DataGridTextColumn Header="Item" Binding="{Binding Name}" Width="*"/><DataGridTextColumn Header="Item ID" Binding="{Binding ItemId}" Width="110"/><DataGridTextColumn Header="Quantity" Binding="{Binding Quantity, StringFormat=N0}" Width="120"/></DataGrid.Columns>
+      </DataGrid>
+      <TextBlock x:Name="DepotEmpty" Text="Open Collection Depot in EverQuest to read its contents." Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" Margin="20" IsHitTestVisible="False"/>
+     </Grid>
+    </Grid></Border>
+   </TabItem>
+   <TabItem x:Name="BazaarTab" Header="Bazaar">
+    <Border Background="{DynamicResource Surface}" CornerRadius="10" Padding="14"><Grid>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+     <TextBlock Text="Search in EverQuest with Collection Depot open on the selected character. Click a column heading to sort prices or depot stock." Style="{StaticResource Hint}" Margin="0,0,0,6"/>
+     <StackPanel Grid.Row="1" Margin="0,0,0,8">
+      <WrapPanel VerticalAlignment="Center">
+       <TextBlock Text="Hide items with at least" VerticalAlignment="Center" Margin="0,0,8,0"/>
+       <TextBox x:Name="BazaarStockThreshold" Width="110" Padding="10,5" TextChanged="BazaarStockFilter_Changed" Background="{DynamicResource Field}" Foreground="{DynamicResource Text}" BorderBrush="{DynamicResource Line}" AutomationProperties.Name="Hide bazaar items at or above this depot quantity" ToolTip="Enter the depot quantity you already have enough of, such as 30. Clear to show all listings."/>
+       <TextBlock Text="in depot" VerticalAlignment="Center" Margin="8,0,12,0"/>
+       <Button Content="Clear" Click="ClearBazaarStockFilter_Click" Padding="10,5" AutomationProperties.Name="Clear bazaar depot stock filter"/>
+      </WrapPanel>
+      <TextBlock x:Name="BazaarStockFilterHint" Text="Blank shows all listings. Unknown stock stays visible." Style="{StaticResource Hint}" Margin="0,4,0,0"/>
+     </StackPanel>
+     <TextBlock x:Name="BazaarState" Grid.Row="2" Text="Open Bazaar Search and Collection Depot in EverQuest." Style="{StaticResource Hint}" Margin="0,0,0,10"/>
+     <Grid Grid.Row="3">
+      <DataGrid x:Name="BazaarList" RowHeight="32" SelectionMode="Single" SelectionUnit="FullRow" AutomationProperties.Name="Bazaar listings and Collection Depot stock" EnableRowVirtualization="True" CanUserSortColumns="True">
+       <DataGrid.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}"><Setter Property="Padding" Value="10,5"/></Style></DataGrid.CellStyle>
+       <DataGrid.Columns>
+        <DataGridTextColumn Header="Item" Binding="{Binding Name}" Width="2*" MinWidth="200"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="NoWrap"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="ToolTip" Value="{Binding Name}"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+        <DataGridTextColumn Header="Trader" Binding="{Binding TraderName, TargetNullValue=—}" Width="*" MinWidth="100"/>
+        <DataGridTextColumn Header="Price each" Binding="{Binding PriceDisplay}" SortMemberPath="PriceCopper" Width="130"/>
+        <DataGridTextColumn Header="For sale" Binding="{Binding Quantity, StringFormat=N0}" SortMemberPath="Quantity" Width="90"/>
+        <DataGridTextColumn Header="In depot" Binding="{Binding DepotQuantityDisplay}" SortMemberPath="DepotQuantity" Width="100"/>
+       </DataGrid.Columns>
+      </DataGrid>
+      <TextBlock x:Name="BazaarEmpty" Text="Open Bazaar Search and Collection Depot in EverQuest." Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" Margin="20" IsHitTestVisible="False"/>
+     </Grid>
+    </Grid></Border>
+   </TabItem>
    <TabItem x:Name="MerchantsTab" Header="Merchants">
     <Border Background="{DynamicResource Surface}" CornerRadius="10" Padding="14"><Grid>
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -248,7 +291,7 @@
    </TabItem>
   </TabControl>
   <StackPanel Grid.Row="4" Margin="0,14,0,0"><TextBlock x:Name="StatusText" Text="Finding supported EverQuest clients…" Style="{StaticResource Hint}"/><TextBlock x:Name="SaveHint" Text="Supported target data: every 500 ms. Other supported data: every 2 seconds. Switching character or closing clears viewer history. No game input." Style="{StaticResource Hint}" Margin="0,4,0,0"/>
-   <DockPanel Margin="0,8,0,0"><Button x:Name="RetryContributionsControl" Content="Retry upload" DockPanel.Dock="Right" Click="RetryContributions_Click" Padding="10,5" Margin="12,0,0,0" IsEnabled="False"/><TextBlock x:Name="ContributionState" Text="Contributions are off. Collection stays on this computer." Style="{StaticResource Hint}" VerticalAlignment="Center"/></DockPanel>
+   <DockPanel x:Name="ContributionFooter" Margin="0,8,0,0"><Button x:Name="RetryContributionsControl" Content="Retry upload" DockPanel.Dock="Right" Click="RetryContributions_Click" Padding="10,5" Margin="12,0,0,0" IsEnabled="False"/><TextBlock x:Name="ContributionState" Text="Contributions are off. Collection stays on this computer." Style="{StaticResource Hint}" VerticalAlignment="Center"/></DockPanel>
   </StackPanel>
  </Grid></Border>
 </Window>

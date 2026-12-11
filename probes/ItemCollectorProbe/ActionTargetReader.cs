@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 
 internal sealed record ActionTargetMemoryLayout(ulong SpawnManagerRoot, ulong MasterId);
 
-// Read-only ownership checks for explicitly requested button actions. The
+// Read-only ownership checks for button actions and NPC collection. The
 // signatures describe two independent owner lookups and the game's ID-table
 // schema. They are resolved in each running installation, never at fixed RVAs.
 // Reviewed against the 2026-11-12 client: owner-chain RVA 0x329360 and
@@ -30,16 +30,14 @@ internal static class ActionTargetReader
         // buckets+0, count+8, node key+0, spawn+8 and next+0x10.
         new("spawn-id-table", "48 83 ec 28 45 33 c9 44 8b d2 85 d2 0f 84 94 00 00 00 48 8b 49 28 33 d2 41 8b c2 48 89 5c 24 20 f7 71 08 48 8b 09 48 8b 1c d1 48 85 db 74 0f 90 44 39 13 74 16 48 8b 5b 10 48 85 db 75 f2 48 8b 5c 24 20 49 8b c1 48 83 c4 28 c3 48 83 c3 08 74 ed 4d 85 c9 75 e8 48 8b 0b 48 8b 01 ff 90 88 00 00 00 4c 8b c8 48 85 c0 75 2a")
     ];
-    private static readonly object Sync = new();
-    private static readonly ConditionalWeakTable<IdentityResolver.Resolved, Resolved> Cache = new();
+    // Cache immutable file-layout failures as well as successes. An unsupported
+    // client must not rescan its executable on every collection poll. Loaded
+    // instructions and live target/owner data are still verified for each read.
+    private static readonly ConditionalWeakTable<IdentityResolver.Resolved, Lazy<Resolved>> Cache = new();
     internal static Resolved For(TargetLayoutResolver.Resolved target)
     {
-        var image = target.Image;
-        lock (Sync)
-        {
-            if (Cache.TryGetValue(image, out var value)) return value;
-            value = Resolve(image, target.Fields["SpawnId"]); Cache.Add(image, value); return value;
-        }
+        uint spawnId = target.Fields["SpawnId"];
+        return Cache.GetValue(target.Image, image => new(() => Resolve(image, spawnId))).Value;
     }
     internal static Resolved Resolve(IdentityResolver.Resolved image, uint spawnId)
     {

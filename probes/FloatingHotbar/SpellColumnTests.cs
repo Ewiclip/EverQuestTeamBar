@@ -7,12 +7,16 @@ namespace TeamBar;
 
 internal static class SpellColumnTests
 {
-    internal static void Run(string executable, string output)
+    internal static void Run(string? executable, string output)
     {
         var checks = new List<string>();
         void Check(bool ok, string reason) { if (!ok) throw new InvalidOperationException(reason); checks.Add(reason);File.AppendAllText(output+".progress",reason+Environment.NewLine); }
         void Reject(Action action, string reason)
         { bool failed = false; try { action(); } catch (InvalidDataException) { failed = true; } Check(failed, reason); }
+        // Native layout fixtures can run in CI without redistributing game files.
+        // Local candidate validation still exercises the real executable evidence.
+        if (executable is not null)
+        {
         var target = TargetLayoutResolver.FileLayout(executable); var health = TargetHealthReader.Resolve(target);
         Check(health.Current != health.Maximum && health.Evidence.Length == 3, "HP current and maximum agree across independent gauge and label code, with a verified percentage multiplier.");
         var changed = (byte[])target.Image.Image.Clone();
@@ -25,13 +29,14 @@ internal static class SpellColumnTests
         BitConverter.GetBytes(health.Current + 8).CopyTo(changed, Raw(health.Evidence[1].Rva) + 53);
         var relocated = TargetHealthReader.Resolve(target with { Image = target.Image with { Image = changed, Hash = "unknown-build-fixture" } });
         Check(relocated.Current == health.Current + 8, "Consistently relocated HP fields resolve for a new build without a fixed-folder or hash grant.");
+        }
         TestHealthReads(Check, Reject);
         Check(SpellColumnLayout.ClassBadge("Berserker") == "BER" && SpellColumnLayout.ClassBadge("Shadowknight") == "SHD", "Compact headers use the correct class short names.");
         using var access = GameDataAccess.FixtureScope(true);
         var app = new W.Application { ShutdownMode = W.ShutdownMode.OnExplicitShutdown };
         try { SpellOverlayManagerWindow.TestCharacterColumns(Check, output); SpellOverlayWindow.TestInlineColumns(Check); SpellOverlayManagerWindow.TestContainers(Check,output); SpellOverlayManagerWindow.TestContainerReordering(Check,output); SpellOverlayManagerWindow.TestUnifiedContainers(Check,output); }
         finally { app.Shutdown(); }
-        CollectorFormat.WriteNew(output, new { passed = true, checks, gameInputSent = false, processMemoryRead = false, processMemoryWritten = false });
+        CollectorFormat.WriteNew(output, new { passed = true, checks, executableEvidenceChecked = executable is not null, gameInputSent = false, processMemoryRead = false, processMemoryWritten = false });
     }
     private static void TestHealthReads(Action<bool, string> check, Action<Action, string> reject)
     {

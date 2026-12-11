@@ -81,6 +81,43 @@ internal static class ActionTargetReaderTests
         resolved.VerifyLoaded((address, count) => image.Image.AsSpan((int)(address - Fixture.Image), count).ToArray(), Fixture.Image);
         check(true, "Loaded ownership instructions must match the inspected executable");
         Reject(() => resolved.VerifyLoaded((address, count) => new byte[count], Fixture.Image), "Stale loaded ownership instructions are rejected");
+
+        TargetLayoutResolver.Resolved TargetLayout(IdentityResolver.Resolved value) => new(value,
+            new Dictionary<string, uint> { ["SpawnId"] = 0x168 }, []);
+        var cached = ActionTargetReader.For(TargetLayout(image));
+        check(ReferenceEquals(cached, ActionTargetReader.For(TargetLayout(image))),
+            "Target layouts sharing one immutable image reuse the ownership resolution");
+        int signatureReads = 0;
+        byte[] Loaded(ulong address, int count)
+        { signatureReads++; return image.Image.AsSpan((int)(address - Fixture.Image), count).ToArray(); }
+        cached.VerifyLoaded(Loaded, Fixture.Image);
+        cached.VerifyLoaded(Loaded, Fixture.Image);
+        check(signatureReads == cached.Evidence.Length * 2, "Cached file resolution does not cache live signature verification");
+        Reject(() => cached.VerifyLoaded((address, count) => new byte[count], Fixture.Image),
+            "A cached ownership layout still rejects changed loaded instructions");
+        var live = new Fixture();
+        bool? ReadLiveOwner() => ActionTargetReader.IsPlayerPet(live.Read, Fixture.Image, TargetMemoryLayout.Legacy,
+            cached.Layout, Fixture.Local, Fixture.Target);
+        check(ReadLiveOwner() == false, "A cached layout can classify a currently unowned NPC");
+        live.SetMaster(Fixture.Target, 13); live.Add(Fixture.Owner, 13, 0, 0);
+        check(ReadLiveOwner() == true, "A cached layout rechecks changing live owner data on the next capture");
+
+        var unsupported = Copy(); unsupported.Image[positions[0]] = 0;
+        var unsupportedTarget = TargetLayout(unsupported);
+        InvalidDataException CachedFailure()
+        {
+            try { ActionTargetReader.For(unsupportedTarget); }
+            catch (InvalidDataException failure) { return failure; }
+            throw new InvalidOperationException("Unsupported ownership layout unexpectedly resolved.");
+        }
+        var firstFailure = CachedFailure();
+        var secondFailure = CachedFailure();
+        check(ReferenceEquals(firstFailure, secondFailure),
+            "Repeated polls of an unsupported immutable image reuse the cached resolution failure");
+        var replacement = Copy();
+        var replaced = ActionTargetReader.For(TargetLayout(replacement));
+        check(replaced.Layout == resolved.Layout && !ReferenceEquals(replaced, cached),
+            "A replacement image resolves independently after a previous image failed");
     }
     internal static void CheckInstalled(string executable, Action<bool, string> check)
     {

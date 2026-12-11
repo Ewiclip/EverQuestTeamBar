@@ -32,11 +32,12 @@ public partial class SetupWindow
         C.ContentControl LibraryIcon() => RowPart<C.ContentControl>("LibraryButtonIcon");
         C.TextBlock LibraryCaption() => RowPart<C.TextBlock>("LibraryButtonName");
         StandaloneButton Saved() => StandaloneButtons.Load(profilePath).Single(b => b.Value.Id == other.Id).Value;
-        static void Click(OverlayButtonEditor picker, string name)
+        static void Click(OverlayButtonEditor picker, string name, bool allowIconName = false)
         {
             picker.UpdateLayout();
             var button = SettingsDescendants(picker).OfType<C.Button>()
-                .Single(b => b.IsVisible && W.Automation.AutomationProperties.GetName(b) == name);
+                .Single(b => b.IsVisible && (W.Automation.AutomationProperties.GetName(b) == name
+                    || allowIconName && W.Automation.AutomationProperties.GetName(b).StartsWith(name + " · ", StringComparison.Ordinal)));
             if (!button.IsEnabled) throw new InvalidOperationException($"The {name} button is disabled.");
             button.RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent));
         }
@@ -102,7 +103,11 @@ public partial class SetupWindow
                     Dispatcher.Invoke(() => { }, D.DispatcherPriority.ApplicationIdle);
                     Thread.Sleep(5);
                 }
-                Click(picker, "Spell #18");
+                if (!picker.IconTiles.IsEnabled)
+                    throw new TimeoutException("Settings icon search did not finish: " + picker.IconStatus.Text);
+                // Bundled or installed spell names extend the numeric ID label.
+                // Include the separator so Spell #180 cannot match Spell #18.
+                Click(picker, "Spell #18", allowIconName: true);
             });
             check(FlushAutoSave() && Saved().Icon == "eq:spell:18" && ChooseButtonIcon.Content is C.Image && LibraryIcon().Content is C.Image,
                 "Selecting EQ artwork by ID from Settings restores both image previews and persists the shared icon key.");

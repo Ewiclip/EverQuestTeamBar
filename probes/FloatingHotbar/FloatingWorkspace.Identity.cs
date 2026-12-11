@@ -41,10 +41,10 @@ internal sealed partial class FloatingWorkspace
         if (changed && !identityBlocked)
         {
             identityBlocked = identityMismatchWaiting = true;
-            CancelPendingInput("Character identity changed");
+            CancelPendingInput("Character identity changed", "identity_changed");
         }
         else if (unavailable && !wasUnavailable && !identityBlocked)
-            CancelPendingInput("Character identity temporarily unavailable");
+            CancelPendingInput("Character identity temporarily unavailable", "identity_unavailable");
 
         if (identityMismatchWaiting)
         {
@@ -67,7 +67,7 @@ internal sealed partial class FloatingWorkspace
         }
         if (!identityBlocked && !unavailable && personaChanged)
         {
-            CancelPendingInput("Persona changed · updating mappings");
+            CancelPendingInput("Persona changed · updating mappings", "persona_changed");
             try
             {
                 RebindPersonas(current);

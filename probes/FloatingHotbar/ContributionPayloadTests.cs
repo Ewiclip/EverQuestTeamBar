@@ -188,7 +188,7 @@ internal static class ContributionPayloadTests
         tests.Add("explicit Beta provenance; missing build/decoder rejected; Live and Beta builds independently batched without changing content fingerprints");
 
         Save(ContributionSourcesTests.Run(fixtureDirectory));
-        tests.Add("NPC classification, matched-corpse drops, log success/zone attribution, privacy projection, deterministic source deduplication, upgrade opt-in and log-tail boundaries");
+        tests.Add("NPC classification, direct/corpse-enriched drops, verified log fallback, privacy projection, deterministic source deduplication, upgrade opt-in and log-tail boundaries");
         string[] privateSentinels = ["PRIVATE_CHARACTER_SENTINEL", "PRIVATE_CLASS_SENTINEL", "PRIVATE_SLOT_SENTINEL", "PRIVATE_OTHER_SLOT",
             "PRIVATE_INSPECTION_CHARACTER", "PRIVATE_INSPECTION_CLASS", "PRIVATE_COMPLETENESS_SENTINEL"];
         foreach (string file in Directory.GetFiles(fixtureDirectory, "batch-*.json"))

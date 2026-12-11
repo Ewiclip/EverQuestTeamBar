@@ -34,7 +34,7 @@ New-Item -ItemType Directory -Path $output | Out-Null
 $payload = Join-Path $output 'payload'
 $project = Join-Path $repo 'probes/FloatingHotbar/FloatingHotbar.csproj'
 $arguments = @('publish', $project, '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-o', $payload,
-    '--configfile', (Join-Path $repo 'probes/FloatingHotbar/NuGet.Config'), '-p:TeamBarReleaseBuild=true',
+    '--configfile', (Join-Path $repo 'probes/FloatingHotbar/NuGet.Config'), '-p:TeamBarReleaseBuild=true', '-p:TeamBarIncludeItemIconNames=false',
     ('-p:Version=' + $Version), ('-p:FileVersion=' + $FileVersion),
     '-p:PublishSingleFile=false', '-p:PublishTrimmed=false', '-p:DebugSymbols=false', '-p:DebugType=None', '-p:IncludeSourceRevisionInInformationalVersion=false',
     ('-p:ReleaseChannel=' + $Channel), ('-p:NativeBridgeHash=' + (Get-FileHash -LiteralPath (Join-Path $native 'TeamBridge.dll')).Hash),
@@ -45,7 +45,7 @@ if ($ReleaseFeedBaseUrl) {
 if ($GitHubReleaseNotices) { $arguments += '-p:GitHubReleaseNotices=true' }
 & $dotnet @arguments
 if ($LASTEXITCODE -ne 0) { throw 'Self-contained release publication failed; the incomplete output was retained for diagnosis.' }
-$assetsFile = & $dotnet msbuild $project -nologo -p:Configuration=Release -p:RuntimeIdentifier=win-x64 -p:TeamBarReleaseBuild=true -getProperty:ProjectAssetsFile
+$assetsFile = & $dotnet msbuild $project -nologo -p:Configuration=Release -p:RuntimeIdentifier=win-x64 -p:TeamBarReleaseBuild=true -p:TeamBarIncludeItemIconNames=false -getProperty:ProjectAssetsFile
 if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the package folders for the published runtime packs.' }
 & (Join-Path $repo 'installer/Copy-DotNetRuntimeNotices.ps1') -PayloadDirectory $payload -ProjectAssetsFile $assetsFile -SdkPackDirectory (Join-Path (Split-Path -Parent $dotnet) 'packs')
 Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $payload 'notices/TeamBar-LICENSE.txt')

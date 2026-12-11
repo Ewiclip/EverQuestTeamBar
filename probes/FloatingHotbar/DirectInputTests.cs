@@ -3,7 +3,35 @@ using System.Text.Json;
 
 internal static class DirectInputTests
 {
+    private sealed class FixtureJournal(string path) : StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+    {
+        private readonly int ownerThread = Environment.CurrentManagedThreadId;
+        public override void WriteLine(string? value)
+        {
+            if (Environment.CurrentManagedThreadId != ownerThread)
+                throw new InvalidOperationException("Input fixture state/log callbacks must resume on its UI dispatcher.");
+            base.WriteLine(value);
+        }
+    }
     internal static void Run(string output, bool sequencesOnly = false, bool repeatsOnly = false)
+    {
+        // One dispatcher spans every fixture window, just like the production
+        // application. WinForms contexts share a thread marshaling control;
+        // disposing one per scenario would invalidate later async callbacks.
+        var previous = SynchronizationContext.Current;
+        bool autoInstall = WindowsFormsSynchronizationContext.AutoInstall;
+        WindowsFormsSynchronizationContext.AutoInstall = false;
+        using var dispatcher = new WindowsFormsSynchronizationContext();
+        SynchronizationContext.SetSynchronizationContext(dispatcher);
+        try { RunCore(output, sequencesOnly, repeatsOnly); }
+        finally
+        {
+            Application.DoEvents();
+            SynchronizationContext.SetSynchronizationContext(previous);
+            WindowsFormsSynchronizationContext.AutoInstall = autoInstall;
+        }
+    }
+    private static void RunCore(string output, bool sequencesOnly, bool repeatsOnly)
     {
         string directory = Path.GetFullPath(output) + ".fixtures";
         if (File.Exists(output) || Directory.Exists(directory)) throw new IOException("Direct-input test output must be new.");
@@ -44,20 +72,30 @@ internal static class DirectInputTests
         var solo = new StandaloneButton(1, "solo", "Standalone direct tap", team.Characters, team.Personas, team.Buttons[0].Rules, []);
         StandaloneButtons.Save(StandaloneButtons.PathFor(profile, solo.Id), solo, null);
         var live = new LiveSetup(Path.Combine(AppContext.BaseDirectory, "BarUiTestController.exe"), team, TeamEditing.Bind(team, recipients), recipients);
-        using var journal = new StreamWriter(new FileStream(output + ".runtime.jsonl", FileMode.CreateNew, FileAccess.Write)) { AutoFlush = true };
+        using var journal = new FixtureJournal(output + ".runtime.jsonl") { AutoFlush = true };
         void RunCase(string name, Action<FloatingWorkspace> test, bool standalone = false)
         {
             using var workspace = new FloatingWorkspace(live, standalone ? StandaloneButtons.Load(profile) : [], profile + "." + name, journal);
-            workspace.ReadIdentity = expected => expected; test(workspace);
+            try
+            {
+                workspace.ReadIdentity = expected => expected; test(workspace);
+            }
+            finally
+            {
+                workspace.Dispose();
+                workspace.DrainInputFixture();
+            }
         }
         if (repeatsOnly)
         {
             foreach (string scenario in new[] { "gesture", "held-cancel", "stop-in-flight", "configuration", "target-change", "target-unavailable", "source-change",
                 "manual-pause", "manual-in-flight", "manual-stop", "manual-target-change", "manual-cancel", "source-pending", "source-read-error",
-                "delivery-partial", "delivery-modifier", "delivery-stop", "delivery-exhausted", "delivery-target", "delivery-manual" })
+                "delivery-partial", "delivery-modifier", "delivery-stop", "delivery-exhausted", "delivery-target", "delivery-manual", "target-read-count" })
                 RunCase("repeat-" + scenario, workspace => workspace.RepeatSelfTest(scenario));
-            CollectorFormat.WriteNew(output, new { passed = true, gameplayInput = false, scenarios = 20,
-                tests = "hold activation before release, no release replay, fresh intervals, manual other-character input during repeats, serialized releases, independent target guards, stop and cancellation cleanup" });
+            journal.Dispose();
+            var fixtureTiming = VerifyRepeatDiagnostics(output + ".runtime.jsonl");
+            CollectorFormat.WriteNew(output, new { passed = true, gameplayInput = false, scenarios = 21,
+                tests = "hold activation before release, no release replay, fresh intervals, manual other-character input during repeats, serialized releases, independent target guards, bounded stop reasons, stop and cancellation cleanup", fixtureTiming });
             return;
         }
         if (!sequencesOnly)
@@ -84,11 +122,43 @@ internal static class DirectInputTests
         var hiddenLive = live with { Team = emptyTeam, Clients = TeamEditing.Bind(emptyTeam, [client]) };
         using (var workspace = new FloatingWorkspace(hiddenLive, [], profile + ".hidden-host", journal))
         {
-            workspace.ReadIdentity = expected => expected;
-            workspace.SpellPipeName = "TeamBar-HiddenHostTest-" + Guid.NewGuid().ToString("N");
-            workspace.HiddenHostSelfTest();
+            try
+            {
+                workspace.ReadIdentity = expected => expected;
+                workspace.SpellPipeName = "TeamBar-HiddenHostTest-" + Guid.NewGuid().ToString("N");
+                workspace.HiddenHostSelfTest();
+            }
+            finally { workspace.Dispose(); workspace.DrainInputFixture(); }
         }
         File.WriteAllText(output, JsonSerializer.Serialize(new { passed = true, gameplayInput = false,
-            tests = "custom-folder Live discovery reaches a ready sender and acknowledged bar/standalone clicks while Beta stays excluded; ready immediately with no control strip; one tap per bar and standalone click; no input from holds, elapsed time, background refresh or release without press; busy clicks not queued; cancellation races and captured-release safety; persona invalidation; control and tap acknowledgement deadlines; healthy hotkey clearing retains private spell input and tray exit; stale empty host closes after acknowledgment; ready zero-surface host and close handshake; serialized input-host transitions" }));
+            tests = "custom-folder Live discovery reaches a ready sender and acknowledged bar/standalone clicks while Beta stays excluded; ready immediately with no control strip; one tap per short bar and standalone click; no input before release or the long-click threshold, or from elapsed time, background refresh or release without press; busy clicks not queued; cancellation races and captured-release safety; persona invalidation; control and tap acknowledgement deadlines; healthy hotkey clearing retains private spell input and tray exit; stale empty host closes after acknowledgment; ready zero-surface host and close handshake; serialized input-host transitions" }));
+    }
+
+    private static JsonElement[] VerifyRepeatDiagnostics(string path)
+    {
+        var events = File.ReadLines(path).Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
+        var stopped = events.Where(e => e.GetProperty("kind").GetString() == "sequence_recipient_stopped")
+            .Select(e => e.GetProperty("data")).ToArray();
+        var reasons = stopped.Select(e => e.GetProperty("reasonCode").GetString()).ToHashSet();
+        StandaloneTests.Check(reasons.Contains("TargetChanged") && reasons.Contains("ReadFailed"),
+            "Target changes and reader failures must produce distinct bounded diagnostics.");
+        StandaloneTests.Check(stopped.All(e => e.GetProperty("ReadMilliseconds").GetDouble() is >= 0 and <= 60000
+            && !e.GetRawText().Contains("Fixture unavailable", StringComparison.Ordinal)),
+            "Stop diagnostics record bounded read timing without raw reader exception text.");
+        var cancelled = events.Where(e => e.GetProperty("kind").GetString() == "repeat_stopped")
+            .Select(e => e.GetProperty("data").GetProperty("reasonCode").GetString()).ToHashSet();
+        StandaloneTests.Check(new[] { "user_stop", "configuration_changed", "settings_changed", "settings_unavailable", "delivery_unavailable" }.All(cancelled.Contains),
+            "Repeat cancellation distinguishes user clicks, changed settings, unreadable settings and exhausted delivery retries.");
+        int sinceLastScenario = 0;
+        foreach (var entry in events)
+        {
+            if (entry.GetProperty("kind").GetString() == "sequence_recipient_stopped") sinceLastScenario++;
+            if (entry.GetProperty("kind").GetString() != "repeat_test_pass") continue;
+            if (entry.GetProperty("data").GetProperty("scenario").GetString() is "target-change" or "target-unavailable")
+                StandaloneTests.Check(sinceLastScenario == 1, "A stopped recipient must log its target rejection once, not once per poll.");
+            sinceLastScenario = 0;
+        }
+        return events.Where(e => e.GetProperty("kind").GetString() is "input_fixture_timing" or "input_fixture_read_count")
+            .Select(e => e.GetProperty("data")).ToArray();
     }
 }

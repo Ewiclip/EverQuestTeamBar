@@ -5,6 +5,7 @@ namespace TeamBar;
 public partial class ItemCollectorWindow
 {
     private ContributionDestinations? contributionClient;
+    private ContributionSession? contributionSession;
     private ContributionSettingsWindow? contributionDialog;
     private readonly CancellationTokenSource contributionLifetime = new();
     private bool contributionStarting, contributionItemsBusy, contributionSpellsBusy;
@@ -18,19 +19,24 @@ public partial class ItemCollectorWindow
         contributionStarting = true;
         ContributionsControl.IsEnabled = false;
         ShowContributionStatus();
+        var session = contributionSession = ContributionLifetime.Shared.Open();
         try
         {
-            // Credential and queue storage initialization stays off the WPF thread.
-            var client = await Task.Run(() => new ContributionDestinations());
-            try { await client.Ready; }
-            catch { client.Dispose(); throw; }
-            if (closed) { client.Dispose(); return; }
+            // Storage stays off the WPF thread; prior collector shutdown completes
+            // before this session attempts to acquire either destination's lease.
+            var client = await session.Ready;
+            if (closed) { session.Dispose(); return; }
             contributionClient = client;
             gatheringNeedsSharing = true;
             contributionClient.Changed += ContributionsChanged;
             contributionIssue = null;
         }
-        catch { if (!closed) contributionIssue = "Contribution settings could not be loaded. Open Contributions to try again."; }
+        catch
+        {
+            session.Dispose();
+            if (ReferenceEquals(contributionSession, session)) contributionSession = null;
+            if (!closed) contributionIssue = "Contribution settings could not be loaded. Open Contributions to try again.";
+        }
         finally
         {
             contributionStarting = false;
@@ -61,6 +67,14 @@ public partial class ItemCollectorWindow
             : string.Join("\n", destinations.Select(d => $"{d.Name}: {(d.Client.Settings.Enabled ? "on" : "off")} · {d.Client.Status.PendingCount:N0} pending · {d.Client.Status.Message}")));
         string skipped = SkippedDefinitionsMessage(skippedItemDefinitions, skippedSpellDefinitions, skippedRecipeDefinitions);
         if (enabled && skipped.Length > 0) ContributionState.Text += $"\n{skipped}";
+        foreach (var destination in destinations.Where(d => d.Client.Settings.Enabled))
+        {
+            bool stats = destination.Client.ExtendedItemDetailsNeedReceiverUpdate;
+            bool effects = destination.Id == "dkp" && destination.Client.ItemEffectsNeedReceiverUpdate;
+            if (!stats && !effects) continue;
+            string details = stats && effects ? "Extended item details and item effect links" : stats ? "Extended item details" : "Item effect links";
+            ContributionState.Text += $"\n{destination.Name}: {details} stay local until this website supports them. Existing sharing continues.";
+        }
         ContributionState.SetResourceReference(C.TextBlock.ForegroundProperty,
             contributionIssue is not null || destinations.Any(d => d.Client.Status.NeedsAttention) ? "Error" : enabled && skipped.Length > 0 ? "WarningText" : "Muted");
         RetryContributionsControl.IsEnabled = destinations.Any(d => d.Client.Settings.Enabled && d.Client.Status is { IsSending: false, PendingCount: > 0 });
@@ -220,8 +234,9 @@ public partial class ItemCollectorWindow
         if (contributionClient is { } client)
         {
             client.Changed -= ContributionsChanged;
-            client.Dispose();
             contributionClient = null;
         }
+        contributionSession?.Dispose();
+        contributionSession = null;
     }
 }

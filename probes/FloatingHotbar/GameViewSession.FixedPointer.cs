@@ -21,6 +21,7 @@ internal sealed partial class GameViewSession
     internal void ClickFixedPreview(GameViewTile tile, Point clientPoint, Point origin, bool right, int modifierKeys = 0,
         Rectangle? releaseTolerance = null)
     {
+        using var traceScope = trace?.Enter("preview click activation");
         if (fixedClick != null)
         {
             SetPreviewNotice("The previous preview click is still finishing.");

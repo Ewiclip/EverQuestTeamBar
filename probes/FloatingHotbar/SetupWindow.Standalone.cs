@@ -124,19 +124,24 @@ public partial class SetupWindow
     {
         if (review) throw new InvalidOperationException("This review copy cannot save buttons.");
         if (selected is null) return;
-        ValidateStandaloneDraft(selected);
-        var doc = DocumentFor(selected);
-        selected.SavedBytes = StandaloneButtons.Save(StandaloneButtons.PathFor(profilePath, selected.Id), doc, selected.SavedBytes);
-        selected.Document = doc; selected.Dirty = false;
-        SaveState.Text = "All changes saved automatically"; SaveState.SetResourceReference(C.TextBlock.ForegroundProperty, "Success");
-        Status("Saved. Connected buttons update automatically.");
+        SaveStandaloneDraft(selected);
+        libraryChanged = true;
+        FlushAutoSave();
     }
-    private void ValidateStandaloneDraft(ButtonDraft draft)
+    private void SaveStandaloneDraft(ButtonDraft draft)
+    {
+        var doc = ValidateStandaloneDraft(draft);
+        draft.SavedBytes = StandaloneButtons.Save(StandaloneButtons.PathFor(profilePath, draft.Id), doc, draft.SavedBytes);
+        draft.Document = doc; draft.Dirty = false;
+    }
+    private StandaloneButton ValidateStandaloneDraft(ButtonDraft draft)
     {
         if (draft.Rules.Length == 0) throw new InvalidDataException("Add a keypress to choose a character and the key this button sends.");
         if (draft.PersonaSpecific && draft.ShowFor.Length == 0)
             throw new InvalidDataException("This button has incomplete saved visibility rules. Reopen its saved configuration.");
-        StandaloneButtons.Validate(DocumentFor(draft));
+        var doc = DocumentFor(draft);
+        StandaloneButtons.Validate(doc);
+        return doc;
     }
     private void UpdateStandalonePreview()
     {

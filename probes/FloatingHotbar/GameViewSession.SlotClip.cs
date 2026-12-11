@@ -196,7 +196,8 @@ internal sealed partial class GameViewPlacements
         // The player, the game, or Windows may have replaced our region. Only
         // a matching rectangle is ours to undo, including during crash recovery.
         if (ReadRegion(h).Matches(clip.Bounds))
-            SetSlotRegion(h, clip.PreviousRegion is null ? 0 : RestoreRegion(clip.PreviousRegion), redraw: true);
+            SetSlotRegion(h, clip.PreviousRegion is null ? 0 : RestoreRegion(clip.PreviousRegion), redraw: true,
+                detail: $"release crop={clip.Bounds}; previousRegionBytes={clip.PreviousRegion?.Length ?? 0}");
         if (clip.PreviousFramePolicy is { } prior && prior != disableFrameRendering)
             SetFramePolicy(h, prior);
         entries[index] = entry with { SlotClip = null };
@@ -235,12 +236,12 @@ internal sealed partial class GameViewPlacements
     {
         var region = CreateRectRgn(clip.Left, clip.Top, clip.Right, clip.Bottom);
         if (region == 0) throw new InvalidOperationException("Windows could not create the slot's window region.");
-        SetSlotRegion(window, region, redraw);
+        SetSlotRegion(window, region, redraw, $"crop={clip}");
     }
 
-    private static void SetSlotRegion(nint window, nint region, bool redraw)
+    private static void SetSlotRegion(nint window, nint region, bool redraw, string? detail = null)
     {
-        if (SetWindowRgn(window, region, redraw) == 0)
+        if (SetWindowRgn(window, region, redraw, detail) == 0)
         {
             if (region != 0) DeleteObject(region);
             throw new InvalidOperationException("Windows could not update the game's window region.");

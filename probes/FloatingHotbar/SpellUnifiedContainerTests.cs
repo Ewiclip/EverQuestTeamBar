@@ -26,6 +26,7 @@ public partial class SpellOverlayManagerWindow
             foreach(var w in manager.floating.Values.Where(w=>w.Owner is SpellOverlayWindow owner && removed.Contains(owner))) w.ReleaseContainerOwner();
             foreach(var s in manager.containerSlots.Values.Where(s=>s.Owner is SpellOverlayWindow owner && removed.Contains(owner))) s.Owner=null;
             foreach(var id in manager.floating.Keys.Where(id=>!active.Any(b=>b.Id==id)).ToArray()) { manager.floating[id].Close();manager.floating.Remove(id); }
+            manager.PruneContainerSlots(active);
             foreach(var bar in active)
             {
                 if(!manager.floating.TryGetValue(bar.Id,out var window)) { window=manager.CreateFloatingOverlay(FloatingThemes.Presets[1]);manager.floating.Add(bar.Id,window); }
@@ -152,6 +153,8 @@ public partial class SpellOverlayManagerWindow
             hidden.Add("shared0");Draw();
             var next=manager.floating["shared1"];
             check(!host.IsVisible && next.LayoutLock?.IsVisible==true && next.VisibleOuterGroupCount==2 && manager.floating["shared2"].IsVisible,"When the first persona hides, shared controls and buttons remain on the remaining character columns.");
+            check(manager.columnOffsets.ContainsKey("shared0") && manager.columnSizes.ContainsKey("shared0"),
+                "A temporarily hidden persona retains its saved placement context until it returns or leaves the active configuration.");
             hidden.Clear();Draw();host=manager.floating["shared0"];host.ToggleButtonEditing();Draw();
             var savedGroups=JsonSerializer.Serialize(manager.savedLibrary.Containers![0].DockGroups);
             manager.RemoveFloatingContainerBar(host);Draw();
@@ -159,6 +162,9 @@ public partial class SpellOverlayManagerWindow
                 "Removing the first column preserves other live windows and the container's shared buttons.");
             check(manager.savedLibrary.Overlays.Length==3 && SpellContainers.Active(manager.savedLibrary).All(b=>b.DockGroups!.Any(g=>g.Id==renamed.Id)),
                 "Remaining input projections include the shared group while removed spell sets stay saved.");
+            check(!manager.columnOffsets.ContainsKey("shared0") && !manager.columnSizes.ContainsKey("shared0")
+                && manager.columnOffsets.Count==2 && manager.columnSizes.Count==2,
+                "Removing a column also removes its cached offset and size without retaining deleted placement entries.");
             var clients=SpellDockTests.Clients();var owner=clients.Single(c=>c.Character.Name=="Runa");
             var capture=fixture.Capture with { CharacterName=owner.Character.Name,CharacterClass=owner.Character.Class,ProcessId=owner.ProcessId,ProcessStartedUtcTicks=owner.StartedUtcTicks };
             var entry=SpellDockRules.Describe("invis",buttons,clients);
@@ -169,6 +175,8 @@ public partial class SpellOverlayManagerWindow
             check(taps.Select(t=>t.ProcessId).SequenceEqual([101,202]),"After the host column changes, a shared button still resolves both original recipients using the current owner's validated context.");
         }
         finally { manager.StopOverlays();manager.Close(); }
+        check(manager.columnOffsets.Count==0 && manager.columnSizes.Count==0,
+            "Stopping the container clears all placement caches before the manager can show overlays again.");
     }
     private static bool ContainerWindowAbove(W.Window upper,W.Window lower)
     {

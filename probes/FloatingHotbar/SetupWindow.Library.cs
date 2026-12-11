@@ -117,9 +117,10 @@ public partial class SetupWindow
         int unfinished = standaloneDrafts.Count(d => d.Dirty);
         bool pending = changed || libraryChanged || unfinished > 0;
         SaveState.Text = review ? "REVIEW COPY · No game input" : !pending ? "All changes saved automatically"
-            : autoSaveTimer.IsEnabled ? "Saving changes…" : "Incomplete changes not saved";
-        SaveState.SetResourceReference(C.TextBlock.ForegroundProperty, pending ? "Unsaved" : "Success");
-        ReviewDraftControl.Visibility = pending && !autoSaveTimer.IsEnabled && !review ? W.Visibility.Visible : W.Visibility.Collapsed;
+            : autoSaveTimer.IsEnabled && !incompleteSave ? "Saving changes…" : "Incomplete changes not saved";
+        if (!review && !pending && savedInputRefreshPending) SaveState.Text = "Changes saved · live update pending";
+        SaveState.SetResourceReference(C.TextBlock.ForegroundProperty, pending || savedInputRefreshPending ? "Unsaved" : "Success");
+        ReviewDraftControl.Visibility = pending && (!autoSaveTimer.IsEnabled || incompleteSave) && !review ? W.Visibility.Visible : W.Visibility.Collapsed;
         // Selection must never make another unfinished draft look saved or ready.
         bool invalid = standaloneDrafts.Any(d =>
         {

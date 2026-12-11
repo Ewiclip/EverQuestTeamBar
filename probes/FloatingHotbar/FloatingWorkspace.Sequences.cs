@@ -24,6 +24,7 @@ internal sealed partial class FloatingWorkspace
     private long nextSequenceCheck;
     private Dictionary<int, TargetCapture> originalSequenceTargets => activeRun.Targets;
     private bool sequenceRecipientsSkipped;
+    private string? lastSequenceStopStatus, lastRepeatCancellationStatus;
     private string? repeatingActionKey;
     private long pressedAt;
     private bool heldRepeatStarted, pressedInside;
@@ -50,7 +51,8 @@ internal sealed partial class FloatingWorkspace
         if (repeat && actionKey is null) throw new InvalidOperationException("A repeating button needs an action identity.");
         var run = new SequenceRun(new(taps.Select(t => t with { RepeatInterval = interval }).ToArray(), ChooseRepeatDelay),
             spellChannel, sourceWindow != 0, sourceValid);
-        if (sequenceRuns.Count == 0) { activeRun = run; sequenceRecipientsSkipped = false; }
+        if (sequenceRuns.Count == 0)
+        { activeRun = run; sequenceRecipientsSkipped = false; lastSequenceStopStatus = lastRepeatCancellationStatus = null; }
         sequenceRuns.Add(run);
         if (repeat)
         {
@@ -66,9 +68,10 @@ internal sealed partial class FloatingWorkspace
     private static string ActionKey(Surface surface, int action) => surface.Condition is not null || surface.Group is not null
         ? RepeatActionKeys.Saved(surface.Actions[action].Id) : RepeatActionKeys.Team(surface.Actions[action].Id);
     private bool IsRepeating(Surface surface, int action) => repeatingActionKey == ActionKey(surface, action);
-    private bool StopRepeating(string actionKey)
+    private bool StopRepeating(string actionKey, string reasonCode = "user_stop")
     {
         if (repeatingActionKey != actionKey) return false;
+        Write("repeat_stopped", new { id = sequence, actionKey, reasonCode, pendingNativeRelease = tapInFlight });
         if (repeatRun is { } run)
         {
             // Discard future steps while allowing an already-sent tap to release.
@@ -84,7 +87,7 @@ internal sealed partial class FloatingWorkspace
     }
     internal void StopRepeatForReconfiguration()
     {
-        if (repeatingActionKey is not null) CancelPendingInput("Button configuration or connected characters changed");
+        if (repeatingActionKey is not null) CancelPendingInput("Button configuration or connected characters changed", "configuration_changed");
     }
 
     private void SendNextTap()
@@ -101,7 +104,7 @@ internal sealed partial class FloatingWorkspace
         try
         {
             if (repeatingActionKey is not null && repeatSourceValid is not null && !repeatSourceValid())
-            { CancelPendingInput("Repeating button configuration changed"); return; }
+            { CancelPendingInput("Repeating button configuration changed", "settings_changed"); return; }
             var guarded = runs.SelectMany(run => run.Plan.ActiveRecipients.Where(ActionSequenceTargetGuard.Required)
                 .Select(action => (Run: run, Action: action))).ToArray();
             if (guarded.Length > 0)
@@ -113,27 +116,50 @@ internal sealed partial class FloatingWorkspace
                 var readings = await Task.Run(() => recipients.Select(recipient =>
                 {
                     TargetCapture? capture = null;
+                    string? readError = null;
+                    long started = System.Diagnostics.Stopwatch.GetTimestamp();
                     try
                     {
                         if (recipient.Client is not null && TeamBar.GameDataAccess.IsEnabled(MemoryFeature.SpellBarData))
                             capture = ReadActionTarget(recipient.Client, recipient.Action.TargetRequirement != TargetRequirement.Any);
                     }
                     catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException
-                        or ArgumentException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { }
-                    return (recipient.Run, recipient.Action, recipient.Client, Capture: capture);
+                        or ArgumentException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+                    {
+                        // Record a bounded category, not exception text that may
+                        // contain paths, target names or other captured content.
+                        readError = error switch
+                        {
+                            InvalidDataException => "invalid_data", UnauthorizedAccessException => "access_denied",
+                            IOException => "io", ArgumentException => "argument",
+                            System.ComponentModel.Win32Exception => "win32", _ => "invalid_state"
+                        };
+                    }
+                    return (recipient.Run, recipient.Action, recipient.Client, Capture: capture, ReadError: readError,
+                        ReadMilliseconds: Math.Min(60000, System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds));
                 }).ToArray());
                 if (!busy || !connected || cancelInFlight || IsDisposed || Disposing) return;
                 foreach (var reading in readings)
                 {
                     if (!sequenceRuns.Contains(reading.Run)) continue;
-                    bool allowed = TeamBar.GameDataAccess.IsEnabled(MemoryFeature.SpellBarData)
-                        && reading.Client is not null && reading.Capture is not null
-                        && ActionSequenceTargetGuard.Matches(reading.Client, reading.Action, reading.Capture,
-                            reading.Run.Targets.GetValueOrDefault(reading.Action.ProcessId), DateTimeOffset.UtcNow);
-                    if (!allowed)
+                    var now = DateTimeOffset.UtcNow;
+                    var failure = !TeamBar.GameDataAccess.IsEnabled(MemoryFeature.SpellBarData) ? ActionTargetFailure.ReadingDisabled
+                        : reading.Client is null ? ActionTargetFailure.RecipientUnavailable
+                        : reading.Capture is null ? ActionTargetFailure.ReadFailed
+                        : ActionSequenceTargetGuard.Failure(reading.Client, reading.Action, reading.Capture,
+                            reading.Run.Targets.GetValueOrDefault(reading.Action.ProcessId), now);
+                    if (failure != ActionTargetFailure.None)
                     {
                         reading.Run.Plan.Stop(reading.Action.ProcessId, TapClock()); sequenceRecipientsSkipped = true;
-                        Write("sequence_recipient_stopped", new { reading.Action.ProcessId, reason = "Target changed, unavailable, or outside the selected target types" });
+                        string reason = ActionSequenceTargetGuard.Message(failure);
+                        lastSequenceStopStatus = (reading.Run == repeatRun ? "Repeat stopped · " : "Sequence finished · ") + reason;
+                        // A stopped recipient leaves ActiveRecipients, so there
+                        // is at most one diagnostic per recipient in this run.
+                        Write("sequence_recipient_stopped", new { reading.Action.ProcessId, reason, reasonCode = failure.ToString(),
+                            reading.ReadError, reading.ReadMilliseconds, repeating = reading.Run == repeatRun,
+                            pendingNativeRelease = tapInFlight, readingBeforeRelease,
+                            snapshotAgeMilliseconds = reading.Capture is null ? (double?)null
+                                : Math.Clamp((now - reading.Capture.ObservedAtUtc).TotalMilliseconds, -60000, 60000) });
                     }
                     else reading.Run.Targets.TryAdd(reading.Action.ProcessId, reading.Capture!);
                 }
@@ -157,7 +183,7 @@ internal sealed partial class FloatingWorkspace
                 .OrderBy(r => r == repeatRun ? 1 : 0).FirstOrDefault();
             if (ready is null) { status = repeatingActionKey is not null ? "Repeating · click the button to stop" : "Sequence paused…"; return; }
             if (ready.SourceValid is not null && !ready.SourceValid())
-            { CancelPendingInput("Button configuration changed"); return; }
+            { CancelPendingInput("Button configuration changed", "settings_changed"); return; }
             activeRun = ready; pendingSpellTap = ready.SpellRequest;
             var plan = ready.Plan;
             var batch = plan.TakeReady(TapClock());
@@ -175,7 +201,7 @@ internal sealed partial class FloatingWorkspace
         }
         catch (TeamBar.InputSettingsReadException)
         {
-            CancelPendingInput("Saved input settings are unavailable");
+            CancelPendingInput("Saved input settings are unavailable", "settings_unavailable");
             status = "Repeat stopped · saved settings could not be loaded";
         }
         catch (Exception error)
@@ -190,7 +216,8 @@ internal sealed partial class FloatingWorkspace
         ClearSequences(); originalSequenceTargets.Clear(); busy = pendingSpellTap = false;
         repeatingActionKey = null;
         repeatSourceWindow = 0; repeatSourceValid = null;
-        status = sequenceRecipientsSkipped ? "Sequence finished · unmatched or changed targets skipped" : "Tap delivered · foreground kept";
+        status = lastRepeatCancellationStatus ?? lastSequenceStopStatus
+            ?? (sequenceRecipientsSkipped ? "Sequence finished · unmatched or changed targets skipped" : "Tap delivered · foreground kept");
         Invalidate();
     }
 }

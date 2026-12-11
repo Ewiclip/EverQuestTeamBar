@@ -114,7 +114,8 @@ internal sealed partial class FloatingWorkspace
             var point = PointToClient(new(standalone.Bounds.Left + (int)(40 * scale), standalone.Bounds.Top + (int)(60 * scale)));
             Native.SendMessageW(Handle, message, message == 0x201 ? 1 : 0, (nint)((point.Y << 16) | (point.X & 0xffff)));
         }
-        Edge(0x201); now += 60000; CheckDelivery(); Check(sequence == 0, "Holding a standalone button sent input.");
+        Edge(0x201); now += RepeatActionKeys.LongClickMilliseconds - 1; CheckDelivery();
+        Check(sequence == 0, "A short standalone press sent input before release or the long-click threshold.");
         Edge(0x202); Check(sequence == 1 && busy, "The first standalone release must issue one direct tap without a resume command.");
         Edge(0x201); Edge(0x202); Check(sequence == 1, "A busy standalone button queued another tap.");
         EditionWait(() => !busy);

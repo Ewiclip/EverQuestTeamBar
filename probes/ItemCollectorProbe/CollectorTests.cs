@@ -20,6 +20,67 @@ internal static class CollectorTests
             Assert(result.Character.Name == "Fixture" && result.Items.Length == 1
                 && result.Items[0].SlotPath == "0" && result.Items[0].Item.ItemId == 173940);
         });
+        Test("extended item details retain independent heroic fields and raw units", () =>
+        {
+            var f = new Fixture();
+            foreach (var (offset, value) in new (int, int)[] { (0xcc, 1), (0x560, 1842),
+                (0x160, 11), (0x174, 12), (0x16c, 13), (0x170, 14), (0x164, 15), (0x168, 16), (0x178, 17),
+                (0x17c, 18), (0x180, 19), (0x5ac, 20), (0xf0, 109564) })
+                f.I32(Fixture.Definition + (uint)offset, value);
+            f.Write(Fixture.Definition + 0xe8, [0, 255]); // Size is one byte; neighboring type is independent.
+            var item = InventoryDecoder.DecodeItem(f.Read(Fixture.Definition, 0x640), ItemDefinitionLayout.Live with { ReadExtended = true });
+            Assert(item.CandidateDetails.Extended == new ExtendedItemDetails(1, 0, 1842,
+                11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 109564));
+            Assert(item.CandidateDetails.LoreGroup == 0 && item.CandidateDetails.Extended!.LoreEquippedGroup == 109564);
+        });
+        Test("legacy item definitions leave unvalidated extended data unknown", () =>
+        {
+            var f = new Fixture();
+            f.I32(Fixture.Definition + 0xcc, int.MinValue);
+            var item = InventoryDecoder.DecodeItem(f.Read(Fixture.Definition, 0x640));
+            string json = JsonSerializer.Serialize(item, CollectorFormat.Json);
+            Assert(item.CandidateDetails.Extended is null && !json.Contains("extended"));
+            Assert(JsonSerializer.Deserialize<ItemData>(json, CollectorFormat.Json)!.CandidateDetails.Extended is null);
+        });
+        Test("extended definition changes participate in stable observation equality", () =>
+        {
+            var f = new Fixture(); var layout = ItemDefinitionLayout.Live with { ReadExtended = true };
+            ItemData Read() => InventoryDecoder.DecodeItem(f.Read(Fixture.Definition, 0x640), layout);
+            var first = Read(); f.I32(Fixture.Definition + 0x174, 12);
+            Assert(first != Read());
+            ExpectFailure(() => ObservedSurfaceReader.Stable(() =>
+            {
+                var result = Read(); f.I32(Fixture.Definition + 0x174, result.CandidateDetails.Extended!.HeroicStamina + 1);
+                return result;
+            }));
+        });
+        Test("malformed extended properties fail validation without inventing values", () =>
+        {
+            foreach (var (offset, value) in new (int, int)[] { (0xcc, -1), (0x560, -1), (0x160, int.MaxValue),
+                (0x174, int.MinValue), (0x17c, int.MaxValue), (0x180, int.MinValue), (0x5ac, int.MaxValue),
+                (0xf0, -2) })
+            {
+                var f = new Fixture(); f.I32(Fixture.Definition + (uint)offset, value);
+                ExpectFailure(() => InventoryDecoder.DecodeItem(f.Read(Fixture.Definition, 0x640), ItemDefinitionLayout.Live with { ReadExtended = true }));
+            }
+        });
+        Test("lore-equipped names use only unambiguous installed group text", () =>
+        {
+            var groups = InstalledItemLoreGroups.Parse([
+                "109564^46^Fixture Casting Augmentation Group^0^",
+                "109564^6^A spell description with the same ID^0^",
+                "109565^46^Conflicting group^0^", "109565^46^Different group^0^",
+                "109566^46^<invalid>^0^", "109567^46^Repeated group^0^", "109567^46^Repeated group^0^"
+            ]);
+            Assert(groups.Count == 2 && groups[109564] == "Fixture Casting Augmentation Group"
+                && groups[109567] == "Repeated group" && !groups.ContainsKey(109565) && !groups.ContainsKey(109566));
+            var f = new Fixture(); f.I32(Fixture.Definition + 0xf0, 109564);
+            var item = InventoryDecoder.DecodeItem(f.Read(Fixture.Definition, 0x640), ItemDefinitionLayout.Live with { ReadExtended = true });
+            Assert(InstalledItemLoreGroups.Enrich(item, groups).CandidateDetails.Extended!.LoreEquippedGroupName == groups[109564]);
+            Assert(InstalledItemLoreGroups.Enrich(item, new Dictionary<int, string>()).CandidateDetails.Extended is
+                { LoreEquippedGroup: 109564, LoreEquippedGroupName: null });
+            ExpectFailure(() => InstalledItemLoreGroups.Parse([new string('x', 65537)]));
+        });
         Test("loading fails closed", () =>
         {
             var f = new Fixture(); f.I32(Fixture.Game + 0x5e4, 4);

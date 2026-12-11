@@ -32,6 +32,7 @@ internal sealed partial class GameViewSession
             {
                 // A newer focus change, assignment, or preview click can have
                 // superseded the notification before the UI thread gets here.
+                using var scope = trace?.Enter("foreground activation");
                 if (IsPreviewSource(Native.GetForegroundWindow())) CheckWindows();
             }
             finally { foregroundCheck = null; }

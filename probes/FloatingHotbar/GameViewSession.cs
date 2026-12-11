@@ -51,9 +51,12 @@ internal sealed partial class GameViewSession : IDisposable
     private bool updating;
 
     private GameViewSession(bool live, Func<GameViewLayout, Rectangle[]>? resolveDisplays,
-        Func<nint, bool>? controlFilter = null, Func<nint[]>? taskbars = null)
+        Func<nint, bool>? controlFilter = null, Func<nint[]>? taskbars = null, GameViewTrace? trace = null)
     {
         this.resolveDisplays = resolveDisplays;
+        recordFailures = live;
+        this.trace = trace ?? (live ? new GameViewTrace(InstalledAppData.DataDirectory, "screen layout") : null);
+        ownsTrace = live && trace is null;
         placements = new(live);
         stacking = new(placements, controlFilter, taskbars);
         monitor.Tick += (_, _) => CheckWindows();
@@ -73,7 +76,34 @@ internal sealed partial class GameViewSession : IDisposable
     internal bool EndedForWindowMode { get; private set; }
     internal event EventHandler? Ended;
     internal event EventHandler? StatusChanged;
-    internal static void RecoverPendingPlacements() => GameViewPlacements.RecoverPending();
+    internal static void RecoverPendingPlacements() =>
+        RecoverPendingPlacements(InstalledAppData.DataDirectory, GameViewPlacements.RecoverPending);
+
+    internal static void RecoverPendingPlacements(string directory, Action recover)
+    {
+        using var recoveryTrace = new GameViewTrace(directory, "saved layout recovery");
+        using var scope = recoveryTrace.Enter("recover saved layout");
+        try
+        {
+            recover();
+            recoveryTrace.Event("recovery-completed", "Saved layout recovery completed.");
+        }
+        catch (Exception error)
+        {
+            // A successful native call can still leave the wrong geometry. Keep
+            // that postcondition failure even after a later recovery replaces
+            // the current activity trace, without masking the original error.
+            recoveryTrace.Event("recovery-failed", error.Message);
+            try
+            {
+                GameViewDiagnostics.Record(Path.Combine(directory, "screen-layout-diagnostics.json"),
+                    new(DateTimeOffset.UtcNow, "Saved layout recovery", null, null, error.Message, [], [],
+                        typeof(GameViewSession).Module.ModuleVersionId.ToString("D")));
+            }
+            catch (Exception) { /* Diagnostic failure must not replace the recovery failure. */ }
+            throw;
+        }
+    }
 
     internal bool TryGetVisibleClientRect(nint source, out Rectangle visible)
         => TryGetVisibleTile(source, out _, out visible);
@@ -122,6 +152,8 @@ internal sealed partial class GameViewSession : IDisposable
 
     internal void Apply(GameViewLayout layout, Rectangle[] slots, IReadOnlyList<GameSession?> clients, bool background = false)
     {
+        using var scope = trace?.Enter(background ? "roster refresh" : "manual apply");
+        ObserveTraceSources();
         if (!DisplaySlots(layout).SequenceEqual(slots))
             throw new InvalidOperationException("A selected screen changed. Reapply the layout using the current screens.");
         if (clients.Count != layout.Characters.Length) throw new InvalidDataException("Each layout slot needs an assignment row.");
@@ -149,14 +181,15 @@ internal sealed partial class GameViewSession : IDisposable
     internal nint[] SurfaceHandles => plan is null ? [] : plan.Order.Select((_, i) =>
         previews[i]?.Handle ?? plan.At(i)?.Handle ?? 0).ToArray();
     internal nint[] SourceHandles => plan is null ? [] : plan.Order.Select((_, i) => plan.At(i)?.Handle ?? 0).ToArray();
+    internal void CheckWindowsForTest() => CheckWindows();
     internal static GameViewSession StartForTest(GameViewLayout layout, Rectangle bounds, IReadOnlyList<nint> handles)
         => StartForTest(layout, GameViewGeometry.Slots(layout, _ => bounds), handles);
 
     internal static GameViewSession StartForTest(GameViewLayout layout, Rectangle[] slots, IReadOnlyList<nint> handles,
         Func<GameViewLayout, Rectangle[]>? resolveDisplays = null, Func<nint, bool>? controlFilter = null,
-        Func<nint[]>? taskbars = null)
+        Func<nint[]>? taskbars = null, GameViewTrace? trace = null)
     {
-        var session = new GameViewSession(false, resolveDisplays, controlFilter ?? GameViewRuntimeTests.IsTeamBarControl, taskbars);
+        var session = new GameViewSession(false, resolveDisplays, controlFilter ?? GameViewRuntimeTests.IsTeamBarControl, taskbars, trace);
         try { session.ApplyForTest(layout, slots, handles); return session; }
         catch { session.Dispose(); throw; }
     }
@@ -177,6 +210,8 @@ internal sealed partial class GameViewSession : IDisposable
     private void Configure(GameViewLayout layout, Rectangle[] slots, Client?[] homes, bool background, int[]? promotedOrder = null)
     {
         ObjectDisposedException.ThrowIf(ended, this);
+        using var traceScope = trace?.Enter(promotedOrder is not null ? "swap configuration" : background ? "roster reconfigure" : "apply layout");
+        ObserveTraceSources();
         if (fixedClick != null)
         {
             if (background && plan is { } active && active.Layout == layout &&
@@ -222,6 +257,7 @@ internal sealed partial class GameViewSession : IDisposable
             old.Homes.SequenceEqual(homes) && (background || NativePositionsMatch(old));
         if (samePresentation)
         {
+            RegisterTraceClients(homes);
             try
             {
                 UpdateStacking(next, previews);
@@ -238,6 +274,8 @@ internal sealed partial class GameViewSession : IDisposable
 
         var previousFallbacks = placements.RestoredProfileFallbacks;
         var previousMaximum = placements.NativeMaximumNotice;
+        RegisterTraceClients(homes);
+        TraceLayout(layout, slots, homes, order);
         updating = true;
         try
         {
@@ -309,8 +347,10 @@ internal sealed partial class GameViewSession : IDisposable
             foreach (var tile in previews.OfType<GameViewTile>().Except(nextPreviews.OfType<GameViewTile>())) tile.Dispose();
             previews = nextPreviews;
             nativeClients = measured;
+            RetireTraceSources(old?.Homes, homes);
             plan = next;
             monitor.Start();
+            trace?.Event("layout-applied", layout.Name);
         }
         catch (LayoutRollbackException error)
         {
@@ -429,7 +469,7 @@ internal sealed partial class GameViewSession : IDisposable
     {
         const uint noMoveSizeOrActivation = 0x0001 | 0x0002 | 0x0010 | 0x0200;
         if (!GameViewWindows.SameOwner(client.Handle, client.Pid) ||
-            !Native.SetWindowPos(client.Handle, 0, 0, 0, 0, 0, noMoveSizeOrActivation))
+            !GameViewPlacements.SetWindowPos(client.Handle, 0, 0, 0, 0, 0, noMoveSizeOrActivation))
             throw new InvalidOperationException($"Windows could not bring {client.Name} forward.");
     }
 
@@ -450,6 +490,7 @@ internal sealed partial class GameViewSession : IDisposable
 
     internal bool PromoteOnClick(GameViewTile tile)
     {
+        using var scope = trace?.Enter("preview click");
         int index = Array.IndexOf(previews, tile);
         if (ended || updating || index < 0) return false;
         // Check that the source is still in its slot before consuming the selection.
@@ -469,14 +510,16 @@ internal sealed partial class GameViewSession : IDisposable
 
     private bool Promote(int index)
     {
+        using var scope = trace?.Enter("promote character");
         CancelFixedClick();
         CancelCursorReturn();
         var current = plan!;
         var next = current.At(index)!;
         var oldPreview = previews[index];
-        oldPreview?.RefreshSource();
+        if (oldPreview is not null && !oldPreview.RefreshSource()) return false;
         int master = current.Layout.SwapTargetIndex;
         if (master < 0 || master == index) return false;
+        trace?.Event("promotion-requested", $"From slot {index + 1} to slot {master + 1}; foreground 0x{Native.GetForegroundWindow():X}.", next.Handle);
         RelockSwapButtons();
         bool resizing = !current.Layout.MatchMasterResolution && current.At(master) is not null;
         if (resizing)
@@ -526,6 +569,7 @@ internal sealed partial class GameViewSession : IDisposable
             plan = swapped;
             previews = nextTiles;
             oldPreview!.Dispose();
+            trace?.Event("promotion-complete", $"Now in slot {master + 1}.", next.Handle);
             return true;
         }
         finally
@@ -553,6 +597,8 @@ internal sealed partial class GameViewSession : IDisposable
     private void CheckWindows()
     {
         if (ended || updating || fixedClick != null || plan is not { } current) return;
+        using var scope = trace?.Enter("layout monitor");
+        ObserveTraceSources();
         try
         {
             if (resolveDisplays is not null && !resolveDisplays(current.Layout).SequenceEqual(current.Slots))
@@ -614,20 +660,38 @@ internal sealed partial class GameViewSession : IDisposable
     public void Dispose()
     {
         if (ended) return;
-        CancelFixedClick();
-        if (ended) return;
+        using var scope = trace?.Enter(EndReason is null ? "end layout" : "layout failure cleanup");
+        ObserveTraceSources();
+        trace?.Event("layout-ending", EndReason ?? "Layout explicitly ended or application closing.");
         ended = true;
-        CancelCursorReturn();
-        cursorReturnTimer.Dispose();
-        StopWatchingForeground();
-        monitor.Stop();
-        monitor.Dispose();
-        ClearSwapButtons();
-        foreach (var tile in previews) tile?.Dispose();
-        try { placements.Restore(); }
-        catch (Exception ex) { EndReason = ex.Message; EndedForWindowMode = false; }
-        try { stacking.Dispose(); }
-        catch (Exception ex) { EndReason ??= ex.Message; }
+        var before = CaptureFailureWindows();
+        void Clean(Action action)
+        {
+            try { action(); }
+            catch (Exception ex) { EndReason = GameViewDiagnostics.CombineReason(EndReason, ex.Message); EndedForWindowMode = false; }
+        }
+        // A failed preview/overlay disposal must not bypass restoring the games.
+        Clean(() =>
+        {
+            try { CancelFixedClick(); }
+            finally
+            {
+                if (fixedClick is { } abandoned) { fixedClick = null; abandoned.Dispose(); }
+            }
+        });
+        Clean(CancelCursorReturn);
+        Clean(cursorReturnTimer.Dispose);
+        Clean(StopWatchingForeground);
+        Clean(monitor.Stop);
+        Clean(monitor.Dispose);
+        Clean(ClearSwapButtons);
+        foreach (var tile in previews) if (tile is not null) Clean(tile.Dispose);
+        Clean(placements.Restore);
+        Clean(stacking.Dispose);
+        ObserveTraceSources();
+        RecordFailure(before);
+        trace?.Event("layout-ended", EndReason ?? "Restoration completed.");
+        Clean(CloseTrace);
         Ended?.Invoke(this, EventArgs.Empty);
     }
 }

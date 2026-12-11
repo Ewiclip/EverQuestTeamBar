@@ -73,6 +73,8 @@ internal static class Program
         var readerType = assembly.GetType("MemoryReader", throwOnError: true)!;
         var featureType = assembly.GetType("MemoryFeature", throwOnError: true)!;
         var accessType = assembly.GetType("TeamBar.GameDataAccess", throwOnError: true)!;
+        var depotCapture = assembly.GetType("CollectionDepotDecoder", throwOnError: true)!.GetMethod("Capture", staticMembers)!;
+        var identityLayout = assembly.GetType("IdentityResolver", throwOnError: true)!.GetMethod("FileLayout", staticMembers)!;
         var setEnabled = accessType.GetMethod("SetEnabled", staticMembers)!;
         var isEnabled = accessType.GetMethod("IsEnabled", staticMembers)!;
         var featureValues = Enum.GetValues(featureType).Cast<object>().ToArray();
@@ -84,6 +86,15 @@ internal static class Program
             catch (TargetInvocationException failure) when (failure.InnerException is InvalidDataException invalid)
             { return invalid.Message.Contains(expected, StringComparison.OrdinalIgnoreCase); }
         }
+        static Exception? Failure(Action action)
+        {
+            try { action(); return null; }
+            catch (Exception e)
+            {
+                while (e is TargetInvocationException { InnerException: { } inner }) e = inner;
+                return e;
+            }
+        }
         try
         {
             foreach (var feature in featureValues) Enable(feature, true);
@@ -93,6 +104,8 @@ internal static class Program
                 using var fixture = ReaderProcessFixture.Start(directory);
                 fixtureProcessesStarted++;
                 string path = Path.Combine(directory, "eqgame.exe"), launcher = Path.Combine(directory, "LaunchPad.ini");
+                Exception? DepotFailure() => Failure(() => depotCapture.Invoke(null,
+                    [fixture.Id, fixture.StartTime.ToUniversalTime().Ticks, null]));
                 foreach (var feature in featureValues)
                 {
                     bool opened = false;
@@ -114,6 +127,18 @@ internal static class Program
                         $"Disabled {feature} blocks default readers before accessing fixture {index}.");
                     Enable(feature, true);
                 }
+                // A real decoder must reach the fixture's unsupported code, not
+                // a historical installation path. No fixture has game layouts.
+                var expectedLayoutFailure = Failure(() => identityLayout.Invoke(null, [path]));
+                var actualDepotFailure = DepotFailure();
+                Check(expectedLayoutFailure is InvalidDataException && actualDepotFailure is InvalidDataException
+                    && actualDepotFailure.Message == expectedLayoutFailure.Message,
+                    $"Collection Depot follows custom-folder fixture {index} and rejects its unvalidated layout.");
+                var collectionFeature = Enum.Parse(featureType, "DataCollection");
+                Enable(collectionFeature, false);
+                Check(DepotFailure() is InvalidDataException denied && denied.Message.Contains("is off", StringComparison.OrdinalIgnoreCase),
+                    $"Disabled Data Collection blocks the Collection Depot capture entry point for fixture {index}.");
+                Enable(collectionFeature, true);
                 var spellFeature = Enum.Parse(featureType, "SpellBarData");
                 string other = Path.Combine(directory, "Other Live", "eqgame.exe");
                 Check(Reject(() => Construct(readerType, fixture.Id, other, spellFeature), "expected installed EQ"),
@@ -122,10 +147,14 @@ internal static class Program
                 foreach (var feature in featureValues)
                     Check(Reject(() => Construct(readerType, fixture.Id, feature), "Live"),
                         $"Production {feature} rereads the channel and rejects a fixture switched to Beta.");
+                Check(DepotFailure() is InvalidDataException beta && beta.Message.Contains("Live", StringComparison.OrdinalIgnoreCase),
+                    $"Collection Depot capture rejects fixture {index} switched to Beta.");
                 File.Delete(launcher);
                 foreach (var feature in featureValues)
                     Check(Reject(() => Construct(readerType, fixture.Id, feature), "LaunchPad.ini"),
                         $"Production {feature} rejects missing launcher metadata for fixture {index}.");
+                Check(DepotFailure() is InvalidDataException missing && missing.Message.Contains("LaunchPad.ini", StringComparison.OrdinalIgnoreCase),
+                    $"Collection Depot capture rejects missing launcher metadata for fixture {index}.");
             }
         }
         finally { foreach (var entry in previous) Enable(entry.Key, entry.Value); }

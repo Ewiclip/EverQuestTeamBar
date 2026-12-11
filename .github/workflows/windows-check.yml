@@ -16,6 +16,12 @@ jobs:
         run: dotnet build probes/FloatingHotbar/FloatingHotbar.csproj -c Release -o artifacts/checks/app
       - name: Check custom-folder hotkey eligibility and assignments
         run: dotnet artifacts/checks/app/TeamBar.dll --editor-test artifacts/checks/editor.json
+      - name: Check shared spell container layout and window ownership
+        run: dotnet artifacts/checks/app/TeamBar.dll --spell-container-test artifacts/checks/spell-containers.json
+      - name: Check contribution payloads
+        run: dotnet artifacts/checks/app/TeamBar.dll --contribution-payload-test artifacts/checks/contribution-payload.json
+      - name: Check contribution persistence and shutdown
+        run: dotnet artifacts/checks/app/TeamBar.dll --contribution-client-test artifacts/checks/contribution-client.json
       - name: Check custom-folder characters can connect
         run: dotnet artifacts/checks/app/TeamBar.dll --eq-roster-ui-test artifacts/checks/roster.json
       - name: Build the isolated reader checker

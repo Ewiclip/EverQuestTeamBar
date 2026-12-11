@@ -67,7 +67,83 @@ internal static class ItemSpellCollectionTests
         rejected = false;
         try { ContributionPayload.InspectedItems(inspection, paths[1]); } catch (InvalidDataException) { rejected = true; }
         Check(rejected, "A changed installation channel cannot supply Live inspection contributions.");
+        TestReferencedSpellDescriptions(customRoot, source, Check);
         CollectorFormat.WriteNew(output, new { passed = true, tests, gameInputSent = false, processMemoryRead = false });
+    }
+    private static void TestReferencedSpellDescriptions(string directory, ContributionSource source, Action<bool, string> check)
+    {
+        static string Line(int id, string name, int description, string effects)
+        {
+            string[] fields = Enumerable.Repeat("0", LocalSpellRecord.FieldCount).ToArray();
+            fields[0] = id.ToString(); fields[1] = name; fields[85] = description.ToString(); fields[165] = effects;
+            return string.Join('^', fields);
+        }
+        const string template = "Procs *$1%N when you cast spells.";
+        string root = Line(75253, "Fixture casting focus", 47117, "1|383|100|47650|100|0");
+        string child = Line(47650, "Strike of Ice III", 23759, "1|0|-7000|0|100|7000$2|383|100|47651|100|0");
+        var childRecord = LocalSpellRecord.Parse(child)!;
+        var references = new Dictionary<int, LocalSpellRecord> { [47650] = childRecord };
+        check(InstalledSpellDescriptions.Render(template, root, references) == "Procs Strike of Ice III when you cast spells.",
+            "cast-proc description resolves the explicit referenced spell name without inventing an intrinsic item Proc slot");
+        check(InstalledSpellDescriptions.Render(template, root) is null
+            && InstalledSpellDescriptions.Render(template, root, new Dictionary<int, LocalSpellRecord>()) is null,
+            "an unavailable referenced spell leaves its description unresolved");
+        foreach (string unsupported in new[] { "1|0|100|47650|100|0", "1|383|100|47650|101|0", "1|383|100|47650|100|1" })
+            check(InstalledSpellDescriptions.Render(template, Line(75253, "Fixture casting focus", 47117, unsupported), references) is null,
+                "only the verified cast-proc field/formula supplies a spell-name reference: " + unsupported);
+        foreach (string invalid in new[] { "Procs *$2%N", "Procs *$100%N", "Procs *$1%N for %z", "Procs **$1%N" })
+            check(InstalledSpellDescriptions.Render(invalid, root, references) is null,
+                "malformed or partially unresolved referenced descriptions are omitted: " + invalid);
+        check(InstalledSpellDescriptions.Render(template, root,
+            new Dictionary<int, LocalSpellRecord> { [47650] = childRecord with { Name = "Unsafe #1" } }) is null,
+            "a referenced name cannot inject another description directive");
+        check(InstalledSpellDescriptions.Render("Strikes for #1 damage.", child) is null,
+            "negative damage formulas remain raw evidence instead of guessed description prose");
+
+        string first = Directory.CreateDirectory(Path.Combine(directory, "Referenced First Live")).FullName;
+        string spellPath = Path.Combine(first, "spells_us.txt");
+        string dbPath = Path.Combine(first, "dbstr_us.txt");
+        File.WriteAllText(spellPath, string.Join('\n', root, child,
+            Line(47651, "Nested fixture", 7, "1|383|100|75253|100|0"), Line(888, "Unrelated fixture", 8, "")));
+        File.WriteAllText(dbPath, "47117^6^" + template + "^0^\n23759^6^Strikes for #1 damage.^0^\n");
+        var observed = SpellNameCatalog.ReadObserved([75253], spellPath);
+        var expanded = InstalledSpellDescriptions.ExpandReferencedSpells(observed, spellPath);
+        check(expanded.RawLines!.Keys.Order().SequenceEqual(new[] { 47650, 75253 })
+            && expanded.Sha256 == observed.Sha256,
+            "reference collection adds exactly one hop and excludes nested, cyclic and unrelated catalog records");
+        var rendered = InstalledSpellDescriptions.Read(expanded, dbPath);
+        check(rendered.GetValueOrDefault(75253) == "Procs Strike of Ice III when you cast spells."
+            && !rendered.ContainsKey(47650),
+            "installed descriptions resolve the focus while preserving unsupported child damage text as unavailable");
+        var contributions = ContributionPayload.Spells(expanded.RawLines.Keys, expanded, source, descriptions: rendered);
+        check(contributions.Length == 2 && contributions.Single(r => r.EntityId == 75253).Payload.GetProperty("detail").GetString()
+                == "Procs Strike of Ice III when you cast spells."
+            && contributions.Single(r => r.EntityId == 47650).Payload.GetProperty("rawLine").GetString() == child,
+            "focus description and referenced proc definition both fit the existing spell contribution contract");
+        var collected = ContributionPayload.ObservedSpells([75253], source, spellPath: spellPath);
+        check(collected.Select(record => record.EntityId).Order().SequenceEqual(new[] { 47650, 75253 })
+            && collected.Single(record => record.EntityId == 75253).Payload.GetProperty("detail").GetString() == rendered[75253],
+            "the production observed-spell path collects the proc and resolved focus description without a separately targeted child");
+
+        string other = Directory.CreateDirectory(Path.Combine(directory, "Referenced Other Live")).FullName;
+        string otherPath = Path.Combine(other, "spells_us.txt");
+        File.WriteAllText(otherPath, root + "\n" + child.Replace("Strike of Ice III", "Other Spell Name"));
+        check(ReferenceEquals(observed, InstalledSpellDescriptions.ExpandReferencedSpells(observed, otherPath)),
+            "another installation's spell data cannot supply a referenced definition for this observed file");
+        File.AppendAllText(spellPath, "\n" + Line(999, "New patch fixture", 9, ""));
+        check(ReferenceEquals(observed, InstalledSpellDescriptions.ExpandReferencedSpells(observed, spellPath)),
+            "a patched spell file cannot mix its child definitions with roots captured before the patch");
+        File.WriteAllText(otherPath, root + "\n47650^Invalid record\n");
+        var missing = SpellNameCatalog.ReadObserved([75253], otherPath);
+        var absent = InstalledSpellDescriptions.ExpandReferencedSpells(missing, otherPath);
+        check(absent.RawLines!.Keys.SequenceEqual(new[] { 75253 })
+            && InstalledSpellDescriptions.Render(template, root, absent.Records) is null,
+            "an unsupported child record does not fabricate a proc definition or resolved description");
+        var many = new Dictionary<int, string>();
+        for (int id = 1; id <= 1000; id++) many[id] = Line(id, "Bounded fixture", 7, "1|383|100|47650|100|0");
+        var bounded = new SpellNames(new Dictionary<int, string>(), observed.Sha256, null, RawLines: many);
+        check(ReferenceEquals(bounded, InstalledSpellDescriptions.ExpandReferencedSpells(bounded, Path.Combine(directory, "does-not-exist"))),
+            "reference expansion stops at its total-record bound before reading another catalog");
     }
     internal static void ExportCapture(string capturePath, string output)
     {

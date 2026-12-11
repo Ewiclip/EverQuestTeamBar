@@ -67,7 +67,7 @@ internal sealed partial class FloatingWorkspace
                 && prior.Process == requester && prior.Overlay == request.OverlayId)
             {
                 spellWindows.Remove(request.Window);
-                if (repeatSourceWindow == request.Window) CancelPendingInput("Repeating spell bar disconnected");
+                if (repeatSourceWindow == request.Window) CancelPendingInput("Repeating spell bar disconnected", "source_disconnected");
             }
             long id = ++spellRegistrationSequence;
             var ack = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously); spellRegistrations.Add(id, ack);

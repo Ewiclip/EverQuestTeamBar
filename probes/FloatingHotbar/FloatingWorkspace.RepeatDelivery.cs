@@ -16,7 +16,7 @@ internal sealed partial class FloatingWorkspace
         tapInFlight = false;
         if (++activeRun.DeliveryRetries >= 5)
         {
-            StopRepeating(repeatingActionKey);
+            StopRepeating(repeatingActionKey, "delivery_unavailable");
             status = "Repeat stopped · game input remained unavailable; click again when ready";
             Write("repeat_delivery_stopped", new { id = sequence, reason = "Five consecutive undelivered attempts", results });
         }

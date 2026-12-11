@@ -35,14 +35,20 @@ internal static partial class GameViewRuntimeTests
         using var taskbar = new Form { StartPosition = FormStartPosition.Manual, FormBorderStyle = FormBorderStyle.None,
             ShowInTaskbar = false, TopMost = true, Bounds = new(fullDisplay.Left, fullDisplay.Bottom - taskbarHeight, fullDisplay.Width, taskbarHeight) };
         using var ordinary = new Source(Color.Orchid, area.Location);
+        // Keep cursor sampling separate from the ordinary app used to test focus
+        // and band changes. A background app elsewhere can cover that ordinary
+        // window; this passive parking surface stays in unused fixture space.
+        using var pointerPark = new Source(Color.DimGray, area.Location, passive: true) { TopMost = true };
         taskbar.Show();
         ordinary.Open();
         ordinary.Bounds = new Rectangle(area.Left + 10, area.Bottom - 44, 72, 30);
+        pointerPark.Open();
+        pointerPark.Bounds = new Rectangle(area.Left + 100, area.Bottom - 44, 72, 30);
         AcquireFixtureFocus(third);
         var results = new List<object>();
         var failures = new List<string>();
         var originalPointer = Cursor.Position;
-        var parking = Center(ordinary.Bounds);
+        var parking = Center(pointerPark.Bounds);
         GameViewSession? session = null;
         try
         {
@@ -81,9 +87,13 @@ internal static partial class GameViewRuntimeTests
                     void CheckPictures()
                     {
                         // Move the desktop cursor and its highlight off the sampled game pixels.
-                        if (Control.MouseButtons != MouseButtons.None || GetCapture() != 0 || OwnerAt(parking) != ordinary.Handle ||
+                        if (!FixtureDesktopReceivesInput() || FixtureMouseInput(Native.GetForegroundWindow()) is null ||
+                            Control.MouseButtons != MouseButtons.None || GetCapture() != 0 || WindowFromPoint(parking) != pointerPark.Handle ||
                             SendInput(1, [Motion(parking)], Marshal.SizeOf<MousePacket>()) != 1)
-                            throw new InvalidOperationException("Could not park the pointer over the unused fixture window.");
+                            throw new InvalidOperationException($"Could not park the pointer over the passive fixture at {parking}. " +
+                                $"Expected {pointerPark.Handle}, actual {WindowDescription(WindowFromPoint(parking))}, " +
+                                $"foreground {WindowDescription(Native.GetForegroundWindow())}, capture {GetCapture()}, " +
+                                $"mouse buttons {Control.MouseButtons}, input desktop active {FixtureDesktopReceivesInput()}.");
                         PumpUntil(() => AtRequestedPixel(Cursor.Position, parking), "The fixture pointer did not reach its parking point.");
                         for (int i = 0; i < slots.Length; i++)
                         {

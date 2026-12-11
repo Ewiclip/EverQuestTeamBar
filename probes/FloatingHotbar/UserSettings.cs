@@ -62,8 +62,16 @@ internal sealed class LocalUserSettingsStore(string path) : IUserSettingsStore
     public UserSettings Load()
     {
         if (!File.Exists(path)) return new();
-        var json = JsonNode.Parse(File.ReadAllText(path), new JsonNodeOptions { PropertyNameCaseInsensitive = true }) as JsonObject
+        var source = JsonNode.Parse(File.ReadAllText(path)) as JsonObject
             ?? throw new InvalidDataException("The preferences file must contain a settings object.");
+        // Old preferences can contain both camel-case and Pascal-case copies of
+        // retired loop settings. Drop those before case-insensitive lookup, which
+        // would otherwise reject their duplicate names before migration can run.
+        var json = new JsonObject(new JsonNodeOptions { PropertyNameCaseInsensitive = true });
+        foreach (var (name, value) in source)
+            if (!name.Equals("stopLoopsOnEscape", StringComparison.OrdinalIgnoreCase)
+                && !name.Equals("pauseLoopsOnEscape", StringComparison.OrdinalIgnoreCase))
+                json.Add(name, value?.DeepClone());
         // Version 1 used one gate for detection and spells, and required that same
         // gate in addition to the collection checkbox before collection could read.
         if (!json.TryGetPropertyValue("version", out var version) || version is JsonValue number && number.TryGetValue<int>(out int v) && v == 1)
@@ -78,8 +86,7 @@ internal sealed class LocalUserSettingsStore(string path) : IUserSettingsStore
         json.Remove("allowGameMemoryReading");
         var settings = json.Deserialize<UserSettings>(Options)!;
         Validate(settings);
-        return settings with { Extra = settings.Extra?.Where(item => !item.Key.Equals("stopLoopsOnEscape", StringComparison.OrdinalIgnoreCase)
-            && !item.Key.Equals("pauseLoopsOnEscape", StringComparison.OrdinalIgnoreCase)).ToDictionary(item => item.Key, item => item.Value) };
+        return settings;
     }
     public void Save(UserSettings settings) => Update(latest => latest with { Theme = settings.Theme });
     public void SaveSpellOverlaysLoaded(bool loaded) => Update(latest => latest with { SpellOverlaysLoaded = loaded });

@@ -28,7 +28,24 @@ internal static class ContributionPayload
     private sealed record CandidateWire(string LoreName, int IconId, uint EquipSlotsMask, uint ClassesMask, uint RacesMask,
         int RequiredLevel, int RecommendedLevel, bool Tradeskill, bool QuestItem, bool Droppable, bool Attuneable,
         bool Heirloom, int LoreGroup, int ArmorClass, int HitPoints, int Mana, int Endurance, int Damage,
-        int Delay, int AugmentationType, int StackSize);
+        int Delay, int AugmentationType, int StackSize)
+    {
+        public int? WeightTenths { get; init; }
+        public int? Size { get; init; }
+        public int? Tribute { get; init; }
+        public int? HeroicStrength { get; init; }
+        public int? HeroicStamina { get; init; }
+        public int? HeroicAgility { get; init; }
+        public int? HeroicDexterity { get; init; }
+        public int? HeroicIntelligence { get; init; }
+        public int? HeroicWisdom { get; init; }
+        public int? HeroicCharisma { get; init; }
+        public int? HealAmount { get; init; }
+        public int? SpellDamage { get; init; }
+        public int? Clairvoyance { get; init; }
+        public int? LoreEquippedGroup { get; init; }
+        public string? LoreEquippedGroupName { get; init; }
+    }
     private sealed record SpellWire(int SpellId, string Name, string RawLine, string? Detail = null);
     private sealed record IngredientWire(int Slot, int ItemId, int IconId, string? Name);
     private sealed record RecipeWire(int RecipeId, string Name, int Trivial, int ContainerType,
@@ -99,15 +116,40 @@ internal static class ContributionPayload
                         throw new InvalidDataException("Item spell references are invalid.");
                     references = references.OrderBy(e => Array.IndexOf(kinds, e.Kind)).Select(e => e with { Name = e.Name is null ? null : Text(e.Name, 128) }).ToArray();
                 }
-                var payload = new ItemWire(item.ItemId, Text(item.Name, 255), new(Text(d.LoreName, 255, empty: true),
+                var extra = d.Extended;
+                if (extra is not null) ValidateExtendedItemDetails(extra);
+                var candidate = new CandidateWire(Text(d.LoreName, 255, empty: true),
                     d.IconId, d.EquipSlotsMask, d.ClassesMask, d.RacesMask, d.RequiredLevel, d.RecommendedLevel,
                     d.Tradeskill, d.QuestItem, d.Droppable, d.Attuneable, d.Heirloom, d.LoreGroup, d.ArmorClass,
-                    d.HitPoints, d.Mana, d.Endurance, d.Damage, d.Delay, d.AugmentationType, d.StackSize), references);
+                    d.HitPoints, d.Mana, d.Endurance, d.Damage, d.Delay, d.AugmentationType, d.StackSize)
+                {
+                    WeightTenths = extra?.WeightTenths, Size = extra?.Size, Tribute = extra?.Tribute,
+                    HeroicStrength = extra?.HeroicStrength, HeroicStamina = extra?.HeroicStamina,
+                    HeroicAgility = extra?.HeroicAgility, HeroicDexterity = extra?.HeroicDexterity,
+                    HeroicIntelligence = extra?.HeroicIntelligence, HeroicWisdom = extra?.HeroicWisdom,
+                    HeroicCharisma = extra?.HeroicCharisma, HealAmount = extra?.HealAmount,
+                    SpellDamage = extra?.SpellDamage, Clairvoyance = extra?.Clairvoyance,
+                    LoreEquippedGroup = extra?.LoreEquippedGroup,
+                    LoreEquippedGroupName = extra?.LoreEquippedGroupName is { } group ? Text(group, 255) : null
+                };
+                var payload = new ItemWire(item.ItemId, Text(item.Name, 255), candidate, references);
                 result.Add(Record("item", item.ItemId, payload, source));
             }
             catch (InvalidDataException error) { rejected?.Invoke(new("item", item?.ItemId, error.Message)); }
         }
         return result.DistinctBy(record => record.Fingerprint).ToArray();
+    }
+
+    private static void ValidateExtendedItemDetails(ExtendedItemDetails extra)
+    {
+        int[] bonuses = [extra.HeroicStrength, extra.HeroicStamina, extra.HeroicAgility, extra.HeroicDexterity,
+            extra.HeroicIntelligence, extra.HeroicWisdom, extra.HeroicCharisma, extra.HealAmount,
+            extra.SpellDamage, extra.Clairvoyance];
+        if (extra.WeightTenths is < 0 or > 1_000_000 || extra.Size is < 0 or > 255 || extra.Tribute < 0
+            || bonuses.Any(value => value is < -1_000_000 or > 1_000_000)
+            || extra.LoreEquippedGroup is < -1 or > 10_000_000
+            || extra.LoreEquippedGroupName is not null && extra.LoreEquippedGroup <= 0)
+            throw new InvalidDataException("Extended item definition is invalid.");
     }
 
     internal static ContributionRecord[] Spells(IEnumerable<int> observedIds, SpellNames spells, ContributionSource source,
@@ -153,9 +195,10 @@ internal static class ContributionPayload
         if (string.IsNullOrWhiteSpace(spellPath))
             throw new InvalidDataException("Spell contributions require the selected client's installation file.");
         int[] ids = observedIds.Distinct().ToArray();
-        var spells = SpellNameCatalog.ReadObserved(ids, spellPath);
+        var spells = InstalledSpellDescriptions.ExpandReferencedSpells(SpellNameCatalog.ReadObserved(ids, spellPath), spellPath);
         string directory = Path.GetDirectoryName(Path.GetFullPath(spellPath))!;
-        return Spells(ids, spells, source, rejected, InstalledSpellDescriptions.Read(spells, Path.Combine(directory, "dbstr_us.txt")));
+        return Spells(ids.Concat(spells.RawLines?.Keys ?? Enumerable.Empty<int>()), spells, source, rejected,
+            InstalledSpellDescriptions.Read(spells, Path.Combine(directory, "dbstr_us.txt")));
     }
 
     internal static ContributionRecord[] InspectedItems(InspectionCapture inspection, string executablePath, Action<ContributionRejection>? rejected = null)
@@ -177,11 +220,35 @@ internal static class ContributionPayload
     }
 
     internal static ContributionBatch[] Batches(IEnumerable<ContributionRecord> records) => EnumerateBatches(records).ToArray();
-    // Generic API retains its existing v1 item contract until those receivers
-    // support intrinsic references. Spell detail is already part of that contract.
-    internal static ContributionRecord GenericV1(ContributionRecord record) => record.Kind == "item" && record.Payload.TryGetProperty("effects", out _)
-        ? Record(record.Kind, record.EntityId, record.Payload.EnumerateObject().Where(p => p.Name != "effects")
-            .ToDictionary(p => p.Name, p => p.Value.Clone()), record.Source) : record;
+    private static readonly HashSet<string> LegacyCandidateFields = new(StringComparer.Ordinal)
+    {
+        "loreName", "iconId", "equipSlotsMask", "classesMask", "racesMask", "requiredLevel", "recommendedLevel",
+        "tradeskill", "questItem", "droppable", "attuneable", "heirloom", "loreGroup", "armorClass", "hitPoints",
+        "mana", "endurance", "damage", "delay", "augmentationType", "stackSize"
+    };
+    internal static bool HasExtendedItemDetails(ContributionRecord record) => record.Kind == "item"
+        && record.Payload.TryGetProperty("candidateDetails", out var details) && details.ValueKind == JsonValueKind.Object
+        && details.EnumerateObject().Any(p => !LegacyCandidateFields.Contains(p.Name));
+    // Project before queueing, retaining old fingerprints for old receivers.
+    // An EQTradeskills receiver can accept effects before it supports extended stats.
+    internal static ContributionRecord LegacyItemDetails(ContributionRecord record)
+    {
+        if (!HasExtendedItemDetails(record)) return record;
+        var fields = record.Payload.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone());
+        fields["candidateDetails"] = JsonSerializer.SerializeToElement(record.Payload.GetProperty("candidateDetails")
+            .EnumerateObject().Where(p => LegacyCandidateFields.Contains(p.Name)).ToDictionary(p => p.Name, p => p.Value.Clone()), Json);
+        return Record(record.Kind, record.EntityId, fields, record.Source);
+    }
+    // Project stats and effects independently: a receiver may upgrade one first.
+    // Spell detail already belongs to the common v1 spell contract.
+    internal static ContributionRecord ForReceiver(ContributionRecord record, bool extendedItemDetails, bool itemEffects)
+    {
+        if (!extendedItemDetails) record = LegacyItemDetails(record);
+        return !itemEffects && record.Kind == "item" && record.Payload.TryGetProperty("effects", out _)
+            ? Record(record.Kind, record.EntityId, record.Payload.EnumerateObject().Where(p => p.Name != "effects")
+                .ToDictionary(p => p.Name, p => p.Value.Clone()), record.Source) : record;
+    }
+    internal static ContributionRecord GenericV1(ContributionRecord record) => ForReceiver(record, false, false);
     internal static ContributionBatch? NextBatch(IEnumerable<ContributionRecord> records) => EnumerateBatches(records).FirstOrDefault();
 
     private static IEnumerable<ContributionBatch> EnumerateBatches(IEnumerable<ContributionRecord> records)

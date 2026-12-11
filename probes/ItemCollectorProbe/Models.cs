@@ -13,6 +13,8 @@ internal static class CollectorFormat
     };
     internal static string Hash<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, Json)));
     internal static void WriteNew<T>(string path, T value)
+        => WriteNewBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json));
+    internal static void WriteNewBytes(string path, byte[] bytes)
     {
         string full = Path.GetFullPath(path);
         if (!Directory.Exists(Path.GetDirectoryName(full))) throw new IOException("Create the output directory first.");
@@ -20,7 +22,7 @@ internal static class CollectorFormat
         string temp = full + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(value, Json));
+            File.WriteAllBytes(temp, bytes);
             File.Move(temp, full, overwrite: false);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
@@ -33,7 +35,21 @@ internal sealed record CandidateDetails(string LoreName, int IconId, uint EquipS
     uint ClassesMask, uint RacesMask, int RequiredLevel, int RecommendedLevel,
     bool Tradeskill, bool QuestItem, bool Droppable, bool Attuneable, bool Heirloom,
     int LoreGroup, int ArmorClass, int HitPoints, int Mana, int Endurance,
-    int Damage, int Delay, int AugmentationType, int StackSize);
+    int Damage, int Delay, int AugmentationType, int StackSize)
+{
+    // Older captures and legacy adapters did not validate these fields. Null is
+    // unknown, not zero, and is omitted to preserve their serialized definition.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ExtendedItemDetails? Extended { get; init; }
+}
+internal sealed record ExtendedItemDetails(int WeightTenths, int Size, int Tribute,
+    int HeroicStrength, int HeroicStamina, int HeroicAgility, int HeroicDexterity,
+    int HeroicIntelligence, int HeroicWisdom, int HeroicCharisma,
+    int HealAmount, int SpellDamage, int Clairvoyance, int LoreEquippedGroup)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? LoreEquippedGroupName { get; init; }
+}
 internal sealed record ItemData(int ItemId, string Name, CandidateDetails CandidateDetails);
 internal sealed record InventoryEntry(string SlotPath, ItemData Item);
 internal sealed record InventorySnapshot(CharacterIdentity Character, InventoryEntry[] Items);

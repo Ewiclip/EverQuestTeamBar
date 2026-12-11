@@ -95,7 +95,7 @@ internal sealed partial class AppInputSession
             if (matches.Length != 1) continue;
             var candidate = matches[0];
             if (expected.UserAssigned || candidate.UserAssigned || candidate.ClientChannel != "Live"
-                || candidate.BuildSha256 != expected.BuildSha256 || candidate.Character.ClassId is < 1 or > 16
+                || !ValidRecoveryBuild(candidate.BuildSha256) || candidate.Character.ClassId is < 1 or > 16
                 || candidate.Character.Level is < 1 or > 255 || candidate.ProcessId <= 0 || candidate.StartedUtcTicks <= 0 || candidate.Window == 0
                 || connected.Any(c => c.ProcessId == candidate.ProcessId)) continue;
             var prior = previousScan.Where(c => c.Character.Name.Equals(expected.Character.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -103,6 +103,8 @@ internal sealed partial class AppInputSession
         }
         return added.ToArray();
     }
+
+    private static bool ValidRecoveryBuild(string? hash) => hash is { Length: 64 } && hash.All(char.IsAsciiHexDigit);
 
     internal static DetectedClient[] KnownRosterCandidates(LiveSetup setup, SavedButton[] buttons, DetectedClient[] wanted,
         DetectedClient[] connected, DetectedClient[] scan, DetectedClient[] previousScan)
@@ -112,10 +114,13 @@ internal sealed partial class AppInputSession
         var known = setup.Team.Characters.Select(c => c.Name).Concat(buttons.SelectMany(b => b.Value.Characters).Select(c => c.Name))
             .Concat(setup.AutoConnectCharacterNames).Concat(wanted.Select(c => c.Character.Name)).Where(name => !excluded.Contains(name))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var trustedBuilds = wanted.Where(c => !c.UserAssigned && c.ClientChannel == "Live").Select(c => c.BuildSha256)
-            .ToHashSet(StringComparer.Ordinal);
+        // Discovery already validates each running Live image independently. A
+        // relog can update one client while its peers keep the previous image;
+        // their historical hashes must not become an allowlist for new sessions.
+        // A manual-only roster still cannot grant automatic discovery trust.
+        if (!wanted.Any(c => !c.UserAssigned && c.ClientChannel == "Live" && ValidRecoveryBuild(c.BuildSha256))) return [];
         var eligible = scan.Where(c => known.Contains(c.Character.Name) && !c.UserAssigned && c.ClientChannel == "Live"
-            && trustedBuilds.Contains(c.BuildSha256)).ToArray();
+            && ValidRecoveryBuild(c.BuildSha256)).ToArray();
         // ReturningClients requires unique, complete observations in both scans,
         // and never adopts a process already enrolled for another character.
         return ReturningClients(eligible, connected, scan, previousScan);

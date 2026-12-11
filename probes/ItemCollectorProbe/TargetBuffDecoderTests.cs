@@ -110,6 +110,70 @@ internal static class TargetBuffDecoderTests
             f.Write(Fixture.Window + layout.FirstUpdate, [1]);
             Reject(() => TargetBuffDecoder.Decode(f.Read, Fixture.Image, f.Expected, target, layout));
         });
+        Test("collection attaches only ownership evidence for the same NPC and session", () =>
+        {
+            var expected = new Fixture().Expected;
+            expected = expected with { Target = expected.Target! with { RawType = 1, Type = "NPC" } };
+            foreach (bool ownedByPlayer in new[] { false, true })
+            {
+                var classified = expected with { Target = expected.Target! with { IsPlayerPet = ownedByPlayer } };
+                var actual = TargetDecoder.CaptureCollectionOwnership(expected, () => classified, () => expected);
+                Check(actual.State.Target?.IsPlayerPet == ownedByPlayer && actual.Error is null);
+            }
+        });
+        Test("missing or unreadable ownership stays unknown without removing target effects", () =>
+        {
+            var f = new Fixture(); f.Write(Fixture.Target + 0x135, [1]);
+            var expected = f.Expected with { Target = f.Expected.Target! with { RawType = 1, Type = "NPC" } };
+            var failures = new Exception[] { new InvalidDataException("Unsupported ownership instructions"),
+                new IOException("Owner unavailable"), new System.ComponentModel.Win32Exception(5),
+                new OverflowException("Ownership displacement exceeds the supported image") };
+            foreach (var failure in failures)
+            {
+                var actual = TargetDecoder.CaptureCollectionOwnership(expected, () => throw failure, () => expected);
+                Check(actual.State == expected && actual.State.Target?.IsPlayerPet is null && actual.Error is not null);
+                Check(TargetBuffDecoder.Decode(f.Read, Fixture.Image, actual.State).Effects.Single().SpellId == 68116);
+            }
+            var unknown = TargetDecoder.CaptureCollectionOwnership(expected, () => expected, () => expected);
+            Check(unknown.State.Target?.IsPlayerPet is null && unknown.Error is not null);
+        });
+        Test("a mismatched ownership snapshot cannot classify the previously selected NPC", () =>
+        {
+            var expected = new Fixture().Expected;
+            expected = expected with { Target = expected.Target! with { RawType = 1, Type = "NPC" } };
+            var classified = expected with { Target = expected.Target! with { IsPlayerPet = false } };
+            foreach (var changed in new[] {
+                classified with { Target = classified.Target! with { SpawnId = 999 } },
+                classified with { Character = new("Different", 2, 130) },
+                classified with { Zone = classified.Zone with { Id = 999 } } })
+            {
+                var actual = TargetDecoder.CaptureCollectionOwnership(expected, () => changed, () => expected);
+                Check(actual.State == expected && actual.State.Target?.IsPlayerPet is null && actual.Error is not null);
+                Reject(() => TargetDecoder.CaptureCollectionOwnership(expected, () => classified,
+                    () => changed with { Target = changed.Target! with { IsPlayerPet = null } }));
+            }
+        });
+        Test("ownership failure cannot hide a target change during collection", () =>
+        {
+            var expected = new Fixture().Expected;
+            expected = expected with { Target = expected.Target! with { RawType = 1, Type = "NPC" } };
+            Reject(() => TargetDecoder.CaptureCollectionOwnership(expected, () => throw new IOException("Owner disappeared"),
+                () => expected with { Target = null }));
+            Reject(() => TargetDecoder.CaptureCollectionOwnership(expected, () => expected,
+                () => throw new InvalidDataException("Current target unreadable")));
+        });
+        Test("non-NPC targets do not resolve or read pet ownership", () =>
+        {
+            var expected = new Fixture().Expected;
+            foreach (var other in new[] { expected, expected with { Target = null },
+                expected with { Target = expected.Target! with { RawType = 2, Type = "Corpse" } } })
+            {
+                var actual = TargetDecoder.CaptureCollectionOwnership(other,
+                    () => throw new InvalidOperationException("Ownership must not be read"),
+                    () => throw new InvalidOperationException("Extra target read must not occur"));
+                Check(actual.State == other && actual.Error is null);
+            }
+        });
         return new { passed = true, tests = passed, gameInputSent = false, processMemoryRead = false, processMemoryWritten = false };
     }
     private sealed class Fixture

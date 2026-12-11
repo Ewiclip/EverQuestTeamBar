@@ -60,24 +60,39 @@ internal static class SpellOverlayInputHost
     // click validation. Raw saved bars no longer own the outside button groups.
     private static SpellOverlayDefinition[] ConfiguredOverlays(SpellOverlayLibrary library) =>
         SpellContainers.Active(library).Where(d => d.HasClickMappings).ToArray();
+    internal static DetectedClient[] LoadedOwners(SpellOverlayDefinition[] overlays, DetectedClient[] discovered)
+    {
+        if (overlays.Length == 0) throw new InvalidOperationException("Save a spell key before connecting spell buttons.");
+        var names = overlays.Select(d => d.Character).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var owners = new List<DetectedClient>();
+        foreach (string name in names)
+        {
+            var matches = discovered.Where(c => c.Character.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (matches.Length > 1) throw new InvalidOperationException($"More than one {name} client is loaded. Keep exactly one before connecting spell buttons.");
+            if (matches.Length == 1) owners.Add(matches[0]);
+        }
+        if (owners.Count == 0) throw new InvalidOperationException("Waiting for a loaded spell bar character: " + string.Join(", ", names));
+        return owners.ToArray();
+    }
+    internal static string[] KnownCharacters(SpellOverlayDefinition[] overlays, SavedButton[] buttons)
+    {
+        var dockIds = overlays.SelectMany(d => d.DockGroups ?? []).SelectMany(g => g.ButtonIds).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return overlays.Select(d => d.Character)
+            .Concat(buttons.Where(b => dockIds.Contains(b.Value.Id)).SelectMany(b => b.Value.Characters).Select(c => c.Name))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
     internal static LiveSetup CreateLiveSetup(SpellOverlayLibrary library, SavedButton[] buttons, Discovery discovery, string controller)
     {
         var overlays = ConfiguredOverlays(library);
-        if (overlays.Length == 0) throw new InvalidOperationException("Save a spell key before connecting spell buttons.");
-        var owners = overlays.Select(d => d.Character).Distinct(StringComparer.OrdinalIgnoreCase).Select(name =>
-        {
-            var matches = discovery.Clients.Where(c => c.Character.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (matches.Length != 1) throw new InvalidOperationException($"Load exactly one {name} client before connecting spell buttons.");
-            return matches[0];
-        }).ToArray();
+        var owners = LoadedOwners(overlays, discovery.Clients);
         var clients = owners.Concat(SpellDockRules.RecipientsFor(overlays, buttons, discovery.Clients)).DistinctBy(c => c.ProcessId).ToArray();
         ClientSessions.ValidateAssignments(clients);
         var team = TeamEditing.MergeDetected(new(1, [], [], []), clients);
         var bindings = TeamEditing.Bind(team, clients); Routing.Validate(team, bindings);
-        var dockIds = overlays.SelectMany(d => d.DockGroups ?? []).SelectMany(g => g.ButtonIds).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var knownCharacters = overlays.Select(d => d.Character)
-            .Concat(buttons.Where(b => dockIds.Contains(b.Value.Id)).SelectMany(b => b.Value.Characters).Select(c => c.Name))
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        return new LiveSetup(controller, team, bindings, clients) { IdentityFeature = MemoryFeature.SpellBarData, AutoConnectCharacterNames = knownCharacters };
+        return new LiveSetup(controller, team, bindings, clients)
+        {
+            IdentityFeature = MemoryFeature.SpellBarData,
+            AutoConnectCharacterNames = KnownCharacters(overlays, buttons)
+        };
     }
 }

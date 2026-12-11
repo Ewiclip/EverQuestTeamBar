@@ -60,6 +60,10 @@ internal static class ContributionClientTests
         await LockAndScope(Area("lock")); checks.Add("exclusive sender lease and capture scope guard");
         await StalledBody(Area("timeout")); checks.Add("whole-response timeout and cancellation");
         await ContributionDestinationsTests.Run(Area("destinations"), (ok, name) => { Check(ok, name); checks.Add(name); });
+        await ContributionLifetimeTests.Run(Area("lifetime"), (ok, name) => { Check(ok, name); checks.Add(name); });
+        await ContributionCapabilityTests.Run(Area("capabilities"), (ok, name) => { Check(ok, name); checks.Add(name); });
+        await RetiredCancellationSources(Area("epochs"), (ok, name) => { Check(ok, name); checks.Add(name); });
+        LargeReceiptHistory(Area("large-history"), (ok, name) => { Check(ok, name); checks.Add(name); });
         await SharingChoicesAndHistory(Area("sharing"), (ok, name) => { Check(ok, name); checks.Add(name); });
         Directory.CreateDirectory(Area("sources"));
         var sources = ContributionSourcesTests.Run(Area("sources"));
@@ -80,6 +84,107 @@ internal static class ContributionClientTests
         }
         finally { await Stop(sourceClient); }
         ContributionStorage.Save(Path.GetFullPath(output), new { passed = true, checks, network = "in-memory handlers only", userSettingsTouched = false });
+    }
+
+    private static async Task RetiredCancellationSources(string directory, Action<bool, string> check)
+    {
+        static CancellationTokenSource Epoch(ContributionClient client) => (CancellationTokenSource)typeof(ContributionClient)
+            .GetField("epoch", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(client)!;
+        static bool Disposed(CancellationTokenSource source)
+        { try { _ = source.Token; return false; } catch (ObjectDisposedException) { return true; } }
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken activeToken = default;
+        int requests = 0, cancellationObserved = 0;
+        var client = new ContributionClient(directory, new Handler(async (request, cancel) =>
+        {
+            if (Interlocked.Increment(ref requests) != 1) return await Receipt(request, cancel);
+            activeToken = cancel;
+            using var cancellation = cancel.Register(() => Interlocked.Increment(ref cancellationObserved));
+            entered.TrySetResult();
+            await release.Task;
+            cancel.ThrowIfCancellationRequested();
+            throw new InvalidOperationException("The retired request must not produce a receipt.");
+        }));
+        try
+        {
+            await client.Ready;
+            var initial = Epoch(client);
+            await client.ConfigureAsync(true, Endpoint, Token);
+            check(Disposed(initial), "initial contribution settings release their retired cancellation source immediately");
+            await client.Enqueue([Record(4001)]);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var retired = new List<CancellationTokenSource>();
+            for (int i = 0; i < 24; i++)
+            {
+                var previous = Epoch(client); retired.Add(previous);
+                if (i % 3 == 0) { client.Retry(); await Until(() => !ReferenceEquals(previous, Epoch(client))); }
+                else await client.ConfigureAsync(i % 3 == 2, Endpoint, null);
+                await Until(() => Disposed(previous));
+            }
+            bool callbackRan = false;
+            using var lateRegistration = activeToken.Register(() => callbackRan = true);
+            check(retired.All(Disposed) && !Disposed(Epoch(client)) && activeToken.IsCancellationRequested
+                && callbackRan && cancellationObserved == 1 && requests == 1,
+                "repeated settings changes and retries release retired sources while a cancelled in-flight HTTP token remains usable until it drains");
+            var beforeClear = Epoch(client);
+            await client.ClearAsync();
+            check(Disposed(beforeClear) && !client.Settings.Enabled && client.Status.PendingCount == 0,
+                "clearing contribution settings retires cancellation state without exposing the old queue");
+            await client.ConfigureAsync(true, Endpoint, Token);
+            release.TrySetResult();
+            await Until(() => client.Status.PendingCount == 0 && client.Recent.Length == 1);
+            check(requests == 2 && client.Recent.Single().Record.EntityId == 4001 && !client.Status.NeedsAttention,
+                "the current sender delivers the retained observation once after the retired attempt finishes");
+        }
+        finally { release.TrySetResult(); await Stop(client); }
+        check(Disposed(Epoch(client)), "contribution shutdown also disposes the final cancellation source");
+    }
+
+    private static void LargeReceiptHistory(string directory, Action<bool, string> check)
+    {
+        var queue = new ContributionQueue(directory, Endpoint, ContributionStorage.AccountId(Token));
+        var records = Enumerable.Range(5000, 78).Select(id =>
+        {
+            var payload = JsonSerializer.SerializeToElement(new { itemId = id, name = "Large \"fixture\" \u00e9 " + id,
+                detail = new string('x', 80000) });
+            return new ContributionRecord("item", id, ContributionPayload.Fingerprint(payload), payload, new("History fixture", "Live"));
+        }).ToArray();
+        queue.Enqueue(records);
+        while (queue.Next() is { } batch)
+            queue.Acknowledge(batch, batch.Records.Select(record => new ContributionReceipt(record.Kind, record.EntityId,
+                record.EntityId.ToString("x32"), "pending", false)).ToArray());
+        int[] expected = Enumerable.Range(5052, 26).Concat(Enumerable.Range(5026, 26)).ToArray();
+        check(queue.Count == 0 && queue.Recent.Select(entry => entry.Record.EntityId).SequenceEqual(expected)
+            && JsonSerializer.SerializeToUtf8Bytes(queue.Recent, ContributionStorage.Json).Length <= 4 * 1024 * 1024,
+            "large escaped receipt payloads retain the same newest fitting prefix within the history byte limit");
+        var reopened = new ContributionQueue(directory, Endpoint, ContributionStorage.AccountId(Token));
+        check(reopened.Recent.Select(entry => entry.Record.EntityId).SequenceEqual(expected)
+            && reopened.Recent.All(entry => entry.Receipt.Status == "pending" && entry.Record.Payload.GetProperty("detail").GetString()!.Length == 80000),
+            "bounded large receipt history survives restart without altering confirmed payloads or review statuses");
+        reopened.Enqueue(records);
+        check(reopened.Count == 0, "discarding old receipt details preserves acknowledged-observation deduplication");
+
+        // Compare byte accounting against the real array serializer exactly at
+        // the boundary, including quoting and non-ASCII escaping in each entry.
+        ContributionDelivery Entry(int id, int padding)
+        {
+            var payload = JsonSerializer.SerializeToElement(new { itemId = id, name = "Boundary \"\u00e9\"", detail = new string('x', padding) });
+            var record = new ContributionRecord("item", id, ContributionPayload.Fingerprint(payload), payload, new("Boundary fixture", "Live"));
+            return new(DateTimeOffset.UnixEpoch, record, new("item", id, id.ToString("x32"), "pending", false));
+        }
+        ContributionDelivery[] boundary = [Entry(6000, 1200000), Entry(6001, 1200000), Entry(6002, 0)];
+        int padding = 4 * 1024 * 1024 - JsonSerializer.SerializeToUtf8Bytes(boundary, ContributionStorage.Json).Length;
+        boundary[2] = Entry(6002, padding);
+        var limit = typeof(ContributionQueue).GetMethod("LimitRecent", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        ContributionDelivery[] Limit() => (ContributionDelivery[])limit.Invoke(null, [boundary])!;
+        check(!ContributionStorage.Json.WriteIndented
+            && JsonSerializer.SerializeToUtf8Bytes(boundary, ContributionStorage.Json).Length == 4 * 1024 * 1024
+            && Limit().Length == 3, "history byte accounting accepts a compact escaped array exactly at the 4 MiB limit");
+        boundary[2] = Entry(6002, padding + 1);
+        check(JsonSerializer.SerializeToUtf8Bytes(boundary, ContributionStorage.Json).Length == 4 * 1024 * 1024 + 1
+            && Limit().Select(entry => entry.Record.EntityId).SequenceEqual([6000, 6001]),
+            "one byte over the history limit removes only the oldest complete entry");
     }
 
     private static async Task SharingChoicesAndHistory(string directory, Action<bool, string> check)

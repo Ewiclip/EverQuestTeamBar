@@ -5,14 +5,13 @@ using System.Text.Json;
 
 namespace TeamBar;
 
-internal sealed class ContributionClient : IDisposable
+internal sealed partial class ContributionClient : IDisposable
 {
     private readonly string directory;
     private readonly HttpClient http;
     private readonly Func<TimeSpan, CancellationToken, Task> delay;
     private readonly SemaphoreSlim gate = new(1, 1), wake = new(0, 1);
     private readonly CancellationTokenSource lifetime = new();
-    private readonly List<CancellationTokenSource> epochs = [];
     private CancellationTokenSource epoch = new();
     private readonly Task initialized, sender;
     private Task? shutdown;
@@ -42,7 +41,6 @@ internal sealed class ContributionClient : IDisposable
         this.directory = Path.GetFullPath(directory);
         this.delay = delay ?? Task.Delay;
         http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
-        epochs.Add(epoch);
         initialized = Task.Run(Initialize);
         sender = Task.Run(SendLoop);
     }
@@ -62,7 +60,12 @@ internal sealed class ContributionClient : IDisposable
     }
     private void NewEpoch()
     {
-        epoch.Cancel(); epoch = new(); epochs.Add(epoch); generation++; paused = false;
+        // Every active attempt links its own source while holding gate. Once
+        // cancellation has propagated, it no longer needs this retired source.
+        var previous = epoch;
+        epoch = new(); generation++; paused = false;
+        try { previous.Cancel(); }
+        finally { previous.Dispose(); }
     }
     private void RequireLease()
     {
@@ -193,7 +196,7 @@ internal sealed class ContributionClient : IDisposable
                 {
                     ContributionBatch? batch;
                     ContributionCredential active;
-                    CancellationToken epochToken;
+                    CancellationTokenSource attempt;
                     int version;
                     TimeSpan throttle;
                     await gate.WaitAsync(lifetime.Token).ConfigureAwait(false);
@@ -202,14 +205,17 @@ internal sealed class ContributionClient : IDisposable
                         if (!settings.Enabled || credential is null || queue is null || paused || lease is null) break;
                         batch = queue.Next(settings.Data);
                         if (batch is null) { Publish(queue.Count > 0 ? "Unselected data types remain queued locally. They will not be shared unless selected again." : "Contribution queue is up to date."); break; }
-                        active = credential; version = generation; epochToken = epoch.Token;
+                        active = credential; version = generation;
                         throttle = queue.RetryNotBeforeUtc is { } deadline ? deadline - DateTimeOffset.UtcNow : TimeSpan.Zero;
                         Publish(throttle > TimeSpan.Zero ? "Waiting for the website's rate limit before retrying…" : $"Sending {batch.Records.Length} observations…", sending: throttle <= TimeSpan.Zero);
+                        // Do not release gate between reading epoch.Token and
+                        // linking it: a settings change may retire it immediately.
+                        attempt = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, epoch.Token);
                     }
                     catch (Exception error) when (error is InvalidDataException or ArgumentException or JsonException)
                     { paused = true; Publish("Pending observations could not be prepared. Clear or repair the local queue before retrying.", attention: true); break; }
                     finally { gate.Release(); }
-                    using var attempt = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, epochToken);
+                    using (attempt)
                     try
                     {
                         if (throttle > TimeSpan.Zero) { await delay(throttle, attempt.Token).ConfigureAwait(false); continue; }
@@ -328,14 +334,16 @@ internal sealed class ContributionClient : IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-        lifetime.Cancel(); epoch.Cancel(); Signal();
+        // Attempts already link lifetime; touching epoch outside gate could race
+        // a settings change that has just disposed the previous source.
+        lifetime.Cancel(); Signal();
         shutdown = Task.Run(async () =>
         {
             try { await sender.ConfigureAwait(false); }
             finally
             {
                 await gate.WaitAsync().ConfigureAwait(false);
-                try { http.Dispose(); lease?.Dispose(); foreach (var source in epochs) source.Dispose(); }
+                try { http.Dispose(); lease?.Dispose(); epoch.Dispose(); }
                 finally { gate.Release(); }
             }
         });

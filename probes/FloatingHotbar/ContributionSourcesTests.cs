@@ -11,8 +11,27 @@ internal static class ContributionSourcesTests
         var zone = new ObservedZone(123, "vortex", "The Vortex");
         var source = new ContributionSource("Source fixture", "Live", "1", new string('a', 64), "synthetic");
         var target = new TargetCapture(1, Guid.NewGuid(), now, "Live", new string('a', 64), "synthetic", "selected-target",
-            999, 123456789, "PRIVATE_CHARACTER_SENTINEL", "PRIVATE_CLASS_SENTINEL", zone, new(999, "a cotton veilwing", 128, 1, "NPC"), "private");
+            999, 123456789, "PRIVATE_CHARACTER_SENTINEL", "PRIVATE_CLASS_SENTINEL", zone,
+            new(999, "a cotton veilwing", 128, 1, "NPC") { IsPlayerPet = false }, "private");
         var npc = ContributionSources.Npc(target).Single();
+        var playerPet = target with { Target = target.Target! with { IsPlayerPet = true } };
+        var unknownOwnership = target with { Target = target.Target! with { IsPlayerPet = null } };
+        Check(ContributionSources.Npc(playerPet).Length == 0, "Player pets must never enter the NPC contribution queue");
+        Check(ContributionSources.Npc(unknownOwnership).Length == 0, "Unknown or legacy ownership evidence must not qualify as an NPC");
+        var recovered = unknownOwnership with { CaptureId = Guid.NewGuid(), ObservedAtUtc = now.AddMilliseconds(500),
+            Target = unknownOwnership.Target! with { IsPlayerPet = false } };
+        Check(ContributionSources.Npc(recovered).Single().Fingerprint == npc.Fingerprint,
+            "A later verified non-player-pet observation can qualify after an uncertain reading without changing its receipt identity");
+        using (var legacyPayload = JsonDocument.Parse("""
+            {"name":"a cotton veilwing","zone":{"id":123,"shortName":"vortex","name":"The Vortex"},"level":128,"evidence":"selected-npc"}
+            """))
+        {
+            Check(npc.Fingerprint == ContributionPayload.Fingerprint(legacyPayload.RootElement)
+                && npc.EntityId == ContributionKinds.SourceId(legacyPayload.RootElement),
+                "Ownership filtering must preserve the established NPC payload fingerprint and receipt key");
+            Check(npc.Payload.EnumerateObject().Select(property => property.Name).Order().SequenceEqual(new[] { "evidence", "level", "name", "zone" }),
+                "Ownership evidence is local-only and must not add API fields");
+        }
         foreach (var type in new[] { (0, "Player"), (2, "Corpse") })
             Check(ContributionSources.Npc(target with { Target = target.Target! with { RawType = (byte)type.Item1, Type = type.Item2 } }).Length == 0, "Only classified NPCs qualify");
         Check(ContributionSources.Npc(target with { ClientChannel = "Beta" }).Length == 0, "Beta source reading is not validated");
@@ -21,12 +40,15 @@ internal static class ContributionSourcesTests
             zone, zone, 128, "direct-loot-source-and-matched-corpse", now, now);
         var drops = ContributionSources.Drops([drop, drop with { Quantity = 1, LastSeenUtc = now.AddSeconds(2) }], source);
         Check(drops.Length == 1, "Repeated polls/quantity changes must not create new source associations");
-        Check(ContributionSources.Drops([drop with { Zone = null }, drop with { Evidence = "direct-loot-entry-source-record" }], source).Length == 0, "Unmatched zones must not become proven sources");
+        Check(ContributionSources.Drops([drop with { Zone = null, CorpseId = null, Level = null,
+            Evidence = "direct-loot-entry-source-record" }], source).Length == 1,
+            "A direct loot source with a verified observation zone does not require a matching corpse");
+        LootContributionTests.Run(Path.Combine(directory, "loot-import"));
         var records = new[] { npc with { Source = source }, drops[0],
             ContributionSources.Gathering(new("foraged", "Pod of Water", zone, now), source),
             ContributionSources.Gathering(new("fished", "Fish Scales", zone, now), source) };
         string body = System.Text.Encoding.UTF8.GetString(ContributionPayload.Batches(records).Single().Body);
-        foreach (string forbidden in new[] { "PRIVATE_", "corpseId", "spawnId", "quantity", "SeenAt", "LootId", "ProcessId" })
+        foreach (string forbidden in new[] { "PRIVATE_", "corpseId", "spawnId", "quantity", "SeenAt", "LootId", "ProcessId", "IsPlayerPet", "MasterId", "OwnerId", "OwnerName" })
             Check(!body.Contains(forbidden, StringComparison.OrdinalIgnoreCase), "Private context or statistics entered source payload: " + forbidden);
         Check(records.All(r => r.EntityId == ContributionKinds.SourceId(r.Payload)), "Receipt identities must be deterministic");
         var old = JsonSerializer.Deserialize<ContributionDataSelection>("{\"items\":true,\"spells\":true,\"recipes\":true}", ContributionStorage.Json)!;

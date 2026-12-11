@@ -28,7 +28,10 @@ internal static class EditionTests
         string runtimeProfile = Path.Combine(directory, "runtime", "team.json"); TeamEditing.Save(runtimeProfile, team, []);
         var window = new TeamBar.SetupWindow(runtimeProfile, "review-only.exe", () => new([], []), true, new TeamBar.MemoryUserSettingsStore());
         Check(window.FindName("LoopMode") is null && window.FindName("ButtonAction") is null && window.FindName("EscapeStopsLoops") is null, "Compiled markup includes loop controls.");
-        Check(window.FindName("ItemCollectionButton") is not null, "Data collection was removed.");
+        Check(window.FindName("DataCollectionTab") is System.Windows.Controls.RadioButton { Content: "Data Collection" }
+            && window.FindName("DataSettingsHost") is System.Windows.Controls.ContentControl
+            && window.FindName("DataCollectionChoice") is System.Windows.Controls.CheckBox,
+            "Data collection needs its settings tab, content host and feature preference.");
         Check(window.Title.Contains(BuildEdition.Label), "Editor does not identify Team Bar."); window.Close();
         var live = new LiveSetup(Path.Combine(AppContext.BaseDirectory, "BarUiTestController.exe"), team, TeamEditing.Bind(team, [client]), [client]);
         using var journal = new StreamWriter(new FileStream(output + ".runtime.jsonl", FileMode.CreateNew, FileAccess.Write)) { AutoFlush = true };
@@ -37,7 +40,7 @@ internal static class EditionTests
         using (var workspace = new FloatingWorkspace(live, [], runtimeProfile + ".timeout", journal))
         { workspace.ReadIdentity = expected => expected; workspace.EditionTimeoutSelfTest(); }
         File.WriteAllText(output, JsonSerializer.Serialize(new { passed = true, product = BuildEdition.Label, gameplayInput = false,
-            tests = "single executable and model; compiled markup; safe legacy imports; one-time canonical migration; source and unknown field preservation; placements; settings, overlays and contributions; ready immediately with no control strip; one tap per click; no held/delayed/release-only taps; cancellation and captured-release safety; acknowledgement deadlines" }));
+            tests = "single executable and model; compiled markup; safe legacy imports; one-time canonical migration; source and unknown field preservation; placements; settings, overlays and contributions; ready immediately with no control strip; one tap per short click; no premature, elapsed-time or release-only taps; cancellation and captured-release safety; acknowledgement deadlines" }));
     }
     private static void TestMigration(string directory, TeamDefinition team)
     {

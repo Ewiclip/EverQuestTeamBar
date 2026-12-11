@@ -53,6 +53,25 @@ internal static class ActionSequenceRuntimeTests
         Check(Matches(capture with { Target = npc with { SpawnId = 26 } }, harmful with { StopOnTargetChange = false }, capture),
             "Turning off stop-on-change permits another target of the allowed type.");
         Check(!ActionSequenceTargetGuard.Required(first), "Legacy unfiltered buttons need no target reading.");
+        ActionTargetFailure Failure(TargetCapture value, RoutedTap? action = null, TargetCapture? original = null) =>
+            ActionSequenceTargetGuard.Failure(client, action ?? harmful, value, original, now);
+        foreach (var (value, expected) in new[]
+        {
+            (capture with { ObservedAtUtc = now.AddSeconds(1) }, ActionTargetFailure.SnapshotFuture),
+            (capture with { ObservedAtUtc = now.AddSeconds(-2) }, ActionTargetFailure.SnapshotStale),
+            (capture with { ProcessStartedUtcTicks = 101 }, ActionTargetFailure.ProcessChanged),
+            (capture with { CharacterClass = "Cleric" }, ActionTargetFailure.CharacterChanged),
+            (capture with { BuildSha256 = new('a', 64) }, ActionTargetFailure.BuildChanged),
+            (capture with { Target = null }, ActionTargetFailure.NoTarget),
+            (capture with { Target = npc with { RawType = 2 } }, ActionTargetFailure.TargetNotLiving),
+            (capture with { Target = npc with { SpawnId = 0 } }, ActionTargetFailure.InvalidTarget),
+            (unknownPet, ActionTargetFailure.PetOwnershipUnknown),
+            (player, ActionTargetFailure.TargetTypeMismatch)
+        }) Check(Failure(value) == expected && !Matches(value), "Target rejection has a specific diagnostic without authorizing input: " + expected);
+        Check(Failure(capture with { Target = npc with { SpawnId = 26 } }, original: capture) == ActionTargetFailure.TargetChanged,
+            "Target-change diagnostics remain distinct from unavailable or mismatched target types.");
+        Check(Failure(capture) == ActionTargetFailure.None && Failure(player, friendly) == ActionTargetFailure.None,
+            "Successful target checks produce no stop reason.");
         ActionTargetReaderTests.Run(Check);
         CollectorFormat.WriteNew(output, new { passed = true, checks, gameInput = false, processMemoryRead = false });
     }

@@ -51,13 +51,13 @@ internal static class LiveRecipeDecoder
     internal static RecipeSnapshot Capture(int pid, long? startedUtcTicks, CollectorBuild build)
     {
         build.Require(CollectorCapability.Recipes);
-        using var session = new TargetLayoutResolver.Session(pid, startedUtcTicks);
-        if (session.Resolved.Image.Hash != build.BuildSha256) throw new InvalidDataException("Recipe build changed.");
+        using var session = new IdentityResolver.Session(pid, startedUtcTicks);
+        if (session.Resolved.Hash != build.BuildSha256) throw new InvalidDataException("Recipe build changed.");
         var surface = build.BuildSha256 == AdvancedLootMemoryLayout.NovemberBuildHash ? null
-            : CollectionLayoutResolver.ForImage(session.Resolved.Image).Require(CollectorCapability.Recipes);
-        void Verify() { if (surface is null) VerifyCode(session.Resolved.Image, session.Memory.Read, session.Memory.Base); else surface.VerifyLoaded(session.Memory.Read, session.Memory.Base); }
+            : CollectionLayoutResolver.ForImage(session.Resolved).Require(CollectorCapability.Recipes);
+        void Verify() { if (surface is null) VerifyCode(session.Resolved, session.Memory.Read, session.Memory.Base); else surface.VerifyLoaded(session.Memory.Read, session.Memory.Base); }
         Verify();
-        var state = ReadStable(session.Memory.Read, session.Memory.Base, session.Target.Identity, surface?.Recipe ?? LiveRecipeMemoryLayout.ForHash(build.BuildSha256));
+        var state = ReadStable(session.Memory.Read, session.Memory.Base, session.Layout, surface?.Recipe ?? LiveRecipeMemoryLayout.ForHash(build.BuildSha256));
         Verify(); session.Verify();
         return new(1, DateTimeOffset.UtcNow, state.Character.Name, build.BuildSha256, "loaded-tradeskill-window-results",
             state.ContainerName, state.ContainerItemId, state.SelectedRecipeId, state.Recipes, Completeness,

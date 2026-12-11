@@ -140,11 +140,14 @@ public partial class ItemCollectorWindow
                     GroupEditorTests.Screenshot(window.CollectorRoot, Path.Combine(Path.GetDirectoryName(output)!, "gathering-" + theme.ToString().ToLowerInvariant() + ".png"));
                     var target = new TargetCapture(1, Guid.NewGuid(), at, "Live", Identity.BuildHash, "live-selected-target-1",
                         "selected-target", 1, 1, "Fixture", "Cleric", new(151, "bazaar", "The Bazaar"),
-                        new(11613, "Torm the Golden", 1, 1, "NPC"), "Synthetic UI fixture");
+                        new ObservedTarget(11613, "Torm the Golden", 1, 1, "NPC") { IsPlayerPet = false }, "Synthetic UI fixture");
                     window.DataTabs.SelectedItem = window.TargetTab; window.AcceptTarget(target); await Layout();
                     Check(window.TargetTitle.Text == "Torm the Golden" && window.TargetType.Text == "NPC"
                         && window.TargetLevel.Text == "1" && window.TargetZone.Text == "The Bazaar" && window.ExportControl.IsEnabled,
                         $"{theme}: target name, type, level, zone and export render");
+                    window.AcceptTarget(target with { Target = target.Target! with { IsPlayerPet = true } });
+                    Check(window.TargetType.Text == "Player pet" && window.TargetType.ToolTip?.ToString()?.Contains("excluded") == true,
+                        $"{theme}: player-owned pet classification explains its NPC contribution exclusion");
                     var effects = new TargetBuffCapture(1, Guid.NewGuid(), at, "Live", Identity.BuildHash, "fixture", "target-buffs",
                         1, 1, "Fixture", "Cleric", target.Zone, target.Target, "observed-target-window",
                         [new(0, 68116, "Warder's Alliance Rk. II", "fIXTURE", 10033000, 104),
@@ -159,6 +162,13 @@ public partial class ItemCollectorWindow
                     Check(window.mySpells.Count == 1 && window.mySpells[0].Name == "Warder's Alliance Rk. II"
                         && window.mySpells[0].Remaining == "2h 47m 13s" && Texts(window.MySpellList).Contains("2h 47m 13s"),
                         $"{theme}: own spell name and timer render; other and unknown casters stay hidden");
+                    var unknownOwnership = withEffects.Target! with { IsPlayerPet = null };
+                    window.AcceptTarget(withEffects with { Target = unknownOwnership, Buffs = effects with { Target = unknownOwnership },
+                        PlayerPetOwnershipError = "Synthetic owner unavailable" });
+                    Check(window.TargetType.Text == "NPC · Ownership unknown" && window.mySpells.Count == 1
+                        && window.TargetType.ToolTip?.ToString()?.Contains("skipped") == true && window.ExportControl.IsEnabled,
+                        $"{theme}: unknown pet ownership skips NPC sharing without hiding the target or its spells");
+                    window.AcceptTarget(withEffects);
                     var retained = window.mySpells[0];
                     window.AcceptTarget(withEffects with { Buffs = effects with { Effects = [effects.Effects[0] with { RemainingMilliseconds = 10032000 }] } });
                     await Layout();
@@ -185,10 +195,12 @@ public partial class ItemCollectorWindow
                     Check(window.TargetTitle.Text == "Target unavailable" && window.TargetType.Text == "—" && !window.ExportControl.IsEnabled,
                         $"{theme}: failed reading cannot masquerade as a current target");
                     await TestMerchants(window, Check, theme.ToString());
+                    await TestCollectionDepot(window, Check, theme.ToString(), output);
                 }
 
                 TestCollectorBuildSelection(window, Check);
                 TestCollectorDiscoveryWarnings(window, Check);
+                await TestCollectorReconnects(window, Check);
                 await ContributionSettingsWindow.TestDestinations(window, Check,
                     Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, "contribution-settings-fixture-" + Guid.NewGuid().ToString("N")));
 

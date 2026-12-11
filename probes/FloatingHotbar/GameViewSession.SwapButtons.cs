@@ -96,6 +96,7 @@ internal sealed partial class GameViewSession
 
     private void SelectSwapButton(SlotButton button)
     {
+        using var scope = trace?.Enter("swap button click");
         if (ended || updating || WaitingForGameDialog || swapButtons.GetValueOrDefault(button.Slot) != button) return;
         CheckWindows();
         var client = button.Client;
@@ -107,7 +108,9 @@ internal sealed partial class GameViewSession
             // Selecting the current master is a focus action and never triggers a resize.
             bool focused = index == current.Layout.SwapTargetIndex
                 ? GameViewWindows.TryFocus(client.Handle) : Promote(index);
-            SetPreviewNotice(focused ? null : $"Windows declined to focus {client.Name}.");
+            SetPreviewNotice(focused ? null : previews[index]?.WaitingForPicture == true
+                ? $"Waiting for {client.Name}'s live preview to settle. Try again shortly."
+                : $"Windows declined to focus {client.Name}.");
         }
         catch (InvalidOperationException error) when (!ended) { SetPreviewNotice(error.Message); }
     }
@@ -119,8 +122,13 @@ internal sealed partial class GameViewSession
 
     private void ClearSwapButtons()
     {
-        foreach (var button in swapButtons.Values) button.Dispose();
+        var retired = swapButtons.Values.ToArray();
         swapButtons.Clear();
+        Exception? failure = null;
+        foreach (var button in retired)
+            try { button.Dispose(); }
+            catch (Exception error) { failure ??= error; }
+        if (failure is not null) throw new InvalidOperationException("A layout control could not close. " + failure.Message, failure);
     }
 
 #if !TEAMBAR_PUBLIC_RELEASE

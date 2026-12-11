@@ -73,6 +73,23 @@ internal static class SavedInputSettingsTests
         bool invalid = false; try { overlays.Read(); } catch (InputSettingsReadException) { invalid = true; } catch (InputSettingsPendingException) { }
         if (!invalid) Wait(() => { try { overlays.Read(); return false; } catch (InputSettingsReadException) { return true; } });
         Check(true, "Invalid saved settings never fall back to an old input mapping.");
+        // Reopening a reader must not accumulate process-lifetime save listeners.
+        var savedEvent = typeof(SavedInputSettings).GetField("Saved", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        int Listeners() => (savedEvent.GetValue(null) as Delegate)?.GetInvocationList().Length ?? 0;
+        int listeners = Listeners(), cycleReads = 0;
+        string cyclePath = Path.Combine(root, "lifetime-only.json");
+        for (int cycle = 0; cycle < 40; cycle++)
+        {
+            var snapshot = new SavedInputSnapshot<object>(root, file => file == cyclePath, () => { cycleReads++; return new(); });
+            if (Listeners() != listeners + 1) throw new InvalidOperationException("Reader did not acquire exactly one save subscription.");
+            SavedInputSettings.NotifySaved(cyclePath);
+            snapshot.Dispose();
+            if (Listeners() != listeners) throw new InvalidOperationException("Disposed reader retained a save subscription.");
+            int afterDispose = cycleReads;
+            SavedInputSettings.NotifySaved(cyclePath);
+            if (cycleReads != afterDispose) throw new InvalidOperationException("A disposed reader accepted a later save.");
+        }
+        Check(cycleReads == 80 && Listeners() == listeners, "Forty reader open/save/close cycles release save subscriptions and never refresh a disposed snapshot.");
         CollectorFormat.WriteNew(output, new { passed = true, checks, gameplayInput = false });
     }
 }

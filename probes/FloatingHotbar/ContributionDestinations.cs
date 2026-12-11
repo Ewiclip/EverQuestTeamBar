@@ -38,7 +38,14 @@ internal sealed class ContributionDestinations : IDisposable
             if (!IsCurrent(route)) return null;
             try
             {
-                var compatible = route.Destination.Id == "dkp" ? records.Select(ContributionPayload.GenericV1) : records;
+                var capabilities = new ContributionReceiverCapabilities();
+                if (route.Settings.Data.Items && records.Any(record => ContributionPayload.HasExtendedItemDetails(record)
+                    || record.Kind == "item" && record.Payload.TryGetProperty("effects", out _)))
+                    capabilities = await route.Destination.Client.GetReceiverCapabilities(route.Settings, token);
+                // EQTradeskills supported intrinsic effects before this metadata
+                // endpoint existed. Generic receivers must advertise both features.
+                bool effects = route.Destination.Id == "eqtradeskills" || capabilities.ItemEffects;
+                var compatible = records.Select(record => ContributionPayload.ForReceiver(record, capabilities.ExtendedItemDetails, effects));
                 await route.Destination.Client.Enqueue(compatible, token, expectedSettings: route.Settings); return (string?)null;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
