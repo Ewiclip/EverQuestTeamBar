@@ -71,6 +71,12 @@ internal static class SpellColumnTests
 
 public partial class SpellOverlayManagerWindow
 {
+    // Keep movement, resize and border-hit fixtures independent of the runner's
+    // physical display. Small-desktop clamping is checked separately below.
+    private static readonly System.Drawing.Rectangle ColumnTestDesktop = new(0, 0, 4096, 2160);
+    private static SpellOverlayManagerWindow ColumnTestManager(string path) => new(path, true)
+    { ReadDesktopAreas = () => [ColumnTestDesktop] };
+
     internal static void TestCharacterColumns(Action<bool, string> check, string output)
     {
         var store = output + ".library.json";
@@ -83,10 +89,10 @@ public partial class SpellOverlayManagerWindow
         var loaded = SpellOverlayStore.Load(store).Library;
         check(loaded.Overlays.Select(d=>d.ColumnOrder).SequenceEqual([0,1,2]) && loaded.Overlays[0].Spells[0].View == OverlayButtonView.Compact,
             "Column grouping, order and mixed button views survive save/reload.");
-        var manager = new SpellOverlayManagerWindow(store, true);
+        var manager = ColumnTestManager(store);
         try
         {
-            var frame = new GameFrame("fixture", "Fixture", System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea);
+            var frame = new GameFrame("fixture", "Fixture", ColumnTestDesktop);
             var frames = bars.ToDictionary(d=>d.Id, _=>(GameFrame?)frame);
             foreach (var bar in bars)
             {
@@ -120,6 +126,32 @@ public partial class SpellOverlayManagerWindow
             resized.BeginLayoutEdit(true, start); resized.UpdateLayoutEdit(new(start.X + 30, start.Y + 30)); resized.EndLayoutEdit(false);
             bars = manager.savedLibrary.Overlays; manager.PlaceCharacterColumns(bars, frames);
             check(bars[0].Scale > 1 && bars.All(b => b.Scale == bars[0].Scale), "Resizing one column saves the same scale for every member.");
+            var smallDesktop = new System.Drawing.Rectangle(0, 0, 1024, 768);
+            manager.ReadDesktopAreas = () => [smallDesktop];
+            manager.PlaceCharacterColumns(bars, frames);
+            check(manager.floating.Values.All(w => w.ReadDesktopAreas().Single() == smallDesktop
+                && smallDesktop.Contains(w.ColumnBounds)), "The manager and existing columns share a 1024 by 768 desktop and keep the complete group inside it.");
+            foreach (int direction in new[] { 1, -1 })
+            {
+                var bounds = manager.floating.Values.Select(w => w.ColumnBounds).ToArray();
+                int groupWidth = bounds.Sum(b => b.Width);
+                var moving = manager.floating[bars[1].Id]; start = moving.ColumnBounds.Location;
+                check(moving.BeginLayoutEdit(false, start), "A later column can start a constrained desktop move.");
+                moving.UpdateLayoutEdit(new(start.X + direction * 5000, start.Y)); moving.EndLayoutEdit(false);
+                bars = manager.savedLibrary.Overlays; manager.PlaceCharacterColumns(bars, frames);
+                int expectedX = direction > 0 ? smallDesktop.Right - groupWidth : smallDesktop.Left;
+                var actual = bars.Select(b => manager.floating[b.Id].ColumnBounds).ToArray();
+                var savedPosition = SpellOverlayStore.Load(store).Library.Overlays[0].FreePosition!;
+                var savedOrigin = WindowLayouts.Clamp(new(savedPosition.X, savedPosition.Y),
+                    new(groupWidth, actual.Max(b => b.Height)), [smallDesktop]);
+                CollectorFormat.WriteNew(output + ".small-desktop-" + direction + ".json", new
+                { desktop = smallDesktop, direction, groupWidth, expectedX, before = bounds, actual, savedPosition, savedOrigin });
+                check(actual[0].X == expectedX && actual.All(smallDesktop.Contains)
+                    && actual.Skip(1).Select((b, i) => b.Left == actual[i].Right && b.Top == actual[0].Top).All(v => v)
+                    && savedOrigin == actual[0].Location && bars.All(b => b.FreePosition == savedPosition),
+                    "Dragging past a small desktop edge clamps the group without gaps and preserves its shared saved placement: " + direction);
+            }
+            manager.ReadDesktopAreas = () => [ColumnTestDesktop]; manager.PlaceCharacterColumns(bars, frames);
             manager.floating[bars[0].Id].ToggleLayoutLock(true); bars = manager.savedLibrary.Overlays;
             check(SpellOverlayStore.Load(store).Library.Overlays.All(b => b.Locked), "Group lock state survives a library reload.");
             int width = manager.floating.Values.Sum(w => (int)Math.Ceiling(w.ActualWidth));

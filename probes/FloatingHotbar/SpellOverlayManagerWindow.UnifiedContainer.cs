@@ -44,7 +44,7 @@ public partial class SpellOverlayManagerWindow
         }
         host.ArrangeInnerColumns(widths.ToArray(),Math.Max(inner.Values.Max(v=>v.Height),editing?220:0),indices[root.Id]);
         var natural=host.ColumnNaturalSize(root);
-        var areas=System.Windows.Forms.Screen.AllScreens.Select(s=>s.WorkingArea).ToArray();
+        var areas=ReadDesktopAreas();
         var area=root.FollowCharacterWindow?anchor.Area:SpellOverlayLayout.DesktopFrame(root.FreePosition is {} p?new(p.X,p.Y):anchor.Area.Location,areas).Area;
         double fit=Math.Min(1,Math.Min((double)area.Width/natural.Width,(double)area.Height/natural.Height));
         var size=new D.Size(Math.Max(1,(int)(natural.Width*fit)),Math.Max(1,(int)(natural.Height*fit)));

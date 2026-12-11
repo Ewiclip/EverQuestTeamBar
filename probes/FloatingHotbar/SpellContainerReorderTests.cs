@@ -12,8 +12,8 @@ public partial class SpellOverlayManagerWindow
         { Id="move"+i,Name="Saved bar "+i,Character="Alder",PersonaClass="Shaman",FollowCharacterWindow=false,FreePosition=new(60,80) }).ToArray();
         var library=new SpellOverlayLibrary(3,bars) { Containers=[new("move-team","Team",["move0","move1","move2","move3"],FreePosition:new(60,80)),new("other","Other",["move4"],FreePosition:new(100,500))] };
         var path=output+".reorder.json";SpellOverlayStore.Save(path,library,null);
-        var manager=new SpellOverlayManagerWindow(path,true);
-        var frame=new GameFrame("fixture","Fixture",System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea);
+        var manager=ColumnTestManager(path);
+        var frame=new GameFrame("fixture","Fixture",ColumnTestDesktop);
         void Layout()
         {
             var active=manager.ActiveBars();

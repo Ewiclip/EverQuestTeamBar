@@ -20,10 +20,10 @@ public partial class SpellOverlayManagerWindow
             "Only placed bars display; an unplaced definition stays available in the library.");
         var changed=library with { Overlays=bars.Select(b=>b.Id=="saved0"?b with { Spells=[b.Spells[0] with { ClickKey="Alt+2" }] }:b).ToArray() };
         check(SpellContainers.Active(changed)[0].Spells.Single().ClickKey=="Alt+2","Containers reference saved bars instead of copying spell configurations.");
-        var manager=new SpellOverlayManagerWindow(path,true);
+        var manager=ColumnTestManager(path);
         try
         {
-            var frame=new GameFrame("fixture","Fixture",System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea);
+            var frame=new GameFrame("fixture","Fixture",ColumnTestDesktop);
             var active=manager.ActiveBars();var frames=active.ToDictionary(b=>b.Id,_=>(GameFrame?)frame);
             foreach(var bar in active)
             {

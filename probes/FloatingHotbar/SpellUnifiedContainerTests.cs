@@ -17,7 +17,7 @@ public partial class SpellOverlayManagerWindow
         }).ToArray();
         var library=new SpellOverlayLibrary(3,bars) { Containers=[new("shared","Party spells",bars.Select(b=>b.Id).ToArray(),FreePosition:new(80,80))] };
         var path=output+".shared.json";SpellOverlayStore.Save(path,library,null);
-        var manager=new SpellOverlayManagerWindow(path,true);var frame=new GameFrame("fixture","Fixture",System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea);
+        var manager=ColumnTestManager(path);var frame=new GameFrame("fixture","Fixture",ColumnTestDesktop);
         var hidden=new HashSet<string>();
         void Draw()
         {

@@ -5,6 +5,7 @@ namespace TeamBar;
 
 public partial class SpellOverlayManagerWindow
 {
+    internal Func<D.Rectangle[]> ReadDesktopAreas = () => System.Windows.Forms.Screen.AllScreens.Select(s => s.WorkingArea).ToArray();
     private readonly C.TextBox columnGroupInput = new() { MaxLength = 60, MinWidth = 130 };
     private readonly C.TextBox columnOrderInput = new() { Width = 65, MaxLength = 3 };
     private readonly C.TextBox columnWidthInput = new() { Width = 65, MaxLength = 3 };
@@ -123,7 +124,7 @@ public partial class SpellOverlayManagerWindow
             // Keep each character's HWND, input registration and target context.
             // The shared layout controls their contiguous column positions.
             var natural = visible.ToDictionary(d => d.Id, d => floating[d.Id].ColumnNaturalSize(d));
-            var areas = System.Windows.Forms.Screen.AllScreens.Select(s => s.WorkingArea).ToArray();
+            var areas = ReadDesktopAreas();
             var area = root.FollowCharacterWindow ? anchor!.Area : SpellOverlayLayout.DesktopFrame(
                 root.FreePosition is { } location ? new(location.X, location.Y) : anchor!.Area.Location, areas).Area;
             double sampleScale=floating[visible[0].Id].ColumnDeviceScale(root);
