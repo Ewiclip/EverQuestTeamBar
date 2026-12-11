@@ -9,8 +9,8 @@ public partial class SpellOverlayManagerWindow
     {
         var fixture=SpellOverlayTests.Fixture();
         var bars=Enumerable.Range(0,5).Select(i=>fixture.Definition with
-        { Id="move"+i,Name="Saved bar "+i,Character="Alder",PersonaClass="Shaman",FollowCharacterWindow=false,FreePosition=new(60,80) }).ToArray();
-        var library=new SpellOverlayLibrary(3,bars) { Containers=[new("move-team","Team",["move0","move1","move2","move3"],FreePosition:new(60,80)),new("other","Other",["move4"],FreePosition:new(100,500))] };
+        { Id="move"+i,Name="Saved bar "+i,Character="Alder",PersonaClass="Shaman",FollowCharacterWindow=false,FreePosition=new(60,80),Scale=ColumnTestScale }).ToArray();
+        var library=new SpellOverlayLibrary(3,bars) { Containers=[new("move-team","Team",["move0","move1","move2","move3"],FreePosition:new(60,80),Scale:ColumnTestScale),new("other","Other",["move4"],FreePosition:new(100,500),Scale:ColumnTestScale)] };
         var path=output+".reorder.json";SpellOverlayStore.Save(path,library,null);
         var manager=ColumnTestManager(path);
         var frame=new GameFrame("fixture","Fixture",ColumnTestDesktop);
@@ -23,10 +23,11 @@ public partial class SpellOverlayManagerWindow
             foreach(var id in manager.floating.Keys.Where(id=>!active.Any(b=>b.Id==id)).ToArray()) { manager.floating[id].Close();manager.floating.Remove(id); }
             foreach(var bar in active)
             {
-                if(!manager.floating.TryGetValue(bar.Id,out var window)) { window=manager.CreateFloatingOverlay(FloatingThemes.Presets[1]);manager.floating.Add(bar.Id,window); }
+                if(!manager.floating.TryGetValue(bar.Id,out var window)) { window=manager.CreateColumnTestOverlay(FloatingThemes.Presets[1]);manager.floating.Add(bar.Id,window); }
                 window.Render(bar,new("Practice target","Fixture",[]) { TargetHealthPercent=100,CharacterClass="Shaman" });
             }
             manager.PlaceCharacterColumns(active,active.ToDictionary(b=>b.Id,b=>b.Id=="move1"?null:(GameFrame?)frame));
+            manager.CheckColumnTestBounds(check);
             foreach(var group in active.Where(b=>b.Id!="move1").GroupBy(b=>b.ColumnGroup))
             {
                 var ordered=group.OrderBy(b=>b.ColumnOrder).ThenBy(b=>b.Id,StringComparer.Ordinal).ToArray();

@@ -9,12 +9,12 @@ public partial class SpellOverlayManagerWindow
         var fixture=SpellOverlayTests.Fixture();
         var bars=new[]{"Alder","Runa","Fellwort"}.Select((name,i)=>fixture.Definition with
         { Id="saved"+i,Name=name+" spells",Character=name,PersonaClass="Shaman",ColumnGroup=i<2?"Team":null,ColumnOrder=i,
-            FreePosition=new(80,90),FollowCharacterWindow=false }).ToArray();
+            FreePosition=new(80,90),FollowCharacterWindow=false,Scale=ColumnTestScale }).ToArray();
         var legacy=new SpellOverlayLibrary(3,bars);
         var migrated=SpellContainers.From(legacy);
         check(migrated.Length==2 && migrated[0].BarIds.SequenceEqual(["saved0","saved1"])
             && migrated[0].FreePosition==bars[0].FreePosition,"Legacy grouped and separate bars migrate into containers with original order and placement.");
-        var library=legacy with { Containers=[new("team","Team",["saved0","saved1"],FreePosition:new(100,100))] };
+        var library=legacy with { Containers=[new("team","Team",["saved0","saved1"],FreePosition:new(100,100),Scale:ColumnTestScale)] };
         var path=output+".containers.json";SpellOverlayStore.Save(path,library,null);
         check(SpellContainers.Active(SpellOverlayStore.Load(path).Library).Select(b=>b.Id).SequenceEqual(["saved0","saved1"]),
             "Only placed bars display; an unplaced definition stays available in the library.");
@@ -27,10 +27,11 @@ public partial class SpellOverlayManagerWindow
             var active=manager.ActiveBars();var frames=active.ToDictionary(b=>b.Id,_=>(GameFrame?)frame);
             foreach(var bar in active)
             {
-                var window=manager.CreateFloatingOverlay(FloatingThemes.Presets[1]);manager.floating.Add(bar.Id,window);
+                var window=manager.CreateColumnTestOverlay(FloatingThemes.Presets[1]);manager.floating.Add(bar.Id,window);
                 window.Render(bar,new("Practice target","Fixture",[]) { TargetHealthPercent=100,CharacterClass="Shaman" });
             }
             manager.PlaceCharacterColumns(active,frames);
+            manager.CheckColumnTestBounds(check);
             var moving=manager.floating[active[1].Id];moving.ToggleLayoutLock(false);
             var start=moving.ColumnBounds.Location;check(moving.BeginLayoutEdit(false,start),"A container unlocks for movement through its member bar.");
             moving.UpdateLayoutEdit(new(start.X+30,start.Y+20));moving.EndLayoutEdit(false);

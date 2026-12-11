@@ -15,7 +15,7 @@ public partial class SpellOverlayManagerWindow
             DockGroups=i==0?groups:i==1?[groups[0] with { Id="copied-support" },new("inline","Personal",SpellDockSide.Inline,["heal"])]:[],
             Spells=Enumerable.Range(0,4).Select(n=>fixture.Definition.Spells[0] with { SpellId=fixture.Definition.Spells[0].SpellId+n,Name=new[]{"Slow","Weakness","Disease","Poison"}[n],ClickKey="Alt+"+(n+1) }).ToArray()
         }).ToArray();
-        var library=new SpellOverlayLibrary(3,bars) { Containers=[new("shared","Party spells",bars.Select(b=>b.Id).ToArray(),FreePosition:new(80,80))] };
+        var library=new SpellOverlayLibrary(3,bars) { Containers=[new("shared","Party spells",bars.Select(b=>b.Id).ToArray(),FreePosition:new(80,80),Scale:ColumnTestScale)] };
         var path=output+".shared.json";SpellOverlayStore.Save(path,library,null);
         var manager=ColumnTestManager(path);var frame=new GameFrame("fixture","Fixture",ColumnTestDesktop);
         var hidden=new HashSet<string>();
@@ -29,12 +29,13 @@ public partial class SpellOverlayManagerWindow
             manager.PruneContainerSlots(active);
             foreach(var bar in active)
             {
-                if(!manager.floating.TryGetValue(bar.Id,out var window)) { window=manager.CreateFloatingOverlay(FloatingThemes.Presets[1]);manager.floating.Add(bar.Id,window); }
+                if(!manager.floating.TryGetValue(bar.Id,out var window)) { window=manager.CreateColumnTestOverlay(FloatingThemes.Presets[1]);manager.floating.Add(bar.Id,window); }
                 window.SetDockButtons(buttons,SpellDockTests.Clients());
                 window.Render(bar,new("a practice target","Connected",bar.Spells.Select((s,i)=>new WatchedSpellRow(i+1,s,i%2==0?"Active":"Missing",i%2==0?90000:null,s.IconId)).ToArray())
                     { CharacterClass=bar.PersonaClass,TargetHealthPercent=100-bar.ColumnOrder*23 });
             }
             manager.PlaceCharacterColumns(active,active.ToDictionary(b=>b.Id,b=>hidden.Contains(b.Id)?null:(GameFrame?)frame));
+            manager.CheckColumnTestBounds(check);
             var currentHost=manager.floating.Values.SingleOrDefault(w=>w.IsVisible && !w.UnifiedMember);
             if(currentHost is not null)
                 check(manager.floating.Values.Where(w=>w.IsVisible && w!=currentHost).All(w=>ReferenceEquals(w.Owner,currentHost) && ContainerWindowAbove(w,currentHost)),
@@ -98,7 +99,7 @@ public partial class SpellOverlayManagerWindow
             var start=host.ColumnBounds.Location;
             check(host.BeginLayoutEdit(true,start),"The shared padlock enables the container's single resize handle.");
             host.UpdateLayoutEdit(new(start.X+30,start.Y+20));host.EndLayoutEdit(false);Draw();
-            check(manager.savedLibrary.Containers![0].Scale>1 && manager.floating.Values.Where(w=>w!=host).All(w=>host.ColumnBounds.Contains(w.ColumnBounds)),
+            check(manager.savedLibrary.Containers![0].Scale>ColumnTestScale && manager.floating.Values.Where(w=>w!=host).All(w=>host.ColumnBounds.Contains(w.ColumnBounds)),
                 "Resizing the shared frame saves one scale and keeps every character column inside it.");
             host.ToggleLayoutLock(true);Draw();
             Snapshot(".shared-normal.png");

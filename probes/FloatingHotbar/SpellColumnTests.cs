@@ -71,11 +71,27 @@ internal static class SpellColumnTests
 
 public partial class SpellOverlayManagerWindow
 {
-    // Keep movement, resize and border-hit fixtures independent of the runner's
-    // physical display. Small-desktop clamping is checked separately below.
-    private static readonly System.Drawing.Rectangle ColumnTestDesktop = new(0, 0, 4096, 2160);
+    // Fit native HWNDs as well as logical placement into a hosted runner's small
+    // desktop. Oversized native windows can be capped before the Viewbox renders.
+    private static readonly System.Drawing.Rectangle ColumnTestDesktop = new(0, 0, 1024, 768);
+    private const double ColumnTestScale = .5;
     private static SpellOverlayManagerWindow ColumnTestManager(string path) => new(path, true)
     { ReadDesktopAreas = () => [ColumnTestDesktop] };
+    private SpellOverlayWindow CreateColumnTestOverlay(FloatingTheme theme)
+    {
+        var window = CreateFloatingOverlay(theme);
+        new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+        var dpi = M.VisualTreeHelper.GetDpi(window);
+        window.MaxWidth = ColumnTestDesktop.Width / dpi.DpiScaleX;
+        window.MaxHeight = ColumnTestDesktop.Height / dpi.DpiScaleY;
+        return window;
+    }
+    private void CheckColumnTestBounds(Action<bool, string> check)
+    {
+        check(floating.Values.Where(w => w.IsVisible).All(w => w.ColumnBounds == w.ColumnNativeBounds
+            && ColumnTestDesktop.Contains(w.ColumnBounds)),
+            "Visible column HWNDs match their logical bounds and fit the 1024 by 768 fixture desktop.");
+    }
 
     internal static void TestCharacterColumns(Action<bool, string> check, string output)
     {
@@ -83,7 +99,7 @@ public partial class SpellOverlayManagerWindow
         var initial = SpellOverlayTests.Fixture();
         var bars = new[] { ("Alder", "Berserker"), ("Runa", "Shadowknight"), ("Fellwort", "Shaman") }.Select((c,i) =>
             initial.Definition with { Id = "column" + i, Name = "Column " + i, Character = c.Item1, PersonaClass = c.Item2,
-                ColumnGroup = "Team", ColumnOrder = i, Width = 300, FollowCharacterWindow = false, FreePosition = new(100,100),
+                ColumnGroup = "Team", ColumnOrder = i, Width = 300, Scale = ColumnTestScale, FollowCharacterWindow = false, FreePosition = new(100,100),
                 Spells = initial.Definition.Spells.Select((s,n) => s with { View = n < 3 ? OverlayButtonView.Compact : OverlayButtonView.SpellList }).ToArray() }).ToArray();
         SpellOverlayStore.Save(store, new(3, bars), null);
         var loaded = SpellOverlayStore.Load(store).Library;
@@ -96,7 +112,7 @@ public partial class SpellOverlayManagerWindow
             var frames = bars.ToDictionary(d=>d.Id, _=>(GameFrame?)frame);
             foreach (var bar in bars)
             {
-                var window = manager.CreateFloatingOverlay(FloatingThemes.ForAppTheme(AppearanceTheme.Dark));
+                var window = manager.CreateColumnTestOverlay(FloatingThemes.ForAppTheme(AppearanceTheme.Dark));
                 manager.floating.Add(bar.Id,window);
                 var capture = initial.Capture with { CharacterName = bar.Character, CharacterClass = bar.PersonaClass!, TargetHealthPercent = 100 - bar.ColumnOrder * 20,
                     Buffs = initial.Capture.Buffs! with { CharacterName = bar.Character, CharacterClass = bar.PersonaClass! } };
@@ -106,6 +122,7 @@ public partial class SpellOverlayManagerWindow
                 window.TestColumnRows(check);
             }
             manager.PlaceCharacterColumns(bars,frames);
+            manager.CheckColumnTestBounds(check);
             var first = manager.floating[bars[0].Id].ColumnBounds; var second = manager.floating[bars[1].Id].ColumnBounds;
             check(first.Right == second.Left && first.Top == second.Top, "Visible character columns form one contiguous horizontal layout.");
             var before = manager.floating.Values.Select(w=>w.ColumnBounds).ToArray();
@@ -125,12 +142,13 @@ public partial class SpellOverlayManagerWindow
             var resized = manager.floating[bars[0].Id]; start = resized.ColumnBounds.Location;
             resized.BeginLayoutEdit(true, start); resized.UpdateLayoutEdit(new(start.X + 30, start.Y + 30)); resized.EndLayoutEdit(false);
             bars = manager.savedLibrary.Overlays; manager.PlaceCharacterColumns(bars, frames);
-            check(bars[0].Scale > 1 && bars.All(b => b.Scale == bars[0].Scale), "Resizing one column saves the same scale for every member.");
-            var smallDesktop = new System.Drawing.Rectangle(0, 0, 1024, 768);
+            check(bars[0].Scale > ColumnTestScale && bars.All(b => b.Scale == bars[0].Scale), "Resizing one column saves the same scale for every member.");
+            manager.CheckColumnTestBounds(check);
+            var smallDesktop = new System.Drawing.Rectangle(0, 0, 800, 600);
             manager.ReadDesktopAreas = () => [smallDesktop];
             manager.PlaceCharacterColumns(bars, frames);
             check(manager.floating.Values.All(w => w.ReadDesktopAreas().Single() == smallDesktop
-                && smallDesktop.Contains(w.ColumnBounds)), "The manager and existing columns share a 1024 by 768 desktop and keep the complete group inside it.");
+                && smallDesktop.Contains(w.ColumnBounds)), "The manager and existing columns share an 800 by 600 desktop and keep the complete group inside it.");
             foreach (int direction in new[] { 1, -1 })
             {
                 var bounds = manager.floating.Values.Select(w => w.ColumnBounds).ToArray();
@@ -150,6 +168,7 @@ public partial class SpellOverlayManagerWindow
                     && actual.Skip(1).Select((b, i) => b.Left == actual[i].Right && b.Top == actual[0].Top).All(v => v)
                     && savedOrigin == actual[0].Location && bars.All(b => b.FreePosition == savedPosition),
                     "Dragging past a small desktop edge clamps the group without gaps and preserves its shared saved placement: " + direction);
+                manager.CheckColumnTestBounds(check);
             }
             manager.ReadDesktopAreas = () => [ColumnTestDesktop]; manager.PlaceCharacterColumns(bars, frames);
             manager.floating[bars[0].Id].ToggleLayoutLock(true); bars = manager.savedLibrary.Overlays;
@@ -183,6 +202,15 @@ public partial class SpellOverlayManagerWindow
 
 internal sealed partial class SpellOverlayWindow
 {
+    internal System.Drawing.Rectangle ColumnNativeBounds
+    {
+        get
+        {
+            if (!GetWindowRect(new System.Windows.Interop.WindowInteropHelper(this).Handle, out var bounds))
+                throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+            return new(bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top);
+        }
+    }
     internal static void TestInlineColumns(Action<bool,string> check)
     {
         var (original,capture) = SpellOverlayTests.Fixture();
