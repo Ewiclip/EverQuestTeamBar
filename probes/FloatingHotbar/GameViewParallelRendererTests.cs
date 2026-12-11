@@ -7,7 +7,7 @@ internal static partial class GameViewRuntimeTests
     // Only sent to the HWND reported by an explicitly launched child fixture.
     private const int ArmRenderer = 0x8001, ReadRendererClock = 0x8002;
 
-    private sealed class DelayedRenderer(Point origin) : Source(Color.SteelBlue, origin, framed: true)
+    private sealed class DelayedRenderer(Point origin, bool showInactive = false) : Source(Color.SteelBlue, origin, framed: true, showInactive: showInactive)
     {
         private int delay;
         private bool reject;
@@ -44,22 +44,22 @@ internal static partial class GameViewRuntimeTests
         }
     }
 
-    internal static void RunRendererFixture(Point location)
+    internal static void RunRendererFixture(Point location, bool showInactive = false, bool taskbarEntry = false)
     {
-        using var game = new DelayedRenderer(location);
-        game.Open();
+        using var game = new DelayedRenderer(location, showInactive);
+        game.Open(taskbarEntry: taskbarEntry);
         Console.WriteLine(game.Handle.ToInt64());
         Console.Out.Flush();
         Application.Run(game);
     }
 
-    private sealed class RendererProcess : IDisposable
+    internal sealed class RendererProcess : IDisposable
     {
         private readonly Process process;
         internal nint Window { get; }
         internal int Pid => process.Id;
 
-        internal RendererProcess(Point origin)
+        internal RendererProcess(Point origin, bool showInactive = false, bool taskbarEntry = false)
         {
             var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true };
@@ -67,6 +67,8 @@ internal static partial class GameViewRuntimeTests
                 start.ArgumentList.Add(typeof(GameViewRuntimeTests).Assembly.Location);
             foreach (var value in new[] { "--game-view-renderer-fixture", origin.X.ToString(), origin.Y.ToString() })
                 start.ArgumentList.Add(value);
+            if (showInactive || taskbarEntry)
+                start.ArgumentList.Add(showInactive ? taskbarEntry ? "passive-taskbar" : "passive" : "taskbar");
             process = Process.Start(start) ?? throw new IOException("Could not launch the renderer fixture.");
             try
             {

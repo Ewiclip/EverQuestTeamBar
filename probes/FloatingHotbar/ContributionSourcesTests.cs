@@ -14,6 +14,19 @@ internal static class ContributionSourcesTests
             999, 123456789, "PRIVATE_CHARACTER_SENTINEL", "PRIVATE_CLASS_SENTINEL", zone,
             new(999, "a cotton veilwing", 128, 1, "NPC") { IsPlayerPet = false }, "private");
         var npc = ContributionSources.Npc(target).Single();
+        foreach (var resourceCapture in new[]
+        {
+            target with { CharacterResources = new(42, 67, 81) },
+            target with { CharacterResources = new(0, 100, 20) },
+            target with { CharacterResources = null, CharacterResourcesError = "Fixture resource reading unavailable" }
+        })
+        {
+            var resourceNpc = ContributionSources.Npc(resourceCapture).Single();
+            Check(resourceNpc.Payload.GetRawText() == npc.Payload.GetRawText()
+                && resourceNpc.Fingerprint == npc.Fingerprint
+                && ContributionPayload.RecordKey(resourceNpc) == ContributionPayload.RecordKey(npc),
+                "Character resource changes and unavailable readings must not alter NPC wire data or queue identity");
+        }
         var playerPet = target with { Target = target.Target! with { IsPlayerPet = true } };
         var unknownOwnership = target with { Target = target.Target! with { IsPlayerPet = null } };
         Check(ContributionSources.Npc(playerPet).Length == 0, "Player pets must never enter the NPC contribution queue");

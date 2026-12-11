@@ -459,6 +459,7 @@ public partial class SpellOverlayManagerWindow : W.Window
                 window.SetDockButtons(savedDockButtons, DockInputClients(dockClients), dockLibraryError);
                 var state = EvaluateReading(definition, reading.Capture, reading.Error, reading.Names);
                 window.SetClickContext(reading.Error is null ? reading.Capture : null);
+                window.SetCharacterFocusClient(reading.Error is null ? reading.Client : null, reading.Error is null ? reading.Capture : null);
                 window.SetTheme(overlayTheme);
                 window.Render(definition, state);
                 // Never follow a different character if this process changed characters between discovery and reading.

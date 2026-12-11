@@ -57,6 +57,8 @@ internal sealed partial class SpellOverlayWindow
     private void UpdateInputMode()
     {
         if (CanEdit || editingButtons) StopRepeatFromUi();
+        if (!CharacterFocusSurface) CancelCharacterFocus();
+        UpdateCharacterFocusAppearance();
         UpdateClickShield();
         IsHitTestVisible = editingButtons || CanEdit || ClickSurface; Cursor = CanEdit ? I.Cursors.SizeAll : I.Cursors.Arrow;
         resizeGrip.Visibility = CanEdit && !UnifiedMember ? W.Visibility.Visible : W.Visibility.Collapsed;
@@ -65,6 +67,7 @@ internal sealed partial class SpellOverlayWindow
         long style = GetWindowLongPtrW(handle, -20).ToInt64();
         long desired = (editingButtons || CanEdit ? style & ~0x08000020L : ClickSurface ? (style | 0x08000000L) & ~0x20L : style | 0x08000020L) | 0x80;
         if (desired != style) SetWindowLongPtrW(handle, -20, (nint)desired);
+        RefreshCharacterFocusRegion();
     }
     private void ObserveLockState()
     {

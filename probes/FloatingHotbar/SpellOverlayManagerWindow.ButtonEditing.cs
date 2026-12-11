@@ -10,7 +10,7 @@ public partial class SpellOverlayManagerWindow
         new(theme, SaveFloatingLayout, OpenFloatingContainerSettings) { OpenButtonEditor = OpenFloatingButtonEditor, OpenSpellSettings = OpenColumnSpellSettings,
             ContainerEditingChanged = ContainerEditingChanged, DragContainerBar = StartContainerBarDrag, RemoveContainerBar = RemoveFloatingContainerBar,
             BeginColumnWidth=BeginFloatingColumnWidth,MoveColumnWidth=MoveFloatingColumnWidth,EndColumnWidth=EndFloatingColumnWidth,
-            ColumnLayoutChanged=RefreshColumnGesture, ReadDesktopAreas=()=>ReadDesktopAreas() };
+            ColumnLayoutChanged=RefreshColumnGesture, ReadDesktopAreas=()=>ReadDesktopAreas(), FocusCharacter=FocusCharacterWindow };
 
     private void OpenFloatingButtonEditor(SpellOverlayWindow owner, W.FrameworkElement anchor, SpellDockSide side,
         string? groupId, string? buttonId, int column, bool newColumn, int? row)

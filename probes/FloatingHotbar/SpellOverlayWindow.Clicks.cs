@@ -69,7 +69,6 @@ internal sealed partial class SpellOverlayWindow
         // Fixed one-line footer: status updates must not resize the overlay.
         hint.TextWrapping = W.TextWrapping.NoWrap; hint.TextTrimming = W.TextTrimming.CharacterEllipsis;
         hint.Text = value; hint.ToolTip = value;
-        if(unifiedContainer) heading.ToolTip=currentDefinition?.Character+" · "+value;
         foreach (var row in clickRows) row.Border.Cursor = editingButtons ? System.Windows.Input.Cursors.Hand : CanEdit ? System.Windows.Input.Cursors.SizeAll
             : row.Parent.ClickKey is not null || IsRepeatingSpell(row.Parent) ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow;
     }

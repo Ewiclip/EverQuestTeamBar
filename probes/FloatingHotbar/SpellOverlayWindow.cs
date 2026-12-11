@@ -31,8 +31,8 @@ internal sealed partial class SpellOverlayWindow : W.Window
             CancelSpellClick(); if (editingButtons) ToggleButtonEditing();
             if (currentDefinition is { } d) openSettings?.Invoke(d.Id);
         }, openSettings is not null, addBar is null ? null : () => { if(currentDefinition is {} d) addBar(d.Id); });
-        IsVisibleChanged += (_, _) => { if (!IsVisible) { EndButtonEditing(); CancelLayoutEdit(); CancelSpellClick(); layoutLock?.Hide(); } };
-        Closed += (_, _) => { autoLockTimer.Stop(); CancelSpellClick(); EndButtonEditing(); CancelLayoutEdit(); clickShield?.Dispose(); clickShield = null; layoutLock?.CloseWithDisplay(); };
+        IsVisibleChanged += (_, _) => { if (!IsVisible) { CancelCharacterFocus(); characterFocusWindow?.Hide(); EndButtonEditing(); CancelLayoutEdit(); CancelSpellClick(); layoutLock?.Hide(); } else UpdateInputMode(); };
+        Closed += (_, _) => { autoLockTimer.Stop(); CancelCharacterFocus(); CloseCharacterFocusWindow(); EndButtonEditing(); CancelLayoutEdit(); CancelSpellClick(); clickShield?.Dispose(); clickShield = null; layoutLock?.CloseWithDisplay(); };
         Title = "Team Bar · Spell overlay"; ShowInTaskbar = false; ShowActivated = false; Topmost = true;
         WindowStyle = W.WindowStyle.None; ResizeMode = W.ResizeMode.NoResize; AllowsTransparency = true;
         Background = M.Brushes.Transparent; FontFamily = new("Segoe UI"); IsHitTestVisible = false;
@@ -82,7 +82,7 @@ internal sealed partial class SpellOverlayWindow : W.Window
     internal void SetTheme(FloatingTheme value)
     {
         // Keep the current hit geometry intact until a click or layout gesture finishes.
-        if (theme == value || edit is not null || pressedSpell is not null || clickBusy) return;
+        if (theme == value || edit is not null || pressedSpell is not null || characterFocusPress is not null || clickBusy) return;
         theme = value;
         if(unifiedContainer) { unifiedTitle.Foreground=Brush(theme.Accent);unifiedLayoutKey=""; }
         shell.Background = UnifiedMember ? M.Brushes.Transparent : Brush(theme.Bar); shell.BorderBrush = Brush(theme.BarBorder);
@@ -252,7 +252,7 @@ internal sealed partial class SpellOverlayWindow : W.Window
         // as side controls appear. Clamp the complete display to its placement area.
         if (editingButtons && editShellOrigin is not null) point = wholeBounds.Location;
         if (columnPlacement is { } grouped && edit is null) { point = grouped.Location; size = grouped.Size; }
-        if (wholeBounds != new System.Drawing.Rectangle(point, size)) CancelSpellClick();
+        if (wholeBounds != new System.Drawing.Rectangle(point, size)) { CancelSpellClick(); CancelCharacterFocus(); }
         wholeBounds = new(point, size);
         SetBounds(handle, wholeBounds, unifiedContainer);
         UpdateLayout();

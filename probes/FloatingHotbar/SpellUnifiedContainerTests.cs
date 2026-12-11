@@ -32,7 +32,10 @@ public partial class SpellOverlayManagerWindow
                 if(!manager.floating.TryGetValue(bar.Id,out var window)) { window=manager.CreateColumnTestOverlay(FloatingThemes.Presets[1]);manager.floating.Add(bar.Id,window); }
                 window.SetDockButtons(buttons,SpellDockTests.Clients());
                 window.Render(bar,new("a practice target","Connected",bar.Spells.Select((s,i)=>new WatchedSpellRow(i+1,s,i%2==0?"Active":"Missing",i%2==0?90000:null,s.IconId)).ToArray())
-                    { CharacterClass=bar.PersonaClass,TargetHealthPercent=100-bar.ColumnOrder*23 });
+                    { CharacterClass=bar.PersonaClass,TargetHealthPercent=100-bar.ColumnOrder*23,
+                        CharacterHealthPercent=bar.Character=="Alder"?92:bar.Character=="Runa"?64:38,
+                        CharacterManaPercent=bar.PersonaClass=="Berserker"?null:bar.Character=="Runa"?48:76,
+                        CharacterEndurancePercent=bar.Character=="Alder"?57:bar.Character=="Runa"?83:32 });
             }
             manager.PlaceCharacterColumns(active,active.ToDictionary(b=>b.Id,b=>hidden.Contains(b.Id)?null:(GameFrame?)frame));
             manager.CheckColumnTestBounds(check);

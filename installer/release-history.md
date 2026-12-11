@@ -1,5 +1,10 @@
 # Team Bar release history
 
+## 0.1.0-beta.31
+
+- Spell-bar character nameplates show the character's own HP as a pale red fill behind the name and class badge, with a thin yellow endurance line above and a thin blue mana line below. Mana is hidden for classes without it. These readings are independent of the selected target, preserve the existing nameplate height, and clear when unavailable instead of displaying stale values.
+- Class badges are twice their previous width. Click a badge to bring that column's verified character window to the foreground, including when game windows are stacked. This works without a selected target or hotkey-sender connection. Editing mode keeps the badge from switching windows, and missing or changed character sessions cannot activate an old window.
+
 ## 0.1.0-beta.30
 
 - Brief mismatches between a game's preview image and its window geometry no longer immediately end a screen layout. The existing preview stays in place for up to two seconds while it refreshes; preview clicks and swaps wait for verified coordinates. Preview recovery does not resize the game, and genuine window movement or persistent failures still stop the layout.

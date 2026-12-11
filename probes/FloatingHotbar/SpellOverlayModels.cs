@@ -47,6 +47,9 @@ internal sealed record SpellOverlayState(string Target, string Message, WatchedS
 {
     public double? TargetHealthPercent { get; init; }
     public string? CharacterClass { get; init; }
+    public double? CharacterHealthPercent { get; init; }
+    public double? CharacterManaPercent { get; init; }
+    public double? CharacterEndurancePercent { get; init; }
 }
 
 internal static class SpellOverlayRules
@@ -58,9 +61,14 @@ internal static class SpellOverlayRules
         bool matches = error is null && capture is not null
             && capture.CharacterName.Equals(definition.Character, StringComparison.OrdinalIgnoreCase)
             && definition.MatchesPersona(capture.CharacterClass);
-        return result with { CharacterClass = matches ? capture!.CharacterClass : definition.PersonaClass,
-            TargetHealthPercent = matches && capture!.Target is not null ? capture.TargetHealthPercent : null };
+        var resources = matches ? capture!.CharacterResources : null;
+        return result with { CharacterClass = matches ? capture!.CharacterClass : null,
+            TargetHealthPercent = matches && capture!.Target is not null ? capture.TargetHealthPercent : null,
+            CharacterHealthPercent = ValidPercent(resources?.HealthPercent),
+            CharacterManaPercent = ValidPercent(resources?.ManaPercent),
+            CharacterEndurancePercent = ValidPercent(resources?.EndurancePercent) };
     }
+    private static double? ValidPercent(double? value) => value is >= 0 and <= 100 ? value : null;
     private static SpellOverlayState EvaluateCore(SpellOverlayDefinition definition, TargetCapture? capture, string? error,
         SpellOverlayCatalog? catalog)
     {

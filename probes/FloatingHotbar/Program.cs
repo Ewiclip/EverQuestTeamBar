@@ -32,6 +32,8 @@ internal static class Program
             if (args.Length == 2 && args[0] == "--game-view-exit-watch-test") { TeamBar.GameViewClientExitWatchTests.Run(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--game-view-trace-exit-fixture") return TeamBar.GameViewClientExitWatchTests.RunFixture(args[1]);
             if (args.Length == 2 && args[0] == "--collection-depot-export-test") { TeamBar.CollectionDepotExportTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--character-resources-test") { CharacterResourceReaderTests.Run(null, args[1]); return 0; }
+            if (args.Length == 3 && args[0] == "--character-resources-test") { CharacterResourceReaderTests.Run(args[1], args[2]); return 0; }
             if (args.Length == 2 && args[0] == "--collector-startup-test") { TeamBar.TeamBarApplication.RunCollectorStartupTests(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--extended-item-contribution-test") { TeamBar.ExtendedItemContributionTests.Run(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--collection-depot-decoder-test") { CollectorFormat.WriteNew(args[1], CollectionDepotDecoderTests.Run()); return 0; }
@@ -55,12 +57,23 @@ internal static class Program
                 CollectorFormat.WriteNew(args[1], new { sessions });
                 return 0;
             }
-            if (args.Length == 3 && args[0] == "--game-view-renderer-fixture")
+            if ((args.Length == 3 || args.Length == 4 && args[3] is "passive" or "taskbar" or "passive-taskbar") && args[0] == "--game-view-renderer-fixture")
             {
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                TeamBar.GameViewRuntimeTests.RunRendererFixture(new(int.Parse(args[1]), int.Parse(args[2])));
+                TeamBar.GameViewRuntimeTests.RunRendererFixture(new(int.Parse(args[1]), int.Parse(args[2])),
+                    args.Length == 4 && args[3].StartsWith("passive", StringComparison.Ordinal),
+                    args.Length == 4 && args[3].Contains("taskbar", StringComparison.Ordinal));
+                return 0;
+            }
+            if (args.Length == 2 && args[0] == "--character-focus-activation-fixture")
+            {
+                Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+                TeamBar.SpellOverlayManagerWindow.RunCharacterFocusActivationFixture(args[1]);
                 return 0;
             }
             if (args.Length == 2 && args[0] is "--game-view-runtime-test" or "--game-view-multiscreen-test" or "--game-view-editor-test" or "--game-view-switch-matrix-test" or "--game-view-restore-test" or "--game-view-picture-recovery-test" or "--game-view-trace-integration-test")

@@ -34,6 +34,7 @@ internal static class TargetBuffDecoder
         catch (Exception e) when (e is InvalidDataException or IOException or System.ComponentModel.Win32Exception) { error = e.Message; }
         if (TargetDecoder.Decode(memory.Read, memory.Base, session.Target) != target) throw new InvalidDataException("Target changed during effect capture.");
         var health = TargetHealthReader.Capture(session, target);
+        var resources = CharacterResourceReader.Capture(session, target);
         string? ownershipError = null;
         if (classifyPets)
         {
@@ -55,7 +56,8 @@ internal static class TargetBuffDecoder
         return new(1, Guid.NewGuid(), at, "Live", session.Resolved.Image.Hash, "live-selected-target-resolved-1", "selected-target",
             memory.ProcessId, memory.StartedUtcTicks, target.Character.Name, target.Character.Class, target.Zone, target.Target,
             "Selected target and available target-window effects. No distance, coordinates, loot attribution or kill count is collected.", captured, error)
-            { TargetHealthPercent = health.Percent, TargetHealthError = health.Error, PlayerPetOwnershipError = ownershipError };
+            { TargetHealthPercent = health.Percent, TargetHealthError = health.Error, PlayerPetOwnershipError = ownershipError,
+                CharacterResources = resources.Resources, CharacterResourcesError = resources.Error };
     }
     internal static TargetBuffState Decode(Func<ulong, int, byte[]> read, ulong image, TargetState expected,
         TargetMemoryLayout? targetLayout = null, TargetEffectLayout? layout = null)

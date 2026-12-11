@@ -31,10 +31,11 @@ internal static class SpellColumnTests
         Check(relocated.Current == health.Current + 8, "Consistently relocated HP fields resolve for a new build without a fixed-folder or hash grant.");
         }
         TestHealthReads(Check, Reject);
+        CharacterResourceStateTests.Run(Check);
         Check(SpellColumnLayout.ClassBadge("Berserker") == "BER" && SpellColumnLayout.ClassBadge("Shadowknight") == "SHD", "Compact headers use the correct class short names.");
         using var access = GameDataAccess.FixtureScope(true);
         var app = new W.Application { ShutdownMode = W.ShutdownMode.OnExplicitShutdown };
-        try { SpellOverlayManagerWindow.TestCharacterColumns(Check, output); SpellOverlayWindow.TestInlineColumns(Check); SpellOverlayManagerWindow.TestContainers(Check,output); SpellOverlayManagerWindow.TestContainerReordering(Check,output); SpellOverlayManagerWindow.TestUnifiedContainers(Check,output); }
+        try { SpellOverlayWindow.TestCharacterResourceNameplates(Check); SpellOverlayWindow.TestCharacterFocusBadge(Check); SpellOverlayWindow.TestCharacterFocusNativeHitTesting(Check); SpellOverlayManagerWindow.TestCharacterFocus(Check); SpellOverlayManagerWindow.TestCharacterColumns(Check, output); SpellOverlayWindow.TestInlineColumns(Check); SpellOverlayManagerWindow.TestContainers(Check,output); SpellOverlayManagerWindow.TestContainerReordering(Check,output); SpellOverlayManagerWindow.TestUnifiedContainers(Check,output); }
         finally { app.Shutdown(); }
         CollectorFormat.WriteNew(output, new { passed = true, checks, executableEvidenceChecked = executable is not null, gameInputSent = false, processMemoryRead = false, processMemoryWritten = false });
     }

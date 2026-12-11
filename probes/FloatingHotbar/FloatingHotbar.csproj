@@ -57,6 +57,9 @@
     <Compile Include="..\ItemCollectorProbe\TargetDecoder.cs" Link="TargetDecoder.cs" />
     <Compile Include="..\ItemCollectorProbe\TargetHealthReader.cs" Link="TargetHealthReader.cs" />
     <EmbeddedResource Include="..\ItemCollectorProbe\TargetHealthPatterns.json" LogicalName="TeamBar.TargetHealthPatterns.json" />
+    <Compile Include="..\ItemCollectorProbe\CharacterResourceReader.cs" Link="CharacterResourceReader.cs" />
+    <Compile Include="..\ItemCollectorProbe\CharacterResourceReaderTests.cs" Link="CharacterResourceReaderTests.cs" Condition="'$(TeamBarReleaseBuild)' != 'true'" />
+    <EmbeddedResource Include="..\ItemCollectorProbe\CharacterResourcePatterns.json" LogicalName="TeamBar.CharacterResourcePatterns.json" />
     <Compile Include="..\ItemCollectorProbe\ActionTargetReader.cs" Link="ActionTargetReader.cs" />
     <Compile Include="..\ItemCollectorProbe\TargetBuffDecoder.cs" Link="TargetBuffDecoder.cs" />
     <Compile Include="..\ItemCollectorProbe\CollectionLayoutResolver.cs" Link="CollectionLayoutResolver.cs" />

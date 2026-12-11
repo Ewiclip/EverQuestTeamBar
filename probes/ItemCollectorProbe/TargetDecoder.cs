@@ -6,6 +6,7 @@ internal sealed record ObservedTarget(uint SpawnId, string Name, int Level, byte
     public bool? IsPlayerPet { get; init; }
 }
 internal sealed record TargetState(CharacterIdentity Character, ObservedZone Zone, ObservedTarget? Target);
+internal sealed record CharacterResources(double? HealthPercent, double? ManaPercent, double? EndurancePercent);
 internal sealed record TargetCapture(int SchemaVersion, Guid CaptureId, DateTimeOffset ObservedAtUtc,
     string ClientChannel, string BuildSha256, string Decoder, string SourceKind,
     int ProcessId, long ProcessStartedUtcTicks, string CharacterName, string CharacterClass,
@@ -13,6 +14,8 @@ internal sealed record TargetCapture(int SchemaVersion, Guid CaptureId, DateTime
 {
     public double? TargetHealthPercent { get; init; }
     public string? TargetHealthError { get; init; }
+    public CharacterResources? CharacterResources { get; init; }
+    public string? CharacterResourcesError { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PlayerPetOwnershipError { get; init; }
 }

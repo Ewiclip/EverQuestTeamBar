@@ -18,6 +18,8 @@ jobs:
         run: dotnet artifacts/checks/app/TeamBar.dll --editor-test artifacts/checks/editor.json
       - name: Check shared spell container layout and window ownership
         run: dotnet artifacts/checks/app/TeamBar.dll --spell-container-test artifacts/checks/spell-containers.json
+      - name: Check character resource readings and unavailable data
+        run: dotnet artifacts/checks/app/TeamBar.dll --character-resources-test artifacts/checks/character-resources.json
       - name: Check contribution payloads
         run: dotnet artifacts/checks/app/TeamBar.dll --contribution-payload-test artifacts/checks/contribution-payload.json
       - name: Check contribution persistence and shutdown
