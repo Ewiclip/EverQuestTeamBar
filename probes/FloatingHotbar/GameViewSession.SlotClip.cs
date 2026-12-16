@@ -62,11 +62,17 @@ internal sealed partial class GameViewPlacements
             !HasDefaultRegion(h, entry.Pid, currentShape))
             throw new InvalidOperationException($"Could not fit {character}'s native frame to its slot.");
 
-        byte[]? previous = currentShape.Kind == 0 ? null : CaptureRegion(h);
-        entries[index] = entry with { SlotClip = new NativeSlotClip(clip, previous, outer, ClientOnly: clientOnly) };
+        // HasDefaultRegion already verified an unset or native theme frame.
+        // Let Windows regenerate it at the next size instead of saving its
+        // current dimensions as a fixed custom region.
+        entries[index] = entry with { SlotClip = new NativeSlotClip(clip, null, outer, ClientOnly: clientOnly) };
         Save(); // Recover if Team Bar exits before SetWindowRgn returns.
-        try { SetRectangularSlotRegion(h, clip, redraw: true); }
-        catch (InvalidOperationException) when (nativeMaster is not null)
+        try
+        {
+            SuppressCroppedCaption(h, index, character);
+            SetRectangularSlotRegion(h, clip, redraw: true);
+        }
+        catch (Exception error) when (nativeMaster is not null && (error is InvalidOperationException or ExternalException))
         {
             KeepNativeMaximizedFrame(nativeMaster, index);
             return;
@@ -100,6 +106,15 @@ internal sealed partial class GameViewPlacements
 
     private void EnsureSlotClip(nint h, int index, WindowRegion currentShape, string character, Request? nativeMaster)
     {
+        try
+        {
+            if (SuppressCroppedCaption(h, index, character)) currentShape = ReadRegion(h);
+        }
+        catch (Exception error) when (nativeMaster is not null && (error is InvalidOperationException or ExternalException))
+        {
+            KeepNativeMaximizedFrame(nativeMaster, index);
+            return;
+        }
         var entry = entries[index];
         var clip = entry.SlotClip!;
         var expectedClient = clip.Bounds;
@@ -161,6 +176,50 @@ internal sealed partial class GameViewPlacements
             throw new InvalidOperationException($"{character} did not keep its slot's window region.");
     }
 
+    private bool SuppressCroppedCaption(nint window, int index, string character)
+    {
+        var entry = entries[index];
+        if (entry.SlotClip is not { ClientOnly: true } clip ||
+            (ReadStyle(window, styleIndex) & caption) != caption ||
+            ReadFrameAttribute(window, 1 /* DWMWA_NCRENDERING_ENABLED */, out int enabled, sizeof(int)) != 0 || enabled == 0 ||
+            (clip.PreviousFramePolicy ?? RecoverableFramePolicy(window)) is not { } prior) return false;
+        var frame = Bounds(window);
+        var client = ClientBounds(window, entry.Pid);
+        bool maximized = IsZoomed(window);
+        var style = ReadStyle(window, styleIndex);
+        var extendedStyle = ReadStyle(window, extendedIndex);
+        var expected = clip.Bounds;
+        expected.Offset((clip.AppliedFrame ?? entry.Parked).Location);
+        var region = ReadRegion(window);
+        if (frame != (clip.AppliedFrame ?? entry.Parked) || client != expected ||
+            (!region.Matches(clip.Bounds) && !HasDefaultRegion(window, entry.Pid, region))) return false;
+        // DWM can paint a native window's caption outside a valid HWND region,
+        // exposing it on the monitor above its slot. Suppress that separate
+        // nonclient surface even when the client-only region already matches.
+        // Keep native styles, window mode and geometry. A maximized HUD that
+        // refuses this change retains its native crop/cover fallback. Journal
+        // before the change so End and rollback restore DWM too.
+        if (!clip.PreviousFramePolicy.HasValue)
+        {
+            entries[index] = entry with { SlotClip = clip with { PreviousFramePolicy = prior } };
+            Save();
+        }
+        SetFramePolicy(window, disableFrameRendering);
+        if (Bounds(window) != frame || ClientBounds(window, entry.Pid) != client || IsZoomed(window) != maximized ||
+            ReadStyle(window, styleIndex) != style || ReadStyle(window, extendedIndex) != extendedStyle)
+            throw new InvalidOperationException($"{character}'s window changed while hiding its title bar.");
+        return true;
+    }
+
+    private static bool HasSuppressedNativeFrameShape(nint window, int pid, NativeSlotClip clip, WindowRegion region)
+    {
+        // Recognizing Windows' default frame does not grant ownership of it.
+        // Cleanup may remove this generated shape only while restoring our own
+        // nonclient rendering override.
+        return clip.PreviousFramePolicy is { } prior && prior != disableFrameRendering &&
+            HasNativeMaximizedFrameShape(window, pid, region);
+    }
+
     private static MaximizedFootprint? NativeMaximizedFrame(Request request, Rectangle expectedClient)
     {
         var window = request.Handle;
@@ -177,6 +236,11 @@ internal sealed partial class GameViewPlacements
     private void KeepNativeMaximizedFrame(Request request, int index)
     {
         request.VerifySession();
+        // Rollback must retain the previously accepted crop and client area.
+        // A caption-cover fallback is a new layout outcome, even if its client
+        // happens to match. Existing covers bypass crop fitting altogether.
+        if (restoringPreviousRequests)
+            throw new InvalidOperationException($"{request.Character} could not restore its previous title-bar crop during layout recovery.");
         ReleaseSlotClip(request.Handle, index);
         GameViewWindows.FlushComposition();
         var frame = nativeMaxima.TryGetValue(request, out var previous)
@@ -193,13 +257,30 @@ internal sealed partial class GameViewPlacements
     {
         var entry = entries[index];
         if (entry.SlotClip is not { } clip) return;
-        // The player, the game, or Windows may have replaced our region. Only
-        // a matching rectangle is ours to undo, including during crash recovery.
-        if (ReadRegion(h).Matches(clip.Bounds))
-            SetSlotRegion(h, clip.PreviousRegion is null ? 0 : RestoreRegion(clip.PreviousRegion), redraw: true,
-                detail: $"release crop={clip.Bounds}; previousRegionBytes={clip.PreviousRegion?.Length ?? 0}");
+        var currentRegion = ReadRegion(h);
+        bool ownedRegion = currentRegion.Matches(clip.Bounds) || HasSuppressedNativeFrameShape(h, entry.Pid, clip, currentRegion);
+        byte[]? foreignRegion = !ownedRegion &&
+            !HasDefaultRegion(h, entry.Pid, currentRegion) && clip.PreviousFramePolicy is { } policy && policy != disableFrameRendering
+            ? CaptureRegion(h) : null;
+        bool restoreDefaultRegion = !ownedRegion && HasDefaultRegion(h, entry.Pid, currentRegion) &&
+            clip.PreviousFramePolicy is { } unsetPolicy && unsetPolicy != disableFrameRendering;
         if (clip.PreviousFramePolicy is { } prior && prior != disableFrameRendering)
             SetFramePolicy(h, prior);
+        // Restoring DWM can install a full-frame region at the current size.
+        // Restore our original region afterwards, before the next native resize,
+        // so that temporary frame-sized shape cannot become a stale custom crop.
+        // Ownership is decided before either change, not from DWM's new shape.
+        if (ownedRegion)
+            // Older journals also captured PreviousRegion only after the same
+            // default-frame validation. Its bytes must not pin an old size.
+            SetSlotRegion(h, 0, redraw: true,
+                detail: $"release crop={clip.Bounds}; restore native default; legacyRegionBytes={clip.PreviousRegion?.Length ?? 0}");
+        else if (restoreDefaultRegion && ReadRegion(h).Kind != 0)
+            SetSlotRegion(h, 0, redraw: true, detail: "restore native default region after restoring frame rendering");
+        // Re-enabling DWM can install a full-frame region. Preserve an external
+        // custom shape across our policy restoration without claiming that shape.
+        if (foreignRegion is not null && (ReadRegion(h).Kind == 0 || !CaptureRegion(h).SequenceEqual(foreignRegion)))
+            SetSlotRegion(h, RestoreRegion(foreignRegion), redraw: true, detail: "preserve external region after restoring frame rendering");
         entries[index] = entry with { SlotClip = null };
         Save();
     }

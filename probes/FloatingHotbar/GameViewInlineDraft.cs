@@ -52,6 +52,7 @@ internal sealed class GameViewInlineDraft
     internal bool AlwaysOnTop { get; set; }
     internal bool MatchMasterResolution { get; set; }
     internal bool HideTitleBars { get; set; }
+    internal EqUiLayoutBinding[]? UiLayouts { get; set; }
 
     internal GameViewInlineDraft(GameViewLayout? layout, IReadOnlyList<GameViewMonitor> monitors)
     {
@@ -59,6 +60,7 @@ internal sealed class GameViewInlineDraft
         AlwaysOnTop = layout?.AlwaysOnTop ?? false;
         MatchMasterResolution = layout?.MatchMasterResolution ?? true;
         HideTitleBars = layout?.HideTitleBars == true;
+        UiLayouts = layout?.UiLayouts?.ToArray();
         if (layout is not null)
         {
             swapping = layout.SwapOnClick;
@@ -267,7 +269,8 @@ internal sealed class GameViewInlineDraft
             Windows = windows.Any(w => w is not null) ? windows : null,
             AvoidTaskbar = AvoidTaskbar, AlwaysOnTop = AlwaysOnTop,
             MatchMasterResolution = MatchMasterResolution, HideTitleBars = HideTitleBars,
-            AddSwapButton = AddSwapButton, SwapButtonStyle = SwapButtonStyle, SwapButtonText = SwapButtonText
+            AddSwapButton = AddSwapButton, SwapButtonStyle = SwapButtonStyle, SwapButtonText = SwapButtonText,
+            UiLayouts = UiLayouts?.ToArray()
         });
     }
 }

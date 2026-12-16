@@ -27,7 +27,16 @@ internal static class Program
             // These suites use only isolated fixture state, before even reading
             // real user preferences or setting up any UI/input service.
             if (args.Length == 2 && args[0] == "--game-view-layout-test") { GameViewLayoutTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--eq-ui-parser-test") { TeamBar.EqUiLayoutParserTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--eq-ui-store-test") { TeamBar.EqUiProfileStoreTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--eq-ui-named-test") { TeamBar.EqUiNamedCopyTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--eq-ui-sync-test") { TeamBar.EqUiGameplayGeometryTests.Run(); TeamBar.EqUiExitTests.Run(); TeamBar.EqUiSyncTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--eq-ui-binding-test") { TeamBar.EqUiLayoutBindingTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--eq-ui-command-test") { TeamBar.EqUiLayoutCommandTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--eq-ui-coordinator-test") { TeamBar.EqUiProfileCoordinatorTests.Run(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--game-view-diagnostics-test") { TeamBar.GameViewDiagnosticsTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--game-view-redraw-schedule-test") { TeamBar.GameViewRedrawScheduleTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--game-view-picture-probe-test") { TeamBar.GameViewPictureProbeTests.Run(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--game-view-trace-test") { TeamBar.GameViewTraceTests.Run(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--game-view-exit-watch-test") { TeamBar.GameViewClientExitWatchTests.Run(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--game-view-trace-exit-fixture") return TeamBar.GameViewClientExitWatchTests.RunFixture(args[1]);
@@ -76,7 +85,7 @@ internal static class Program
                 TeamBar.SpellOverlayManagerWindow.RunCharacterFocusActivationFixture(args[1]);
                 return 0;
             }
-            if (args.Length == 2 && args[0] is "--game-view-runtime-test" or "--game-view-multiscreen-test" or "--game-view-editor-test" or "--game-view-switch-matrix-test" or "--game-view-restore-test" or "--game-view-picture-recovery-test" or "--game-view-trace-integration-test")
+            if (args.Length == 2 && args[0] is "--game-view-runtime-test" or "--game-view-multiscreen-test" or "--game-view-editor-test" or "--game-view-switch-matrix-test" or "--game-view-restore-test" or "--game-view-picture-recovery-test" or "--game-view-redraw-test" or "--game-view-trace-integration-test" or "--eq-ui-layout-loading-test" or "--game-view-initial-restore-test" or "--game-view-conditional-placement-test" or "--game-view-conditional-transitions-test" or "--game-view-native-redraw-policy-test" or "--game-view-cropped-caption-test" or "--game-view-native-options-test" or "--game-view-settings-apply-test" or "--game-view-native-frame-regions-test" or "--game-view-native-fallback-retry-test")
             {
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.EnableVisualStyles();
@@ -86,7 +95,18 @@ internal static class Program
                 else if (args[0] == "--game-view-switch-matrix-test") TeamBar.GameViewRuntimeTests.RunSwitchMatrix(args[1]);
                 else if (args[0] == "--game-view-restore-test") TeamBar.GameViewRuntimeTests.RunRestoreTests(args[1]);
                 else if (args[0] == "--game-view-picture-recovery-test") TeamBar.GameViewRuntimeTests.RunPictureRecovery(args[1]);
+                else if (args[0] == "--eq-ui-layout-loading-test") TeamBar.GameViewRuntimeTests.RunUiLoading(args[1]);
+                else if (args[0] == "--game-view-redraw-test") TeamBar.GameViewRuntimeTests.RunRedrawRecovery(args[1]);
                 else if (args[0] == "--game-view-trace-integration-test") TeamBar.GameViewRuntimeTests.RunTraceIntegration(args[1]);
+                else if (args[0] == "--game-view-initial-restore-test") TeamBar.GameViewRuntimeTests.RunInitialRestore(args[1]);
+                else if (args[0] == "--game-view-conditional-placement-test") TeamBar.GameViewConditionalPlacementTests.Run(args[1]);
+                else if (args[0] == "--game-view-conditional-transitions-test") TeamBar.GameViewRuntimeTests.RunConditionalTransitions(args[1]);
+                else if (args[0] == "--game-view-native-redraw-policy-test") TeamBar.GameViewRuntimeTests.RunNativeRedrawPolicy(args[1]);
+                else if (args[0] == "--game-view-cropped-caption-test") TeamBar.GameViewRuntimeTests.RunCroppedCaption(args[1]);
+                else if (args[0] == "--game-view-native-options-test") TeamBar.GameViewRuntimeTests.RunNativeOptions(args[1]);
+                else if (args[0] == "--game-view-settings-apply-test") TeamBar.GameViewRuntimeTests.RunSettingsApply(args[1]);
+                else if (args[0] == "--game-view-native-frame-regions-test") TeamBar.GameViewRuntimeTests.RunNativeFrameRegions(args[1]);
+                else if (args[0] == "--game-view-native-fallback-retry-test") TeamBar.GameViewRuntimeTests.RunNativeFallbackRetry(args[1]);
                 else TeamBar.GameViewEditorTests.Run(args[1]);
                 return 0;
             }
@@ -123,6 +143,7 @@ internal static class Program
                 CollectorFormat.WriteNew(args[1], new { passed = true, tests = checks, gameInputSent = false, processMemoryRead = false, processMemoryWritten = false });
                 return 0;
             }
+            if (args.Length == 2 && args[0] == "--eq-ui-profile-ui-test") { TeamBar.EqUiProfilesWindow.RunUiTests(args[1]); return 0; }
             if (args.Length == 3 && args[0] == "--spell-overlay-review") { TeamBar.SpellOverlayManagerWindow.Review(args[1], Enum.Parse<TeamBar.AppearanceTheme>(args[2], true)); return 0; }
             if (args.Length == 4 && args[0] == "--spell-overlay-review" && args[3] == "interactive")
             { TeamBar.SpellOverlayManagerWindow.Review(args[1], Enum.Parse<TeamBar.AppearanceTheme>(args[2], true), true); return 0; }
@@ -186,6 +207,7 @@ internal static class Program
             if (args.Length == 2 && args[0] == "--app-instance-test") { TeamBar.AppInstanceCoordinatorTests.Run(args[1]); return 0; }
             if (args.Length >= 3 && args[0] == "--app-instance-fixture") { TeamBar.AppInstanceCoordinatorTests.RunFixture(args[1], args[2], args[3..]); return 0; }
             if (args.Length == 2 && args[0] == "--app-runtime-test") { AppInputSessionTests.Run(args[1]); return 0; }
+            if (args.Length == 2 && args[0] == "--eq-ui-input-pause-test") { AppInputSessionTests.RunUiLayoutPause(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--app-reconnect-test") { AppInputSessionTests.Run(args[1], reconnectOnly: true); return 0; }
             if (args.Length == 2 && args[0] == "--native-host-test") { BackendNativeHostTests.Run(args[1]); return 0; }
 

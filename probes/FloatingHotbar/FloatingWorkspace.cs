@@ -355,7 +355,7 @@ internal sealed partial class FloatingWorkspace : Form
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        base.OnMouseDown(e); if (e.Button != MouseButtons.Left) return;
+        base.OnMouseDown(e); if (e.Button != MouseButtons.Left || TeamBar.EqUiInputPause.Active) return;
         ClearActionTooltip();
         var screen = PointToScreen(e.Location); var surface = At(screen); if (surface is null) return;
         downForeground = Native.GetForegroundWindow(); downBounds = surface.Bounds; var point = Local(surface, screen);

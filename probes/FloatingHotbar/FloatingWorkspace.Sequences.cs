@@ -30,7 +30,8 @@ internal sealed partial class FloatingWorkspace
     private bool heldRepeatStarted, pressedInside;
     private long repeatSourceWindow;
     private Func<bool>? repeatSourceValid;
-    private bool CanStartSequence(bool repeat) => !busy || repeatingActionKey is not null && !repeat && sequenceRuns.Count < 9;
+    private bool CanStartSequence(bool repeat) => !TeamBar.EqUiInputPause.Active &&
+        (!busy || repeatingActionKey is not null && !repeat && sequenceRuns.Count < 9);
     private void ClearSequences()
     {
         foreach (var run in sequenceRuns) run.Plan.Clear();

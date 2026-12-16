@@ -287,6 +287,7 @@
   <StackPanel Margin="26,16,26,22">
    <DockPanel Margin="0,0,0,18">
     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+     <Button Content="EQ UI layouts…" Click="EqUiProfiles_Click" Margin="0,0,8,0"/>
      <Button Content="Identify screens" Click="IdentifyScreens_Click" Margin="0,0,8,0"/>
      <Button x:Name="EndScreenLayout" Content="End layout" Click="EndScreenLayout_Click" Visibility="Collapsed" Margin="0,0,8,0"/>
      <Button x:Name="NewScreenLayout" Content="New layout" Click="NewScreenLayout_Click"/>
@@ -313,6 +314,10 @@
        <Button x:Name="ApplyScreenLayout" DockPanel.Dock="Right" Content="Apply layout" Style="{StaticResource Primary}" Click="ApplyScreenLayout_Click"/>
        <Button x:Name="EditScreenLayout" DockPanel.Dock="Right" FontFamily="Segoe MDL2 Assets" FontSize="16" Content="&#xE70F;" Margin="8,0" Padding="12,6" Click="EditScreenLayout_Click" AutomationProperties.Name="Edit layout" ToolTip="Edit layout"/>
        <ComboBox x:Name="ScreenLayoutPicker" DisplayMemberPath="Name" AutomationProperties.Name="Saved screen layouts" SelectionChanged="ScreenLayoutSelection_Changed"/>
+      </DockPanel>
+      <DockPanel Margin="0,8,0,0">
+       <Button DockPanel.Dock="Right" Content="Detach saved UIs" Click="ClearEqUiProfiles_Click" ToolTip="Remove UI assignments from this screen preset; keep the saved copies."/>
+       <TextBlock x:Name="ScreenUiSummary" Style="{StaticResource Hint}" TextWrapping="Wrap" VerticalAlignment="Center"/>
       </DockPanel>
       <TextBlock x:Name="ScreenWindowedWarning" Visibility="Collapsed" Margin="0,8,0,0" TextWrapping="Wrap"
                  Foreground="{DynamicResource Error}" AutomationProperties.LiveSetting="Polite"/>

@@ -298,7 +298,7 @@ internal sealed partial class AppInputSession
 internal sealed partial class FloatingWorkspace
 {
     internal bool HasSpellRegistrations => spellWindows.Count > 0;
-    internal bool CanReconnect => Ready && !busy && !cancelInFlight && pressed is null && dragged is null && !Capture;
+    internal bool CanReconnect => !TeamBar.EqUiInputPause.Active && Ready && !busy && !cancelInFlight && pressed is null && dragged is null && !Capture;
     internal Action? HotkeysClearing;
     internal (LiveSetup Setup, SavedButton[] Buttons) RecoverySnapshot()
     {

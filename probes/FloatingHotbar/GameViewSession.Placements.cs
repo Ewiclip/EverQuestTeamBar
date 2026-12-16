@@ -179,6 +179,12 @@ internal sealed partial class GameViewPlacements
     {
         const uint skipSizeNegotiation = 0x0400; // SWP_NOSENDCHANGING; Windows still delivers the resulting WM_SIZE.
         uint flags = noActivationOrOrder | (exactSize ? skipSizeNegotiation : 0u);
+        if (TryBounds(h, out var current))
+        {
+            if (current == bounds) return;
+            if (current.Location == bounds.Location) flags |= 0x0002; // SWP_NOMOVE
+            if (current.Size == bounds.Size) flags |= 0x0001; // SWP_NOSIZE
+        }
         if (!SetWindowPos(h, 0, bounds.X, bounds.Y, bounds.Width, bounds.Height, flags))
             throw new InvalidOperationException($"Windows could not position {character}'s native frame.");
     }
@@ -192,6 +198,13 @@ internal sealed partial class GameViewPlacements
     private bool FitMaximized(Request request, bool batchOwnsForeground)
     {
         var (h, pid, _, character, target, _, hideTitleBars, preserveHud) = request;
+        // A failed settings change must return the precise previous footprint,
+        // including a smaller native fallback already used by the session.
+        // Retrying the full requested slot here would change rollback's client
+        // coordinates while the session still holds its previous measurements.
+        var rollbackMaximum = restoringPreviousRequests ? nativeMaxima.GetValueOrDefault(request) : null;
+        if (rollbackMaximum is not null)
+            target = hideTitleBars ? rollbackMaximum.Client : rollbackMaximum.Painted;
         var destination = Screen.FromRectangle(target);
         bool MaximizeOnDesktop()
         {
@@ -237,12 +250,18 @@ internal sealed partial class GameViewPlacements
         }
 
         GameViewWindows.FlushComposition();
-        if (preserveHud && hideTitleBars && NativeMaximizedFrame(request, ClientBounds(h, pid)) is { } uncropped)
+        if (rollbackMaximum is null && preserveHud && hideTitleBars && NativeMaximizedFrame(request, ClientBounds(h, pid)) is { } uncropped)
             nativeCropClients[request] = uncropped.Client;
         bool ExactFit()
         {
             if (!IsZoomed(h) || !FitsSlot(h, pid, target, hideTitleBars)) return false;
-            nativeMaxima.Remove(request);
+            if (rollbackMaximum is not null)
+            {
+                if (ClientBounds(h, pid) != rollbackMaximum.Client ||
+                    (rollbackMaximum.CoverCaption && NativeMaximizedFrame(request, rollbackMaximum.Client)?.Painted != rollbackMaximum.Painted))
+                    return false;
+            }
+            else nativeMaxima.Remove(request);
             return true;
         }
         MaximizedFootprint? MeasureNative()
@@ -259,40 +278,114 @@ internal sealed partial class GameViewPlacements
         if (ExactFit()) return true;
         var natural = MeasureNative();
         var naturalFrame = Bounds(h);
-        if (natural is not null && nativeMaxima.TryGetValue(request, out var previousMaximum))
+        void TraceFit(string phase)
         {
-            if (previousMaximum.CoverCaption && NativeMaximizedFrame(request, natural.Client) is { } framed)
-                natural = framed;
-            nativeMaxima[request] = natural;
-            return true;
-        }
-        // A move to another display can change the DPI and the native frame insets.
-        for (int attempt = 0; attempt < 2; attempt++)
-        {
-            var outer = OuterForSlot(h, pid, target, hideTitleBars);
-            if (Bounds(h).Size != outer.Size)
+            // Geometry observations distinguish a refused size, a refused move
+            // and a later reset. Diagnostics must not affect placement or errors.
+            int savedError = Marshal.GetLastPInvokeError();
+            using var operation = GameViewTrace.Begin(h, "MaximizedFitGeometry", $"phase={phase}; requestedClient={target}; hiddenTitle={hideTitleBars}");
+            try
             {
-                // Size then move so a maximized game can cover the taskbar.
-                const uint noChanging = 0x0400; // SWP_NOSENDCHANGING
-                var work = Screen.FromRectangle(target).WorkingArea;
-                int x = target.Contains(work) ? work.Left + 1 : outer.Left;
-                if (!SetWindowPos(h, 0, x, outer.Y, outer.Width, outer.Height, noActivationOrOrder | noChanging))
+                if (operation is not null)
                 {
-                    if (natural is not null) break;
-                    throw new InvalidOperationException($"Windows could not size {character}'s maximized game to its slot.");
+                    var region = ReadRegion(h);
+                    operation.Complete(true, detail: $"phase={phase}; frame={Bounds(h)}; client={ClientBounds(h, pid)}; " +
+                        $"maximized={IsZoomed(h)}; regionKind={region.Kind}; regionBounds={region.Box}");
                 }
             }
-            if (Bounds(h).Location != outer.Location &&
-                !SetWindowPos(h, 0, outer.X, outer.Y, 0, 0, noActivationOrOrder | 0x0401)) // NOSENDCHANGING | NOSIZE
+            catch (Exception error) { operation?.Complete(false, detail: $"phase={phase}; geometry unavailable: {error.Message}"); }
+            finally { Marshal.SetLastPInvokeError(savedError); }
+        }
+        TraceFit("before fit");
+        // Retain the fast native fit. If EQ refuses its temporary-position
+        // resize, make one independent move-then-size attempt instead of
+        // accepting the same smaller work-area maximum indefinitely.
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            if (attempt == 1)
             {
-                if (natural is not null) break;
-                throw new InvalidOperationException($"Windows could not move {character}'s maximized game to its slot.");
+                request.VerifySession();
+                if (!IsZoomed(h) || RequiresWindowedMode(h) || Screen.FromHandle(h).DeviceName != destination.DeviceName ||
+                    !Bounds(h).Contains(ClientBounds(h, pid)) || !HasDefaultRegion(h, pid, ReadRegion(h))) break;
+            }
+            var outer = OuterForSlot(h, pid, target, hideTitleBars);
+            const uint noChanging = 0x0400; // SWP_NOSENDCHANGING
+            if (attempt == 0)
+            {
+                if (Bounds(h).Size != outer.Size)
+                {
+                    var work = destination.WorkingArea;
+                    int x = target.Contains(work) ? work.Left + 1 : outer.Left;
+                    if (!SetWindowPos(h, 0, x, outer.Y, outer.Width, outer.Height, noActivationOrOrder | noChanging))
+                    {
+                        if (natural is not null) break;
+                        throw new InvalidOperationException($"Windows could not size {character}'s maximized game to its slot.");
+                    }
+                    TraceFit("after initial resize");
+                }
+                if (Bounds(h).Location != outer.Location)
+                {
+                    if (!SetWindowPos(h, 0, outer.X, outer.Y, 0, 0, noActivationOrOrder | noChanging | 0x0001))
+                    {
+                        if (natural is not null) break;
+                        throw new InvalidOperationException($"Windows could not move {character}'s maximized game to its slot.");
+                    }
+                    TraceFit("after initial move");
+                }
+            }
+            else
+            {
+                // Ordinary maximized windows can re-clamp at the work-area
+                // origin before a separate resize arrives. Stage one pixel
+                // inside that area, as the fast path does, while keeping the
+                // move and resize as separate native requests.
+                int stageX = target.Contains(destination.WorkingArea) ? destination.WorkingArea.Left + 1 : outer.Left;
+                var stagedOrigin = new Point(stageX, outer.Top);
+                if (Bounds(h).Location != stagedOrigin)
+                {
+                    if (!SetWindowPos(h, 0, stagedOrigin.X, stagedOrigin.Y, 0, 0, noActivationOrOrder | noChanging | 0x0001))
+                    {
+                        if (natural is not null) break;
+                        throw new InvalidOperationException($"Windows could not move {character}'s maximized game to its slot.");
+                    }
+                    TraceFit("after alternate move");
+                }
+                // Re-measure frame insets after the move; a display change may
+                // update them. NOMOVE keeps this resize from proposing another
+                // position to the maximized game handler.
+                outer = OuterForSlot(h, pid, target, hideTitleBars);
+                if (Bounds(h).Size != outer.Size)
+                {
+                    request.VerifySession();
+                    if (!IsZoomed(h) || RequiresWindowedMode(h) || Screen.FromHandle(h).DeviceName != destination.DeviceName ||
+                        !HasDefaultRegion(h, pid, ReadRegion(h))) break;
+                    if (!SetWindowPos(h, 0, 0, 0, outer.Width, outer.Height, noActivationOrOrder | noChanging | 0x0002))
+                    {
+                        if (natural is not null) break;
+                        throw new InvalidOperationException($"Windows could not size {character}'s maximized game to its slot.");
+                    }
+                    TraceFit("after alternate resize");
+                }
+                outer = OuterForSlot(h, pid, target, hideTitleBars);
+                if (Bounds(h).Size == outer.Size && Bounds(h).Location != outer.Location)
+                {
+                    request.VerifySession();
+                    if (!IsZoomed(h) || RequiresWindowedMode(h) || Screen.FromHandle(h).DeviceName != destination.DeviceName ||
+                        !HasDefaultRegion(h, pid, ReadRegion(h))) break;
+                    if (!SetWindowPos(h, 0, outer.X, outer.Y, 0, 0, noActivationOrOrder | noChanging | 0x0001))
+                    {
+                        if (natural is not null) break;
+                        throw new InvalidOperationException($"Windows could not move {character}'s maximized game to its slot.");
+                    }
+                    TraceFit("after alternate final move");
+                }
             }
             GameViewWindows.FlushComposition();
             if (!IsZoomed(h)) break;
             if (ExactFit()) return true;
-            if (OuterForSlot(h, pid, target, hideTitleBars) == outer) break;
         }
+        if (restoringPreviousRequests)
+            throw new InvalidOperationException($"{character} could not restore its previous maximized game client during layout recovery.");
         if (!preserveHud) return false;
         request.VerifySession();
         if (!IsZoomed(h) && !MaximizeOnDesktop()) return false;
@@ -308,6 +401,7 @@ internal sealed partial class GameViewPlacements
             measured = MeasureNative();
         }
         if (measured is null) return false;
+        TraceFit("native maximum retained");
         nativeMaxima[request] = measured;
         return true;
     }
@@ -319,10 +413,30 @@ internal sealed partial class GameViewPlacements
         (ReadStyle(h, styleIndex) & nativeChrome) == 0 && Bounds(h) == ClientBounds(h, pid) &&
         HasDefaultRegion(h, pid, ReadRegion(h));
 
-    // Only called after setup verified and recorded an originally unset region.
-    // Theme-generated full-frame shapes may appear after native size/style changes.
+    // An unset region, the normal theme frame, or the exact monitor-clipped
+    // maximized frame is a native default only when it preserves the client.
     private static bool HasDefaultRegion(nint h, int pid, WindowRegion region) =>
-        region.Kind == 0 || HasNormalFrameShape(h, Bounds(h), ClientBounds(h, pid));
+        region.Kind == 0 || HasNormalFrameShape(h, Bounds(h), ClientBounds(h, pid)) || HasNativeMaximizedFrameShape(h, pid, region);
+
+    private static bool HasNativeMaximizedFrameShape(nint window, int pid, WindowRegion region)
+    {
+        if (!IsZoomed(window) || region.Kind != 2) return false;
+        var screen = Screen.FromHandle(window);
+        var outer = Bounds(window);
+        var client = ClientBounds(window, pid);
+        if (!outer.Contains(screen.WorkingArea)) return false;
+        // Windows may clip a maximized native frame to its monitor or work
+        // area, excluding invisible resize overhang. It is a default frame only
+        // when that exact rectangle still contains every game-client pixel.
+        foreach (var area in new[] { screen.Bounds, screen.WorkingArea })
+        {
+            var visible = Rectangle.Intersect(outer, area);
+            if (!visible.Contains(client)) continue;
+            visible.Offset(-outer.Left, -outer.Top);
+            if (region.Matches(visible)) return true;
+        }
+        return false;
+    }
 
     private static bool HasDecorations(SavedFrame? frame) =>
         frame is not null && ((frame.Styles & 0x00C40000) != 0 || frame.ExtendedStyles != 0); // WS_CAPTION | WS_THICKFRAME
@@ -832,7 +946,11 @@ internal sealed partial class GameViewPlacements
     private static void PrepareMaximizedRestore(nint h, Entry entry)
     {
         var destination = Screen.FromRectangle(entry.Original);
-        if (IsZoomed(h) && Screen.FromHandle(h).DeviceName == destination.DeviceName) return;
+        if (IsZoomed(h) && Screen.FromHandle(h).DeviceName == destination.DeviceName && Bounds(h) == entry.Original &&
+            (entry.OriginalClientSize is null || ClientBounds(h, entry.Pid).Size == entry.OriginalClientSize)) return;
+        // A layout can resize a maximized HWND without leaving maximized mode.
+        // Reapplying Show=3 alone then keeps that fitted size; use the same
+        // staging transition to re-establish the original native maximum.
         // Windows chooses the monitor for maximization from the current native
         // window, not reliably from WINDOWPLACEMENT.Normal. That normal rectangle
         // may legitimately belong to another display, so preserve it separately.

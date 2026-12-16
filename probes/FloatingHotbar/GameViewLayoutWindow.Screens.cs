@@ -319,7 +319,8 @@ public partial class GameViewLayoutWindow
             AvoidTaskbar = OverlapTaskbar.IsChecked != true,
             MatchMasterResolution = MatchMasterResolution.IsChecked == true,
             HideTitleBars = HideTitleBars.IsChecked == true,
-            AlwaysOnTop = AlwaysOnTop.IsChecked == true
+            AlwaysOnTop = AlwaysOnTop.IsChecked == true,
+            UiLayouts = uiLayouts?.ToArray()
         };
     }
 }

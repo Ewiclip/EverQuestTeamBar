@@ -25,18 +25,23 @@ internal sealed class GameViewTile : Form
     private long? pictureUnavailableAt;
     internal const int PictureRetryMilliseconds = 2000;
     internal nint Source { get; }
+    internal bool NeedsPictureReconnect { get; private set; } = true;
 #if !TEAMBAR_PUBLIC_RELEASE
     internal string? ThumbnailDiagnostics { get; private set; }
     internal Func<nint, Size>? ThumbnailSizeForTest;
     internal Func<long>? PictureClockForTest;
+    internal Action? ReconnectUpdateForTest;
+    internal nint ThumbnailForTest => thumbnail;
+    internal int ReconnectsForTest { get; private set; }
+    internal void SuppressPictureForTest() => GameViewWindows.HideThumbnailForTest(thumbnail);
 #endif
     internal bool WaitingForPicture => pictureUnavailableAt.HasValue;
-    private Size ThumbnailSize()
+    private Size ThumbnailSize(nint handle)
     {
 #if !TEAMBAR_PUBLIC_RELEASE
-        if (ThumbnailSizeForTest is { } read) return read(thumbnail);
+        if (ThumbnailSizeForTest is { } read) return read(handle);
 #endif
-        return GameViewWindows.ThumbnailSize(thumbnail);
+        return GameViewWindows.ThumbnailSize(handle);
     }
     private long PictureClock()
     {
@@ -92,12 +97,38 @@ internal sealed class GameViewTile : Form
     }
 
     private void SetPicture()
+        => ConfigurePicture(thumbnail, resetCrop: true);
+
+    internal bool ReconnectPicture()
+    {
+        if (ending || !Visible || WaitingForPicture || !GameViewWindows.Available(Source, pid)) return false;
+        var replacement = GameViewWindows.Register(Handle, Source);
+        try
+        {
+#if !TEAMBAR_PUBLIC_RELEASE
+            ReconnectUpdateForTest?.Invoke();
+#endif
+            ConfigurePicture(replacement, resetCrop: false);
+        }
+        catch { GameViewWindows.Unregister(replacement); throw; }
+        var previous = thumbnail;
+        thumbnail = replacement;
+        GameViewWindows.Unregister(previous);
+        NeedsPictureReconnect = false;
+        Invalidate();
+#if !TEAMBAR_PUBLIC_RELEASE
+        ReconnectsForTest++;
+#endif
+        return true;
+    }
+
+    private void ConfigurePicture(nint targetThumbnail, bool resetCrop)
     {
         var frame = GameViewPlacements.Bounds(Source);
         var visibleFrame = GameViewPlacements.VisibleFrame(Source, frame, out var paintedFrame);
         var client = GameViewPlacements.ClientBounds(Source, pid);
         var destination = ClientRectangle;
-        var surface = ThumbnailSize();
+        var surface = ThumbnailSize(targetThumbnail);
         // Native geometry remains a hard requirement. Only DWM's bitmap can
         // lag behind an otherwise valid window during a compositor refresh.
         if (client.Width <= 0 || client.Height <= 0 || !frame.Contains(client))
@@ -130,7 +161,7 @@ internal sealed class GameViewTile : Form
             destination = useSlotResolution ? RectangleToClient(bitmap) : Map(bitmap, painted, destination);
             clientDestination = Map(client, bitmap, destination);
         }
-        if (hasSourceCrop && sourceCrop == null)
+        if (resetCrop && hasSourceCrop && sourceCrop == null)
         {
             // DWM retains an explicit crop on an existing registration. Restore its
             // default framing on a new registration before releasing the old picture.
@@ -140,7 +171,7 @@ internal sealed class GameViewTile : Form
             GameViewWindows.Unregister(thumbnail);
             thumbnail = replacement;
         }
-        else GameViewWindows.UpdateThumbnail(thumbnail, destination, sourceCrop);
+        else GameViewWindows.UpdateThumbnail(targetThumbnail, destination, sourceCrop);
         hasSourceCrop = sourceCrop.HasValue;
         sourceFrame = frame;
         sourcePaintedFrame = paintedFrame;
@@ -192,7 +223,7 @@ internal sealed class GameViewTile : Form
     }
 
     internal bool MatchesSourceGeometry() => !WaitingForPicture && MatchesCurrentGeometry();
-    private bool MatchesCurrentGeometry() => ThumbnailSize() == sourceSurface &&
+    private bool MatchesCurrentGeometry() => ThumbnailSize(thumbnail) == sourceSurface &&
         GameViewPlacements.ClientBounds(Source, pid) == sourceClient && GameViewPlacements.Bounds(Source) == sourceFrame &&
         GameViewPlacements.VisibleFrame(Source, sourceFrame, out var paintedFrame) == sourceVisibleFrame &&
         paintedFrame == sourcePaintedFrame;

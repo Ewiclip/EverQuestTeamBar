@@ -81,6 +81,8 @@ internal sealed partial class FloatingWorkspace
             finally { spellRegistrations.Remove(id); }
         }
         if (request.Kind is not ("tap" or "dock-tap" or "stop-repeat")) return new(false, "Unknown spell button action.");
+        if (EqUiInputPause.Active && request.Kind != "stop-repeat")
+            return new(false, "Loading saved EQ UI · click again when finished");
         if (!HasSpellRegistration(request, requester))
         {
             Write("spell_overlay_registration_missing", new { request.Window, request.OverlayId, requester });

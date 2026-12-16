@@ -110,6 +110,10 @@ public partial class SetupWindow
 
     private void ScreenLayoutSelection_Changed(object sender, C.SelectionChangedEventArgs e)
     {
+        if (ScreenUiSummary is not null)
+            ScreenUiSummary.Text = ScreenLayoutPicker.SelectedItem is GameViewLayout { UiLayouts.Length: > 0 } withUis
+                ? $"{withUis.UiLayouts.Length} saved UI assignment(s) · Apply loads them after resizing. End layout also loads synced copies."
+                : "No saved EQ UIs assigned. Use EQ UI layouts to preview and attach one.";
         ShowSelectedScreenLayout();
         RefreshScreenWindowedWarning();
     }
@@ -433,7 +437,7 @@ public partial class SetupWindow
     private void EndScreenLayout_Click(object sender, W.RoutedEventArgs e)
     {
         ScreenFeedback("");
-        try { screensHost?.EndGameView(); }
+        try { screensHost?.EndGameViewWithUi(); }
         catch (Exception error) { ScreenFeedback(error.Message, error: true); }
     }
 }

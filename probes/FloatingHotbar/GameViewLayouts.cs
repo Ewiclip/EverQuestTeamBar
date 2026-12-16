@@ -36,6 +36,8 @@ internal sealed record GameViewLayout(string Name, [property: JsonRequired] Game
     public GameViewSwapButtonStyle SwapButtonStyle { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SwapButtonText { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TeamBar.EqUiLayoutBinding[]? UiLayouts { get; init; }
     internal const int MaxSwapButtonTextLength = 64;
 
     // A manual window pick is valid only for this exact live game session.
@@ -97,13 +99,16 @@ internal static class GameViewLayouts
         return value.Trim();
     }
 
-    internal static GameViewLayout Normalize(GameViewLayout? layout, int version = 4)
+    internal static GameViewLayout Normalize(GameViewLayout? layout, int version = 5)
     {
         if (layout?.Characters is null) throw new InvalidDataException("Missing game layout or character slots.");
         if (version < 3 && (layout.Screens is not null || layout.MasterSlot.HasValue))
             throw new InvalidDataException("Screen groups and a master slot require layout file version 3.");
         if (version < 4 && layout.HasSwapButtonSettings)
             throw new InvalidDataException("Swap button settings require layout file version 4.");
+        if (version < 5 && layout.UiLayouts is { Length: > 0 })
+            throw new InvalidDataException("Saved EQ UI selections require layout file version 5.");
+        var uiLayouts = TeamBar.EqUiLayoutBinding.Validate(layout.UiLayouts);
         if (!Enum.IsDefined(layout.SwapButtonStyle) || layout.SwapButtonText is { } buttonText &&
             (buttonText.Length > GameViewLayout.MaxSwapButtonTextLength || buttonText.Any(char.IsControl)))
             throw new InvalidDataException($"Choose a swap button style and a single line of up to {GameViewLayout.MaxSwapButtonTextLength} characters.");
@@ -144,10 +149,11 @@ internal static class GameViewLayouts
             throw new InvalidDataException("Choose a different valid EQ window for each slot.");
         return layout with { Name = Label(layout.Name, "layout name"), Monitor = screens[0].Monitor, Kind = screens[0].Kind,
             Edge = screens[0].Edge, Screens = layout.Screens is null ? null : screens, Characters = characters,
-            SwapButtonText = string.IsNullOrWhiteSpace(layout.SwapButtonText) ? null : layout.SwapButtonText.Trim() };
+            SwapButtonText = string.IsNullOrWhiteSpace(layout.SwapButtonText) ? null : layout.SwapButtonText.Trim(), UiLayouts = uiLayouts };
     }
 
     internal static int FileVersion(IEnumerable<GameViewLayout> layouts) =>
+        layouts.Any(layout => layout.UiLayouts is { Length: > 0 }) ? 5 :
         layouts.Any(layout => layout.HasSwapButtonSettings) ? 4 :
         layouts.Any(layout => layout.Screens is not null || layout.MasterSlot.HasValue) ? 3 : 2;
 
@@ -162,7 +168,7 @@ internal static class GameViewLayouts
         catch (FileNotFoundException) { return []; }
         catch (DirectoryNotFoundException) { return []; }
         catch (JsonException ex) { throw new InvalidDataException("The saved game layouts could not be read.", ex); }
-        if (file is not { Version: 1 or 2 or 3 or 4, Layouts: not null }) throw new InvalidDataException("Unsupported game layout file.");
+        if (file is not { Version: 1 or 2 or 3 or 4 or 5, Layouts: not null }) throw new InvalidDataException("Unsupported game layout file.");
         var layouts = file.Layouts.Select(layout => Normalize(layout, file.Version)).ToArray();
         if (layouts.Select(layout => layout.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != layouts.Length)
             throw new InvalidDataException("The saved game layouts contain duplicate names.");

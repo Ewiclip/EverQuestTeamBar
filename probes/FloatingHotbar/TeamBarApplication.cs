@@ -53,7 +53,7 @@ internal sealed partial class TeamBarApplication : IDisposable
         menu.Items.Add(layoutMenu);
         layoutMenu.DropDownItems.Add(layoutSeparator);
         layoutMenu.DropDownItems.Add("Edit layouts…", null, (_, _) => OpenSafely(EditLayouts));
-        endGameViewMenu = layoutMenu.DropDownItems.Add("End window layout", null, (_, _) => OpenSafely(EndGameView));
+        endGameViewMenu = layoutMenu.DropDownItems.Add("End window layout", null, (_, _) => OpenSafely(EndGameViewWithUi));
         endGameViewMenu.Visible = false;
         layoutMenu.DropDownOpening += (_, _) => PopulateLayoutMenu();
         menu.Items.Add("Spell overlays", null, (_, _) => OpenSafely(ShowSpells));
@@ -258,7 +258,7 @@ internal sealed partial class TeamBarApplication : IDisposable
             try
             {
                 if (!IsIdle) return;
-                await Task.WhenAll(Backend.WaitForNativeShutdown(), ContributionLifetime.Shared.WaitForShutdown());
+                await Task.WhenAll(Backend.WaitForNativeShutdown(), ContributionLifetime.Shared.WaitForShutdown(), EqUiProfileCoordinator.CancelAndWait());
                 if (IsIdle) application.Shutdown();
             }
             catch (Exception error) { ShowError(error); }
@@ -266,6 +266,7 @@ internal sealed partial class TeamBarApplication : IDisposable
         });
     }
     private bool IsIdle => !exiting && !disposed && installerExit?.IsRequested != true && setups.Count == 0 && collector is null && activeGameView is null
+        && layoutUiLoad is null
         && SpellOverlayManagerWindow.CurrentManager is null && AppInputSession.Current is null && !AppInputSession.HasPendingReconnect;
     internal void UpdateInputStatus(string message, string? profile = null, DetectedClient[]? identities = null, bool showNotification = false)
     {
@@ -290,6 +291,8 @@ internal sealed partial class TeamBarApplication : IDisposable
             foreach (var setup in setups.Values.ToArray()) { setup.CloseForExit(); if (setups.Values.Contains(setup)) return; }
             if (SpellOverlayManagerWindow.CurrentManager is { } manager)
             { await manager.ExitOverlays(preserveLoadedState: true); if (SpellOverlayManagerWindow.CurrentManager is not null) return; }
+            layoutUiLoad?.Cancel();
+            await EqUiProfileCoordinator.CancelAndWait();
             EndGameView();
             collector?.Close(); AppInputSession.Stop();
             await ReleaseUpdateCoordinator.Shared.FinishExit(

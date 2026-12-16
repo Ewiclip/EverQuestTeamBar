@@ -1017,9 +1017,12 @@ internal static partial class GameViewRuntimeTests
         {
             Check(!IsZoomed(second.Handle) && second.VisibleFrame == slots[0],
                 "A maximized source temporarily fits the main game slot.");
-            Check(second.ResizeTrace.Any(e => e.Message == WindowSize && e.Parameter == 0) &&
-                !second.ResizeTrace.Any(e => e.Message == SystemCommand && (e.Parameter & 0xFFF0) == MaximizeCommand),
-                "Applying to an already maximized game restores its renderer without maximizing it a second time.");
+            var restoreCommands = second.ResizeTrace.Where(e => e.Message == SystemCommand)
+                .Select(e => e.Parameter & 0xFFF0).Where(command => command is RestoreCommand or MaximizeCommand).ToArray();
+            Check(second.ResizeTrace.Any(e => e.Message == WindowSize && e.Parameter == 0 && e.Client == second.ClientSize) &&
+                (restoreCommands.SequenceEqual([RestoreCommand]) ||
+                 restoreCommands.SequenceEqual([RestoreCommand, MaximizeCommand, RestoreCommand])),
+                "Applying to an already maximized game first restores its renderer and permits one final-size correction cycle.");
             second.ResizeTrace = null;
             PumpUntil(() => ColorVisible(maximized.SurfaceHandles[1], second.BackColor, Center(slots[1])),
                 "The temporarily restored preview must show the real game color.");
@@ -1611,13 +1614,14 @@ internal static partial class GameViewRuntimeTests
                 GameViewPlacements.ClientBounds(game, Environment.ProcessId) == slots[1],
                 "The first client-only clip loss recovers the exact game picture without resizing it.");
             DropRegion();
-            check(ThemedFrame(game) == originalRendering, "The first client-only retry preserved EQ's original DWM policy.");
+            check(!ThemedFrame(game), "The first client-only retry keeps the journaled DWM caption suppression active.");
             PumpUntil(() => !session.IsActive || WindowShape(game) == shape,
                 "A second independent client-only clip loss must recover the seam without consuming a lifetime retry budget.");
         }
-        check(session.IsActive && VisibleFrame(game) == slots[1] && WindowShape(game) == shape && CropFixtureFramePolicy(game) == originalPolicy &&
+        int? expectedPolicy = hideTitleBars && originalPolicy.HasValue ? 1 : originalPolicy;
+        check(session.IsActive && VisibleFrame(game) == slots[1] && WindowShape(game) == shape && CropFixtureFramePolicy(game) == expectedPolicy &&
             session.TryGetVisibleClientRect(game, out var anchor) && anchor == GameViewPlacements.ClientBounds(game, Environment.ProcessId),
-            $"The EQ repair restores the seam clip and preserves the playable client, overlay anchor and frame policy. {session.EndReason}");
+            $"The EQ repair restores the seam clip and preserves the playable client, overlay anchor and active frame policy. {session.EndReason}");
         var rightClient = GameViewPlacements.ClientBounds(game, Environment.ProcessId);
         var leftClient = neighbor.RectangleToScreen(neighbor.ClientRectangle);
         Point gameEdge, neighborEdge;
@@ -1656,14 +1660,18 @@ internal static partial class GameViewRuntimeTests
         finally { trace.ReleaseHandle(); }
 
         // A later independent loss gets its own bounded repair without stopping
-        // the complete layout or changing the original rendering policy.
+        // the complete layout or changing the active rendering policy.
         DropRegion();
-        check(ThemedFrame(game) == originalRendering, "Repeated crop repair leaves the original frame rendering in effect.");
+        check(ThemedFrame(game) == (hideTitleBars ? false : originalRendering),
+            "Repeated crop repair retains caption suppression only for the hidden client-only crop.");
         PumpUntil(() => !session.IsActive || WindowShape(game) == shape, "A later seam crop loss must recover without ending the layout.");
-        check(session.IsActive && CropFixtureFramePolicy(game) == originalPolicy,
+        check(session.IsActive && CropFixtureFramePolicy(game) == expectedPolicy,
             "The layout remains active after repeated independent seam crop losses.");
         session.Dispose();
-        check(ThemedFrame(game) == originalRendering && WindowShape(game) == originalShape &&
+        var restoredShape = WindowShape(game);
+        bool restoredDefaultShape = restoredShape == originalShape ||
+            (hideTitleBars && originalShape.Kind == 0 && restoredShape == (2, new Rectangle(Point.Empty, originalFrame.Size)));
+        check(ThemedFrame(game) == originalRendering && CropFixtureFramePolicy(game) == originalPolicy && restoredDefaultShape &&
             GameViewPlacements.Bounds(game) == originalFrame && GameViewPlacements.ClientBounds(game, Environment.ProcessId) == originalClient &&
             neighbor.Bounds == neighborFrame, "Ending the recovered seam restores each game, its native frame rendering and the original region.");
     }

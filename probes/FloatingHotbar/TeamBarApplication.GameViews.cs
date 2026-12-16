@@ -7,6 +7,9 @@ internal sealed partial class TeamBarApplication
         GameSession?[] clients, Func<GameSession?[], GameSession?[]>? refresh)
     {
         internal GameViewLayout Layout { get; } = layout;
+        // Editing a profile assignment must not reapply window placement or
+        // invalidate the roster's active layout while the game is running.
+        internal EqUiLayoutBinding[]? EndUiLayouts { get; set; } = layout.UiLayouts;
         internal Rectangle[] Slots { get; } = slots;
         internal GameViewSession Session { get; } = session;
         internal GameSession?[] Clients = clients;
@@ -41,6 +44,11 @@ internal sealed partial class TeamBarApplication
     private int screenDetectionRevision;
     internal string? ActiveGameViewName => activeGameView?.Layout.Name;
     internal GameViewSession? ActiveGameViewSession => activeGameView?.Session;
+    internal void UpdateActiveUiBindings(string profilePath, GameViewLayout layout)
+    {
+        if (activeGameView is { } view && IsActiveGameView(profilePath, layout.Name))
+            view.EndUiLayouts = layout.UiLayouts?.ToArray();
+    }
     internal string GameViewStatus { get; private set; } = "";
     internal event EventHandler? GameViewChanged;
 
@@ -66,6 +74,13 @@ internal sealed partial class TeamBarApplication
     private void ApplyGameView(string file, GameViewLayout layout, Rectangle[] slots, GameSession?[] clients,
         Func<GameSession?[], GameSession?[]>? refresh = null, bool keepFocus = false)
     {
+        if (EqUiInputPause.Active || layoutUiLoad is not null)
+            throw new InvalidOperationException("A saved EQ UI is loading. Wait for it to finish before changing screen layouts.");
+        uint inputStamp = !keepFocus && layout.UiLayouts is { Length: > 0 } ? EqUiProfileCoordinator.InputStamp() : 0;
+        // Stage immutable files before any resolution change. Only explicit Apply
+        // loads UIs; presentation edits and background roster refreshes do not.
+        var pendingUis = keepFocus ? [] : eqUiProfiles.PrepareForLayout(layout, clients);
+        layoutUiStatus = null;
         var session = activeGameView?.Session;
         var namedClients = WithSwapButtonNames(file, layout, clients);
         if (session is null)
@@ -104,11 +119,13 @@ internal sealed partial class TeamBarApplication
             layoutRosterTimer.Start();
         }
         ShowLayoutStatus();
+        LoadPreparedUis(activeGameView, pendingUis, inputStamp);
     }
 
     private void ShowLayoutStatus(string? detail = null)
     {
         if (activeGameView is not { } view) return;
+        detail ??= layoutUiStatus;
         string status = $"{view.Layout.Name} is active · {view.Session.OccupiedCount} of {view.Layout.Characters.Length} slots occupied.";
         if (view.Session.StationaryPreviewClicks && !view.Layout.SwapOnClick && view.Layout.MatchMasterResolution)
             status += " Testing stationary clicks with game focus.";
@@ -126,14 +143,14 @@ internal sealed partial class TeamBarApplication
 
     private async void RefreshLayoutRoster(object? sender, EventArgs e)
     {
-        if (checkingLayoutRoster || exiting || disposed || activeGameView is not { Refresh: { } scan } view) return;
+        if (checkingLayoutRoster || exiting || disposed || layoutUiLoad is not null || EqUiInputPause.Active || activeGameView is not { Refresh: { } scan } view) return;
         checkingLayoutRoster = true;
         int revision = screenDetectionRevision;
         try
         {
             var next = await Task.Run(() => scan(view.Clients));
             // An older lookup must never alter a newer wizard selection or a closed session.
-            if (!ReferenceEquals(activeGameView, view) || revision != screenDetectionRevision || exiting || disposed) return;
+            if (!ReferenceEquals(activeGameView, view) || revision != screenDetectionRevision || exiting || disposed || layoutUiLoad is not null || EqUiInputPause.Active) return;
             if (view.Session.WaitingForGameDialog) return;
             var keys = next.Select(c => c is not null && GameViewWindows.Available((nint)c.Window, c.ProcessId)
                 ? GameViewWindow.From(c) : null).ToArray();
@@ -184,6 +201,7 @@ internal sealed partial class TeamBarApplication
     private void GameViewEnded(object? sender, EventArgs e)
     {
         if (activeGameView is not { } running || !ReferenceEquals(running.Session, sender)) return;
+        layoutUiLoad?.Cancel();
         layoutRosterTimer.Stop();
         layoutRosterTimer.Tick -= RefreshLayoutRoster;
         running.Session.Ended -= GameViewEnded;

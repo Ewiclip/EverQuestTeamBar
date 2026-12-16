@@ -80,8 +80,9 @@ internal static partial class GameViewRuntimeTests
                             if (SetWindowRgn(game, 0, true) == 0)
                                 throw new InvalidOperationException("Could not remove the fixture crop.");
                             GameViewWindows.FlushComposition();
-                            check(ThemedFrame(game) == (scenario == "fallback" ? false : originalRendering),
-                                $"With the region removed, DWM retains only the original policy or the requested fallback: " +
+                            bool suppressFrame = hideTitleBars || scenario == "fallback";
+                            check(ThemedFrame(game) == (suppressFrame ? false : originalRendering),
+                                $"With the region removed, DWM retains the hidden-client policy or the requested fallback: " +
                                 $"scenario {scenario}, loss {loss}, hidden {hideTitleBars}, rendering {ThemedFrame(game)}, original {originalRendering}.");
                             check(GameViewPlacements.Bounds(game) == placed &&
                                 GameViewPlacements.ClientBounds(game, Environment.ProcessId) == expectedClient,
@@ -93,8 +94,8 @@ internal static partial class GameViewRuntimeTests
                                 GameViewPlacements.ClientBounds(game, Environment.ProcessId) == expectedClient &&
                                 session.TryGetVisibleClientRect(game, out var anchor) && anchor == expectedClient,
                                 $"Independent crop loss {loss} recovers without ending the layout or shifting its anchor. {session.EndReason}");
-                            check(originalPolicy is null || CropFixtureFramePolicy(game) == (scenario == "fallback" ? 1 : originalPolicy),
-                                "Each recovery preserves the existing frame policy or the one journaled fallback.");
+                            check(originalPolicy is null || CropFixtureFramePolicy(game) == (suppressFrame ? 1 : originalPolicy),
+                                "Each recovery preserves the original visible-title policy or the journaled frame suppression.");
                         }
                         check(trace.MaximizeCommands == 0 && trace.RestoreCommands == 0 &&
                             trace.Sizes.All(sample => sample.Size == expectedClient.Size),
@@ -104,7 +105,7 @@ internal static partial class GameViewRuntimeTests
                         // Re-enabling DWM may install its normal whole-frame region.
                         // It is not the smaller layout crop and must paint identically.
                         bool restoredDefaultShape = restoredShape == originalShape ||
-                            (scenario == "fallback" && originalShape.Kind == 0 &&
+                            ((hideTitleBars || scenario == "fallback") && originalShape.Kind == 0 &&
                                 restoredShape == (2, new Rectangle(Point.Empty, original.Size)));
                         check(GameViewPlacements.Bounds(game) == original &&
                             GameViewPlacements.ClientBounds(game, Environment.ProcessId) == originalClient &&
@@ -129,11 +130,30 @@ internal static partial class GameViewRuntimeTests
                             throw new InvalidOperationException("Could not create the fixture's foreign region.");
                         var changedFrame = GameViewPlacements.Bounds(game);
                         var changedShape = WindowShape(game);
-                        bool changedRendering = ThemedFrame(game);
                         PumpUntil(() => !session.IsActive, "An unrelated frame or region change must still end the layout.");
-                        check(!session.IsActive && ThemedFrame(game) == changedRendering && CropFixtureFramePolicy(game) == originalPolicy &&
+                        check(!session.IsActive && (scenario == "foreign region" || ThemedFrame(game) == originalRendering) &&
+                            CropFixtureFramePolicy(game) == originalPolicy &&
                             (scenario == "moved" ? GameViewPlacements.Bounds(game) == changedFrame : WindowShape(game) == changedShape),
-                            $"A {scenario} is rejected without overwriting the external change or leaving a frame-policy override.");
+                            $"A {scenario} is rejected without overwriting the external change or leaving a frame-policy override. " +
+                            $"Hidden={hideTitleBars}, active={session.IsActive}, themed={ThemedFrame(game)} expected={originalRendering}, " +
+                            $"policy={CropFixtureFramePolicy(game)?.ToString() ?? "unreadable"} original={originalPolicy?.ToString() ?? "unreadable"}, " +
+                            $"frame={GameViewPlacements.Bounds(game)} changed={changedFrame}, " +
+                            $"shape={WindowShape(game)} changed={changedShape}; end reason={session.EndReason}.");
+                        if (scenario == "foreign region")
+                        {
+                            // USEWINDOWSTYLE legitimately leaves DWM nonclient
+                            // rendering off for a custom region. First verify
+                            // the external shape survived cleanup unchanged,
+                            // then remove only this owned fixture's region to
+                            // prove a disabled-policy override was not retained.
+                            if (SetWindowRgn(game, 0, true) == 0)
+                                throw new InvalidOperationException("Could not remove the owned fixture's foreign region after verifying preservation.");
+                            GameViewWindows.FlushComposition();
+                            check(ThemedFrame(game) == originalRendering && CropFixtureFramePolicy(game) == originalPolicy,
+                                "Removing the verified fixture-only foreign region exposes the original restored DWM policy. " +
+                                $"Hidden={hideTitleBars}, themed={ThemedFrame(game)} expected={originalRendering}, " +
+                                $"policy={CropFixtureFramePolicy(game)?.ToString() ?? "unreadable"} original={originalPolicy?.ToString() ?? "unreadable"}.");
+                        }
                     }
                 }
                 finally

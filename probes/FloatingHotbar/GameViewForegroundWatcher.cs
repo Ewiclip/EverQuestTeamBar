@@ -24,7 +24,7 @@ internal sealed partial class GameViewSession
     {
         // Out-of-context events arrive on the registering UI thread. Run the
         // restacking or swap after the callback returns, coalescing rapid focus changes.
-        if (hook != foregroundHook || objectId != 0 || childId != 0 || foregroundCheck is not null ||
+        if (AutomaticPromotionSuspended || hook != foregroundHook || objectId != 0 || childId != 0 || foregroundCheck is not null ||
             !IsPreviewSource(window)) return;
         foregroundCheck = foregroundDispatcher.InvokeAsync(() =>
         {
@@ -33,7 +33,7 @@ internal sealed partial class GameViewSession
                 // A newer focus change, assignment, or preview click can have
                 // superseded the notification before the UI thread gets here.
                 using var scope = trace?.Enter("foreground activation");
-                if (IsPreviewSource(Native.GetForegroundWindow())) CheckWindows();
+                if (!AutomaticPromotionSuspended && IsPreviewSource(Native.GetForegroundWindow())) CheckWindows();
             }
             finally { foregroundCheck = null; }
         });

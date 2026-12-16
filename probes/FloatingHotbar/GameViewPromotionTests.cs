@@ -10,6 +10,7 @@ internal static partial class GameViewRuntimeTests
         internal Rectangle? OnlyMaximizedFrame;
         internal int RejectedPlacements;
         internal readonly List<uint> PositionChanges = [];
+        internal readonly Queue<string> PositionStates = new();
 
         protected override void WndProc(ref Message m)
         {
@@ -17,6 +18,14 @@ internal static partial class GameViewRuntimeTests
                 Maxima.Add((Screen.FromHandle(Handle).DeviceName, GameViewWindows.SourceSize(Handle, Environment.ProcessId)));
             if (m.Msg == 0x0047) PositionChanges.Add(Marshal.PtrToStructure<WindowPos>(m.LParam).Flags);
             base.WndProc(ref m);
+            if (m.Msg == 0x0047)
+            {
+                var position = Marshal.PtrToStructure<WindowPos>(m.LParam);
+                PositionStates.Enqueue($"requested=({position.X},{position.Y},{position.Width},{position.Height}), flags=0x{position.Flags:X}, " +
+                    $"actual={GameViewPlacements.Bounds(Handle)}, client={GameViewPlacements.ClientBounds(Handle, Environment.ProcessId)}, " +
+                    $"region={WindowShape(Handle)}, maximized={IsZoomed(Handle)}, themed={ThemedFrame(Handle)}");
+                while (PositionStates.Count > 32) PositionStates.Dequeue();
+            }
             if (m.Msg == 0x0047 && OnlyMaximizedFrame is { } frame && IsZoomed(Handle) &&
                 GameViewPlacements.Bounds(Handle) != frame) // WM_WINDOWPOSCHANGED
             {
@@ -40,6 +49,7 @@ internal static partial class GameViewRuntimeTests
             window = CreateWindowExW(0x80, className, "Promotion fixture", 0x10CF0000, source.WorkingArea.X + 80,
                 source.WorkingArea.Y + 80, 360, 240, 0, 0, module, 0);
             if (window == 0) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+            bool originalRendering = ThemedFrame(window);
             var placements = new GameViewPlacements(false);
             var trace = new PromotionTrace();
             trace.AssignHandle(window);
@@ -57,10 +67,29 @@ internal static partial class GameViewRuntimeTests
                         $"The promoted fixture finishes maximized in its intended slot on {to.DeviceName}.");
                 }
                 var smallSlot = new Rectangle(source.WorkingArea.X + 80, source.WorkingArea.Y + 80, 480, 300);
+                string LayoutState() => $"frame={GameViewPlacements.Bounds(window)}, client={GameViewPlacements.ClientBounds(window, Environment.ProcessId)}, " +
+                    $"visible={VisibleFrame(window)}, region={WindowShape(window)}, maximized={IsZoomed(window)}, " +
+                    $"themed={ThemedFrame(window)}, originalThemed={originalRendering}, explicitPolicy={CropFixtureFramePolicy(window)?.ToString() ?? "unreadable"}, " +
+                    $"style=0x{GetWindowLongPtrW(window, -16):X}, extendedStyle=0x{GetWindowLongPtrW(window, -20):X}, " +
+                    $"captionCover=0x{placements.CaptionCoverForTest(window):X}, notice={placements.NativeMaximumNotice ?? "none"}, " +
+                    $"entries=[{string.Join("; ", RestoreEntries(placements).Select(entry => entry.ToString()))}]";
                 Rectangle Small() => placements.PrepareSources([(window, Environment.ProcessId)], ["Fixture"], [smallSlot],
                     hideTitleBars: true)[0];
-                Rectangle Large(bool hideTitle = true) => placements.PrepareSources([(window, Environment.ProcessId)], ["Fixture"], [source.Bounds],
-                    window, hideTitleBars: hideTitle, preserveWholeMasterHud: true)[0];
+                Rectangle Large(bool hideTitle = true)
+                {
+                    string before = LayoutState();
+                    try
+                    {
+                        return placements.PrepareSources([(window, Environment.ProcessId)], ["Fixture"], [source.Bounds],
+                            window, hideTitleBars: hideTitle, preserveWholeMasterHud: true)[0];
+                    }
+                    catch (Exception error)
+                    {
+                        throw new InvalidOperationException($"Large(hideTitle={hideTitle}) failed; target={source.Bounds}, " +
+                            $"allowedMaximizedFrame={trace.OnlyMaximizedFrame}. Before: {before}; after failure/rollback: {LayoutState()}. " +
+                            $"Recent native position states: {string.Join("; ", trace.PositionStates)}.", error);
+                    }
+                }
                 Small();
                 SendMessageW(window, SystemCommand, MaximizeCommand, 0);
                 GameViewWindows.FlushComposition();
@@ -76,10 +105,30 @@ internal static partial class GameViewRuntimeTests
                 int refused = trace.RejectedPlacements;
                 check(Small() == smallSlot && !IsZoomed(window) && placements.NativeMaximumNotice is null,
                     "The secondary still uses its exact restored slot and drops the master size notice.");
-                check(Large() == nativeClient && IsZoomed(window) && trace.RejectedPlacements == refused,
-                    "The next promotion goes straight to the known native maximum without retrying a refused resize.");
+                check(Large() == nativeClient && IsZoomed(window) && trace.RejectedPlacements > refused &&
+                    trace.RejectedPlacements - refused <= 5,
+                    "A new promotion retries the full master size with bounded requests and retains the verified native maximum when the fixture still refuses.");
+                refused = trace.RejectedPlacements;
                 int maximizesBefore = trace.Maxima.Count;
                 var crop = WindowShape(window);
+                string CropState() => $"frame={GameViewPlacements.Bounds(window)}, client={GameViewPlacements.ClientBounds(window, Environment.ProcessId)}, " +
+                    $"visible={VisibleFrame(window)}, region={WindowShape(window)}, maximized={IsZoomed(window)}, themed={ThemedFrame(window)}, " +
+                    $"policy={CropFixtureFramePolicy(window)?.ToString() ?? "unreadable"}, " +
+                    $"style=0x{GetWindowLongPtrW(window, -16):X}, extendedStyle=0x{GetWindowLongPtrW(window, -20):X}, " +
+                    $"captionCover=0x{placements.CaptionCoverForTest(window):X}, rejectedPlacements={trace.RejectedPlacements}, " +
+                    $"positionFlags=[{string.Join(", ", trace.PositionChanges)}]";
+                string fittedCropState = CropState();
+                void VerifyCrop(string phase)
+                {
+                    string before = CropState();
+                    try { placements.VerifySlotClip(window, Environment.ProcessId, "Fixture"); }
+                    catch (Exception error)
+                    {
+                        throw new InvalidOperationException($"{phase} failed. Expected nativeClient={nativeClient}, crop={crop}, " +
+                            $"allowedMaximizedFrame={trace.OnlyMaximizedFrame}, masterBounds={source.Bounds}, workArea={source.WorkingArea}. " +
+                            $"Fitted: {fittedCropState}; before verify: {before}; after verify: {CropState()}.", error);
+                    }
+                }
                 void DropCrop()
                 {
                     if (SetWindowRgn(window, 0, true) == 0)
@@ -88,15 +137,14 @@ internal static partial class GameViewRuntimeTests
                     trace.PositionChanges.Clear();
                 }
                 DropCrop();
-                placements.VerifySlotClip(window, Environment.ProcessId, "Fixture");
+                VerifyCrop("First crop loss");
                 check(WindowShape(window) == crop && IsZoomed(window) && VisibleFrame(window) == nativeClient &&
                     GameViewPlacements.ClientBounds(window, Environment.ProcessId) == nativeClient &&
                     trace.PositionChanges.Any(flags => (flags & 8) != 0) && placements.CaptionCoverForTest(window) == 0 &&
                     trace.Maxima.Count == maximizesBefore,
                     $"The first lost crop is reapplied without redraw, resizing, a caption cover or another maximize. Flags: {string.Join(", ", trace.PositionChanges)}.");
                 DropCrop();
-                var nativeRendering = ThemedFrame(window);
-                placements.VerifySlotClip(window, Environment.ProcessId, "Fixture");
+                VerifyCrop("Second crop loss");
                 nint cover = placements.CaptionCoverForTest(window);
                 check(cover != 0 && IsWindow(cover) && FixtureGetWindow(cover, 4) == window &&
                     (GetWindowLongPtrW(cover, -20).ToInt64() & 0x08000000) != 0 && CaptionIsBlack(cover),
@@ -104,8 +152,8 @@ internal static partial class GameViewRuntimeTests
                 var nativeFrame = VisibleFrame(window);
                 var caption = Rectangle.FromLTRB(nativeFrame.Left, nativeFrame.Top, nativeFrame.Right, nativeClient.Top);
                 check(GameViewPlacements.Bounds(cover) == caption && IsZoomed(window) && GameViewPlacements.ClientBounds(window, Environment.ProcessId) == nativeClient &&
-                    ThemedFrame(window) == nativeRendering && placements.MatchesActiveSlot(window, source.Bounds) &&
-                    trace.Maxima.Count == maximizesBefore, "The cover fits only the caption of the genuine maximized window and preserves the client and DWM policy.");
+                    ThemedFrame(window) == originalRendering && placements.MatchesActiveSlot(window, source.Bounds) &&
+                    trace.Maxima.Count == maximizesBefore, "The cover fits only the caption of the genuine maximized window, preserves the client, and restores its original DWM policy.");
                 var closePoint = new Point(caption.Right - 12, caption.Top + caption.Height / 2);
                 var gamePoint = new Point(closePoint.X, nativeClient.Top);
                 var closeCoords = (nint)((ushort)closePoint.X | ((int)(ushort)closePoint.Y << 16));
@@ -128,15 +176,18 @@ internal static partial class GameViewRuntimeTests
                 }
                 check(Small() == smallSlot && placements.CaptionCoverForTest(window) == 0 && !IsWindow(cover),
                     "Demotion removes the owned caption cover before exposing the small slot.");
-                check(Large() == nativeClient && (cover = placements.CaptionCoverForTest(window)) != 0 &&
-                    VisibleFrame(window) == nativeFrame && trace.RejectedPlacements == refused,
-                    "The next promotion uses the remembered cover and original client size without another refused resize.");
+                check(Large() == nativeClient && placements.CaptionCoverForTest(window) == 0 && !IsWindow(cover) &&
+                    VisibleFrame(window) == nativeClient && IsZoomed(window) && !ThemedFrame(window) &&
+                    trace.RejectedPlacements > refused && trace.RejectedPlacements - refused <= 5,
+                    "A new promotion makes a bounded fit attempt and uses a fresh client-only crop when the native size remains necessary, without reviving the old caption cover.");
                 Large(hideTitle: false);
                 check(placements.CaptionCoverForTest(window) == 0 && !IsWindow(cover),
                     "Showing native title bars removes the cover from the active master.");
                 Large();
-                cover = placements.CaptionCoverForTest(window);
-                check(cover != 0, "Hiding the title again restores the remembered caption cover.");
+                check(placements.CaptionCoverForTest(window) == 0 && !IsWindow(cover) && IsZoomed(window) &&
+                    GameViewPlacements.ClientBounds(window, Environment.ProcessId) == nativeClient &&
+                    VisibleFrame(window) == nativeClient && !ThemedFrame(window),
+                    "Hiding the title again establishes a fresh native client crop instead of resurrecting a stale caption-cover fallback.");
                 trace.OnlyMaximizedFrame = null;
                 placements.PrepareSources([], [], []);
                 check(!IsWindow(cover) && placements.CaptionCoverForTest(window) == 0, "Removing the layout destroys the last caption cover.");

@@ -66,6 +66,31 @@ internal sealed partial class GameViewSession
             trace.Event("layout-slot", $"Slot {i + 1}; destination {slots[i]}; occupant home {order[i] + 1}.", clients[order[i]]?.Handle ?? 0);
     }
 
+    private void TraceApplyFailure(GameViewLayout requested, Plan? previous, Exception error)
+    {
+        if (trace is null) return;
+        int nativeError = System.Runtime.InteropServices.Marshal.GetLastPInvokeError();
+        try
+        {
+            string recovery = previous is null ? "no previous layout" : ended ? "layout ended" :
+                !ReferenceEquals(plan, previous) ? "active plan changed" :
+                NativePositionsMatch(previous) ? "previous layout retained; native geometry verified" :
+                "previous plan retained; native geometry differs";
+            trace.Event("layout-apply-failed", $"{error.GetType().Name}: {error.Message}; recovery={recovery}; " +
+                $"requested={requested.Name}; matchMasterResolution={requested.MatchMasterResolution}; " +
+                $"hideTitleBars={requested.HideTitleBars}; avoidTaskbar={requested.AvoidTaskbar}; " +
+                $"swapOnClick={requested.SwapOnClick}; alwaysOnTop={requested.AlwaysOnTop}");
+            trace.Flush();
+        }
+        catch (Exception)
+        {
+            // Observing recovery is best effort and must not replace the error
+            // that caused the setting to be rejected.
+            trace.Event("layout-apply-failed", $"{error.GetType().Name}: {error.Message}; recovery state unavailable.");
+        }
+        finally { System.Runtime.InteropServices.Marshal.SetLastPInvokeError(nativeError); }
+    }
+
     private void CloseTrace()
     {
         var retired = traceClients.Values.ToArray();

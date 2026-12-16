@@ -152,7 +152,7 @@ internal sealed partial class GameViewSession : IDisposable
 
     internal void Apply(GameViewLayout layout, Rectangle[] slots, IReadOnlyList<GameSession?> clients, bool background = false)
     {
-        using var scope = trace?.Enter(background ? "roster refresh" : "manual apply");
+        using var scope = trace?.Enter(background ? SameLayoutSettings(layout, slots) ? "roster refresh" : "settings apply" : "manual apply");
         ObserveTraceSources();
         if (!DisplaySlots(layout).SequenceEqual(slots))
             throw new InvalidOperationException("A selected screen changed. Reapply the layout using the current screens.");
@@ -178,6 +178,7 @@ internal sealed partial class GameViewSession : IDisposable
     internal static bool CanUsePreviewInput(GameSession current) => current.Installation is { Channel: "Live" };
 
 #if !TEAMBAR_PUBLIC_RELEASE
+    internal GameViewLayout? LayoutForTest => plan?.Layout;
     internal nint[] SurfaceHandles => plan is null ? [] : plan.Order.Select((_, i) =>
         previews[i]?.Handle ?? plan.At(i)?.Handle ?? 0).ToArray();
     internal nint[] SourceHandles => plan is null ? [] : plan.Order.Select((_, i) => plan.At(i)?.Handle ?? 0).ToArray();
@@ -209,8 +210,23 @@ internal sealed partial class GameViewSession : IDisposable
 
     private void Configure(GameViewLayout layout, Rectangle[] slots, Client?[] homes, bool background, int[]? promotedOrder = null)
     {
+        var previous = plan;
+        using var traceScope = trace?.Enter(promotedOrder is not null ? "swap configuration" :
+            background ? SameLayoutSettings(layout, slots) ? "roster reconfigure" : "settings reconfigure" : "apply layout");
+        try { ConfigureCore(layout, slots, homes, background, promotedOrder); }
+        catch (Exception error)
+        {
+            TraceApplyFailure(layout, previous, error);
+            throw;
+        }
+    }
+
+    private bool SameLayoutSettings(GameViewLayout layout, Rectangle[] slots) =>
+        plan is { } current && current.Layout == layout && current.Slots.SequenceEqual(slots);
+
+    private void ConfigureCore(GameViewLayout layout, Rectangle[] slots, Client?[] homes, bool background, int[]? promotedOrder)
+    {
         ObjectDisposedException.ThrowIf(ended, this);
-        using var traceScope = trace?.Enter(promotedOrder is not null ? "swap configuration" : background ? "roster reconfigure" : "apply layout");
         ObserveTraceSources();
         if (fixedClick != null)
         {
@@ -221,7 +237,10 @@ internal sealed partial class GameViewSession : IDisposable
         }
         if (WaitingForGameDialog)
         {
-            if (background) return;
+            // Roster refresh may wait for a dialog without changing settings.
+            // A quiet settings edit must fail visibly, so its caller cannot
+            // publish new preferences while the running layout keeps the old ones.
+            if (background && SameLayoutSettings(layout, slots)) return;
             throw new InvalidOperationException("Close the open EQ dialog before changing the layout.");
         }
         if (homes.Length != slots.Length || homes.Length != layout.Characters.Length || homes.OfType<Client>().Select(c => c.Handle).Distinct().Count() != homes.Count(c => c is not null))
@@ -269,6 +288,7 @@ internal sealed partial class GameViewSession : IDisposable
                 throw new InvalidOperationException(error.Message, error);
             }
             plan = next;
+            if (!background) BeginRedrawRecovery(next);
             return;
         }
 
@@ -349,6 +369,7 @@ internal sealed partial class GameViewSession : IDisposable
             nativeClients = measured;
             RetireTraceSources(old?.Homes, homes);
             plan = next;
+            BeginRedrawRecovery(next);
             monitor.Start();
             trace?.Event("layout-applied", layout.Name);
         }
@@ -475,7 +496,7 @@ internal sealed partial class GameViewSession : IDisposable
 
     internal bool IsFixedPreview(GameViewTile tile)
     {
-        if (ended || updating || plan is not { FixedMatching: true } current || tile.IsDisposed ||
+        if (ended || updating || AutomaticPromotionSuspended || plan is not { FixedMatching: true } current || tile.IsDisposed ||
             !tile.Visible || WaitingForGameDialog) return false;
         int slot = Array.IndexOf(previews, tile);
         if (slot < 0 || current.At(slot) is not { } player || player.Handle != tile.Source ||
@@ -492,7 +513,7 @@ internal sealed partial class GameViewSession : IDisposable
     {
         using var scope = trace?.Enter("preview click");
         int index = Array.IndexOf(previews, tile);
-        if (ended || updating || index < 0) return false;
+        if (ended || updating || AutomaticPromotionSuspended || index < 0) return false;
         // Check that the source is still in its slot before consuming the selection.
         CheckWindows();
         if (ended || plan is not { } current) return false;
@@ -510,6 +531,7 @@ internal sealed partial class GameViewSession : IDisposable
 
     private bool Promote(int index)
     {
+        if (AutomaticPromotionSuspended) return false;
         using var scope = trace?.Enter("promote character");
         CancelFixedClick();
         CancelCursorReturn();
@@ -569,6 +591,7 @@ internal sealed partial class GameViewSession : IDisposable
             plan = swapped;
             previews = nextTiles;
             oldPreview!.Dispose();
+            BeginRedrawRecovery(swapped);
             trace?.Event("promotion-complete", $"Now in slot {master + 1}.", next.Handle);
             return true;
         }
@@ -616,7 +639,7 @@ internal sealed partial class GameViewSession : IDisposable
             RequireWindowedClients(current);
             UpdateStacking(current, previews);
             var foreground = Native.GetForegroundWindow();
-            int selected = current.MasterOccupied && IsPreviewSource(foreground)
+            int selected = !AutomaticPromotionSuspended && current.MasterOccupied && IsPreviewSource(foreground)
                 ? Array.FindIndex(previews, tile => tile?.Source == foreground)
                 : -1;
             var previousMaximum = placements.NativeMaximumNotice;
@@ -637,7 +660,8 @@ internal sealed partial class GameViewSession : IDisposable
                 previews[i]?.RefreshSource();
             }
             if (previousMaximum != placements.NativeMaximumNotice) StatusChanged?.Invoke(this, EventArgs.Empty);
-            if (selected >= 0 && Native.GetForegroundWindow() == foreground && IsPreviewSource(foreground)) Promote(selected);
+            RecoverPictures(current);
+            if (!AutomaticPromotionSuspended && selected >= 0 && Native.GetForegroundWindow() == foreground && IsPreviewSource(foreground)) Promote(selected);
         }
         catch (GameViewWindowedModeException ex)
         {

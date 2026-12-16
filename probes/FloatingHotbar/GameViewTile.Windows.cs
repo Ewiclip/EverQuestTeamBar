@@ -21,6 +21,14 @@ internal static class GameViewWindows
     internal static bool SameOwner(nint h, int pid) =>
         h != 0 && GetWindowThreadProcessId(h, out uint owner) != 0 && owner == (uint)pid;
     internal static bool Minimized(nint h) => IsIconic(h);
+    internal static bool RequestClientRedraw(nint window, int pid)
+    {
+        if (!Available(window, pid)) return false;
+        // Asynchronous WM_PAINT/client invalidation, including new-engine child
+        // UI surfaces. Never erase, redraw the nonclient frame, or wait on EQ.
+        const uint invalidateInternalAndChildren = 0x0001 | 0x0002 | 0x0080;
+        return RedrawWindow(window, 0, 0, invalidateInternalAndChildren);
+    }
     internal static bool HasOpenDialog(nint h, int pid) =>
         SameOwner(h, pid) && !IsIconic(h) && !IsWindowEnabled(h);
     internal static bool Available(nint h, int pid) => SameOwner(h, pid) && GetAncestor(h, 2) == h &&
@@ -88,6 +96,13 @@ internal static class GameViewWindows
     }
 
     internal static void Unregister(nint thumb) => DwmUnregisterThumbnail(thumb);
+#if !TEAMBAR_PUBLIC_RELEASE
+    internal static void HideThumbnailForTest(nint thumb)
+    {
+        var properties = new ThumbnailProperties { Flags = 0x8, Visible = 0 };
+        CheckDwm(DwmUpdateThumbnailProperties(thumb, ref properties));
+    }
+#endif
     internal static bool SourceLinkAlive(nint thumb) => thumb != 0 && DwmQueryThumbnailSourceSize(thumb, out _) >= 0;
     internal static void FlushComposition() => CheckDwm(DwmFlush());
 
@@ -172,6 +187,8 @@ internal static class GameViewWindows
     private static Exception WinError(string context) => new InvalidOperationException(
         $"{context}: {new Win32Exception(Marshal.GetLastWin32Error()).Message}");
 
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RedrawWindow(nint window, nint update, nint region, uint flags);
     [DllImport("dwmapi.dll")] private static extern int DwmRegisterThumbnail(nint destination, nint source, out nint thumbnail);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int bytes);
     [DllImport("dwmapi.dll")] private static extern int DwmUpdateThumbnailProperties(nint thumbnail, ref ThumbnailProperties properties);

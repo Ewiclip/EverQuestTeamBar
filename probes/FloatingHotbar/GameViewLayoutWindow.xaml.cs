@@ -17,6 +17,7 @@ public partial class GameViewLayoutWindow : W.Window
     private readonly Func<Discovery> refreshRoster;
     private readonly TeamBarApplication host;
     private bool updating;
+    private EqUiLayoutBinding[]? uiLayouts;
     private int SlotCount => Capacity.SelectedItem is int count ? count : 0;
     private bool UsesSwapTarget => SwapOnClick.IsChecked == true || AddSwapButton.IsChecked == true;
     private GameViewKind Kind => (Arrangement.SelectedItem as ArrangementChoice)?.Kind ?? GameViewKind.EqualSplit;
@@ -70,6 +71,7 @@ public partial class GameViewLayoutWindow : W.Window
         updating = true;
         try
         {
+            uiLayouts = layout?.UiLayouts?.ToArray();
             LayoutName.Text = layout?.Name ?? "";
             SwapOnClick.IsChecked = layout?.SwapOnClick ?? false;
             AddSwapButton.IsChecked = layout?.AddSwapButton == true;
@@ -271,7 +273,7 @@ public partial class GameViewLayoutWindow : W.Window
 
     private void End_Click(object sender, W.RoutedEventArgs e) => Run(() =>
     {
-        host.EndGameView();
+        host.EndGameViewWithUi();
         Feedback.Visibility = W.Visibility.Collapsed;
     });
 

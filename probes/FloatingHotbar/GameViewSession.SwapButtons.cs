@@ -97,7 +97,7 @@ internal sealed partial class GameViewSession
     private void SelectSwapButton(SlotButton button)
     {
         using var scope = trace?.Enter("swap button click");
-        if (ended || updating || WaitingForGameDialog || swapButtons.GetValueOrDefault(button.Slot) != button) return;
+        if (ended || updating || AutomaticPromotionSuspended || WaitingForGameDialog || swapButtons.GetValueOrDefault(button.Slot) != button) return;
         CheckWindows();
         var client = button.Client;
         int index = button.Slot;

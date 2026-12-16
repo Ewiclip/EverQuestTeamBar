@@ -35,10 +35,13 @@ internal sealed partial class GameViewPlacements
     private readonly HashSet<Request> restoredFallbacks = [];
     internal string[] RestoredProfileFallbacks => current.Values.Where(restoredFallbacks.Contains).Select(r => r.Character).ToArray();
     private sealed record MaximizedFootprint(Rectangle Painted, Rectangle Client, bool CoverCaption = false);
+    // A measured fallback is stable only while this exact request stays active.
+    // A later promotion or changed slot must get a fresh bounded fitting attempt.
     private readonly Dictionary<Request, MaximizedFootprint> nativeMaxima = [];
     // A game may accept the requested size, then return to this measured native
     // maximum when its caption is cropped. Retain it beyond the initial fit.
     private readonly Dictionary<Request, Rectangle> nativeCropClients = [];
+    private bool restoringPreviousRequests;
     internal string? NativeMaximumNotice
     {
         get
@@ -85,6 +88,8 @@ internal sealed partial class GameViewPlacements
             next[i] = request;
         }
         var previous = current.Values.ToArray();
+        var previousMaxima = nativeMaxima.ToArray();
+        var previousCropClients = nativeCropClients.ToArray();
         var surfaces = screenSurfaces ?? targets;
         try
         {
@@ -94,9 +99,19 @@ internal sealed partial class GameViewPlacements
         }
         catch (Exception error)
         {
+            // A failed edit must restore the accepted native footprint too.
+            // The attempted transition can retire an old fallback before a
+            // later source fails, even if no new request was committed yet.
+            nativeMaxima.Clear();
+            foreach (var (key, value) in previousMaxima) nativeMaxima.Add(key, value);
+            nativeCropClients.Clear();
+            foreach (var (key, value) in previousCropClients) nativeCropClients.Add(key, value);
+            bool wasRestoring = restoringPreviousRequests;
+            restoringPreviousRequests = true;
             try { Reconcile(previous.Where(r => GameViewWindows.SameOwner(r.Handle, r.Pid) &&
                 !GameViewWindows.Minimized(r.Handle) && !RequiresWindowedMode(r.Handle)).ToArray(), currentSurfaces); }
             catch (Exception rollback) { throw new LayoutRollbackException(error, rollback); }
+            finally { restoringPreviousRequests = wasRestoring; }
             throw;
         }
     }
@@ -119,7 +134,7 @@ internal sealed partial class GameViewPlacements
         // worker that sends messages to our own UI thread would deadlock it.
         bool independent = overlapRendererRefreshes && requests.Length > 1 &&
             requests.All(r => r.Pid != Environment.ProcessId) && requests.Select(r => r.Pid).Distinct().Count() == requests.Length;
-        var clients = independent ? PlaceSwap(requests, surfaces) : requests.Select(r => Place(r, surfaces)).ToArray();
+        var clients = PlaceWindows(requests, surfaces, independent);
         for (int i = 0; i < requests.Length; i++)
         {
             var request = requests[i];
@@ -130,15 +145,10 @@ internal sealed partial class GameViewPlacements
         return clients;
     }
 
-    private Rectangle Place(Request request, Rectangle[] surfaces)
-    {
-        var fitted = Fit(request);
-        if (fitted.NeedsRendererRefresh)
-            RefreshNormalResolution(request.Handle, request.Pid, request.HideTitleBars ? request.Character : null);
-        return FinishPlacement(fitted, surfaces);
-    }
-
-    private Rectangle[] PlaceSwap(Request[] requests, Rectangle[] surfaces)
+    // Initial application, reapplication, swaps and rollback all use the same
+    // fit -> conditional renderer refresh -> crop/verify/commit sequence.
+    // Independent game processes may overlap only the renderer refresh work.
+    private Rectangle[] PlaceWindows(Request[] requests, Rectangle[] surfaces, bool overlapRefreshes)
     {
         var fitted = new FittedWindow[requests.Length];
         var refreshes = new List<Task>(requests.Length);
@@ -149,23 +159,29 @@ internal sealed partial class GameViewPlacements
             {
                 // A primary that can use its native maximized profile needs no
                 // normal refresh. Let its fit overlap the demoted game's refresh.
-                foreach (int i in Enumerable.Range(0, requests.Length)
-                    .OrderBy(i => requests[i].Maximized && !restoredFallbacks.Contains(requests[i])))
+                var order = Enumerable.Range(0, requests.Length);
+                if (overlapRefreshes)
+                    order = order.OrderBy(i => requests[i].Maximized && !restoredFallbacks.Contains(requests[i]));
+                foreach (int i in order)
                 {
                     var request = requests[i];
-                    fitted[i] = Fit(request, activating);
+                    fitted[i] = Fit(request, overlapRefreshes ? activating : null);
                     if (fitted[i].NeedsRendererRefresh)
                     {
-                        // Only the native renderer cycle is independent. The
-                        // coordinator owns all journal, region and layout state.
-                        activating.Add(request.Handle);
-                        refreshes.Add(Task.Run(() =>
+                        void Refresh()
                         {
                             request.VerifySession();
                             if (RequiresWindowedMode(request.Handle))
                                 throw new GameViewWindowedModeException([request.Character]);
                             RefreshNormalRenderer(request.Handle, request.Pid, request.HideTitleBars ? request.Character : null);
-                        }));
+                        }
+                        if (overlapRefreshes)
+                        {
+                            // The coordinator retains all journal/region state.
+                            activating.Add(request.Handle);
+                            refreshes.Add(Task.Run(Refresh));
+                        }
+                        else PreserveForeground(h => h == request.Handle, Refresh);
                     }
                 }
             }
@@ -190,14 +206,17 @@ internal sealed partial class GameViewPlacements
         request.VerifySession();
         // The game can change its native mode after preflight while an earlier source is moving.
         if (RequiresWindowedMode(window)) throw new GameViewWindowedModeException([character]);
+        if (!restoringPreviousRequests && (!current.TryGetValue(window, out var active) || active != request))
+        {
+            foreach (var key in nativeMaxima.Keys.Where(r => r.Handle == window).ToArray()) nativeMaxima.Remove(key);
+            foreach (var key in nativeCropClients.Keys.Where(r => r.Handle == window).ToArray()) nativeCropClients.Remove(key);
+        }
         int index = entries.FindIndex(request.Owns);
         var entry = index >= 0 ? entries[index] : Capture(window, pid, character, target);
         if (!nativeMaxima.TryGetValue(request, out var previousMaximum) || !previousMaximum.CoverCaption)
             ReleaseCaptionCover(window);
-        bool interruptedFit = index >= 0 && entry.Positioning;
         if (index < 0) { index = entries.Count; entries.Add(entry); }
         var prior = ClientBounds(window, pid);
-        var saved = ReadPlacement(window);
         if (entry.SlotClip is { } clip && clip.ClientOnly != hideTitleBars)
         {
             // The previous cutout can still look exactly like the target while
@@ -219,7 +238,7 @@ internal sealed partial class GameViewPlacements
             normalInsets[(window, Screen.FromHandle(window).DeviceName, hideTitleBars)] =
                 new Padding(visible.Left - frame.Left, visible.Top - frame.Top, frame.Right - visible.Right, frame.Bottom - visible.Bottom);
         }
-        if (!Fits() || (saved.Show == 3) != wantMaximized)
+        if (!Fits() || IsZoomed(window) != wantMaximized)
         {
             entries[index] = entry with { Positioning = true };
             Save();
@@ -236,13 +255,15 @@ internal sealed partial class GameViewPlacements
                     PositionOuter(window, character, frame with { Width = frame.Width - 1 });
             }
             var offset = WorkOffset(window, destination);
-            bool demotingProfile = saved.Show == 3 &&
-                (interruptedFit || (current.TryGetValue(window, out var active) && active.Maximized));
+            // A freshly applied layout can capture a window the user maximized
+            // after the previous layout ended. It needs the same real restore
+            // handler as a managed master demotion, including a renderer refresh
+            // if restored frame insets require a different final client size.
             Size? restoredRenderSize = null;
             void FitNormal(bool exactSize)
             {
                 var savedPlacement = ReadPlacement(window);
-                if (savedPlacement.Show == 3 && demotingProfile && !wantMaximized && restoredRenderSize is null)
+                if (savedPlacement.Show == 3)
                 {
                     var restoreFrame = normalInsets.TryGetValue((window, destination.DeviceName, hideTitleBars), out var insets)
                         ? Rectangle.FromLTRB(target.Left - insets.Left, target.Top - insets.Top,
@@ -308,7 +329,7 @@ internal sealed partial class GameViewPlacements
                 }
             }
             var finalSize = ClientBounds(window, pid).Size;
-            refresh = !wantMaximized && (saved.Show != 3 || demotingProfile) && finalSize != restoredRenderSize && finalSize != prior.Size &&
+            refresh = !wantMaximized && finalSize != (restoredRenderSize ?? prior.Size) &&
                 (ReadStyle(window, styleIndex) & caption) == caption;
         }
         if (!wantMaximized && entries[index].SlotClip is null) RememberNormalInsets();

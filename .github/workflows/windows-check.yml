@@ -34,6 +34,29 @@ jobs:
         run: dotnet artifacts/checks/app/TeamBar.dll --spell-installation-test artifacts/checks/spell-installations.json
       - name: Check layout geometry and migration
         run: dotnet artifacts/checks/app/TeamBar.dll --game-view-layout-test artifacts/checks/layout.json
+      - name: Check saved EQ UI profiles and verified command loading
+        run: |
+          dotnet artifacts/checks/app/TeamBar.dll --eq-ui-parser-test artifacts/checks/ui-parser.json
+          dotnet artifacts/checks/app/TeamBar.dll --eq-ui-store-test artifacts/checks/ui-store.json
+          dotnet artifacts/checks/app/TeamBar.dll --eq-ui-binding-test artifacts/checks/ui-binding.json
+          dotnet artifacts/checks/app/TeamBar.dll --eq-ui-coordinator-test artifacts/checks/ui-coordinator.json
+          dotnet artifacts/checks/app/TeamBar.dll --eq-ui-command-test artifacts/checks/ui-command.json
+          dotnet artifacts/checks/app/TeamBar.dll --eq-ui-profile-ui-test artifacts/checks/ui-preview.json
+          dotnet artifacts/checks/app/TeamBar.dll --eq-ui-layout-loading-test artifacts/checks/ui-loading.json
+      - name: Check bounded startup redraw scheduling
+        run: dotnet artifacts/checks/app/TeamBar.dll --game-view-redraw-schedule-test artifacts/checks/redraw-schedule.json
+      - name: Check partial black picture diagnostics
+        run: dotnet artifacts/checks/app/TeamBar.dll --game-view-picture-probe-test artifacts/checks/picture-probe.json
+      - name: Check conditional placement and manual maximize recovery
+        run: |
+          dotnet artifacts/checks/app/TeamBar.dll --game-view-conditional-placement-test artifacts/checks/conditional-placement.json
+          dotnet artifacts/checks/app/TeamBar.dll --game-view-conditional-transitions-test artifacts/checks/conditional-transitions.json
+          dotnet artifacts/checks/app/TeamBar.dll --game-view-initial-restore-test artifacts/checks/initial-restore.json
+          dotnet artifacts/checks/app/TeamBar.dll --game-view-native-redraw-policy-test artifacts/checks/native-redraw-policy.json
+          dotnet artifacts/checks/app/TeamBar.dll --game-view-cropped-caption-test artifacts/checks/cropped-caption.json
+          dotnet artifacts/checks/app/TeamBar.dll --game-view-native-options-test artifacts/checks/native-options.json
+          dotnet artifacts/checks/app/TeamBar.dll --game-view-settings-apply-test artifacts/checks/settings-apply.json
+          dotnet artifacts/checks/app/TeamBar.dll --game-view-native-frame-regions-test artifacts/checks/native-frame-regions.json
       - name: Check hidden-title maximized window recovery
         env:
           TEAMBAR_GAME_VIEW_FIXTURE_CASE: maximized-crop

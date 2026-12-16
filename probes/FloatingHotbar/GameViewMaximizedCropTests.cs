@@ -72,10 +72,20 @@ internal static partial class GameViewRuntimeTests
                 second.Open();
                 third.Open();
                 var original = GameViewPlacements.Bounds(game);
+                var originalClient = GameViewPlacements.ClientBounds(game, Environment.ProcessId);
                 var originalStyles = GetWindowLongPtrW(game, -16);
+                var originalExtendedStyles = GetWindowLongPtrW(game, -20);
                 var originalShape = WindowShape(game);
+                bool originalRendering = ThemedFrame(game);
+                int? originalPolicy = CropFixtureFramePolicy(game);
+                string State() => $"frame={GameViewPlacements.Bounds(game)}, client={GameViewPlacements.ClientBounds(game, Environment.ProcessId)}, " +
+                    $"visible={VisibleFrame(game)}, region={WindowShape(game)}, maximized={IsZoomed(game)}, themed={ThemedFrame(game)}, " +
+                    $"policy={CropFixtureFramePolicy(game)?.ToString() ?? "unreadable"}, " +
+                    $"style=0x{GetWindowLongPtrW(game, -16):X}, extendedStyle=0x{GetWindowLongPtrW(game, -20):X}";
+                string originalState = State();
                 var placements = new GameViewPlacements(false);
                 MaximizedCropTrace? trace = null;
+                Exception? operationFailure = null;
                 try
                 {
                     trace = new(masterSlot, retainRegion);
@@ -128,15 +138,55 @@ internal static partial class GameViewRuntimeTests
                     check(placements.CaptionCoverForTest(game) == 0 && !IsWindow(cover) && IsZoomed(game),
                         "Showing title bars removes the temporary cover while keeping the maximized HUD.");
                 }
+                catch (Exception error) { operationFailure = error; throw; }
                 finally
                 {
                     if (trace is not null) trace.Armed = false;
                     try
                     {
+                        string beforeRestore = State();
                         placements.Restore();
+                        var restoredShape = WindowShape(game);
+                        bool defaultShape = restoredShape == originalShape || originalShape.Kind == 0 &&
+                            restoredShape == (2, new Rectangle(Point.Empty, original.Size));
                         check(!IsZoomed(game) && GameViewPlacements.Bounds(game) == original &&
-                            GetWindowLongPtrW(game, -16) == originalStyles && WindowShape(game) == originalShape,
-                            "Ending the three-seat fixture restores the original native bounds, style, mode and window shape.");
+                            GameViewPlacements.ClientBounds(game, Environment.ProcessId) == originalClient &&
+                            GetWindowLongPtrW(game, -16) == originalStyles &&
+                            GetWindowLongPtrW(game, -20) == originalExtendedStyles && defaultShape &&
+                            ThemedFrame(game) == originalRendering && CropFixtureFramePolicy(game) == originalPolicy,
+                            "Ending the three-seat fixture restores its original native geometry, styles, mode and DWM policy with a default frame shape. " +
+                            $"RetainedRegion={retainRegion}, unexpectedOffset={unexpectedOffset}, " +
+                            $"original: {originalState}; before End: {beforeRestore}; after End: {State()}; " +
+                            $"earlier failure: {operationFailure?.ToString() ?? "none"}.");
+                        // A full-frame rectangle is equivalent to an unset native
+                        // theme region only if Windows keeps generating it when
+                        // the user resizes. A stale fixed crop must fail here.
+                        // Do not clear a region or change DWM policy in this probe.
+                        var enlarged = original with { Width = original.Width + 67, Height = original.Height + 43 };
+                        string beforeGrowth = State();
+                        try
+                        {
+                            check(Native.SetWindowPos(game, 0, enlarged.X, enlarged.Y, enlarged.Width, enlarged.Height, 0x0014),
+                                "The owned post-layout fixture accepts an ordinary manual resize.");
+                            GameViewWindows.FlushComposition();
+                            var grownShape = WindowShape(game);
+                            var grownClient = GameViewPlacements.ClientBounds(game, Environment.ProcessId);
+                            check(!IsZoomed(game) && GameViewPlacements.Bounds(game) == enlarged &&
+                                grownClient.Size == new Size(originalClient.Width + 67, originalClient.Height + 43) &&
+                                (grownShape.Kind == 0 || grownShape == (2, new Rectangle(Point.Empty, enlarged.Size))) &&
+                                VisibleFrame(game).Contains(grownClient) && ThemedFrame(game) == originalRendering &&
+                                CropFixtureFramePolicy(game) == originalPolicy,
+                                "After End, an ordinary larger native resize regenerates the frame region and leaves the complete larger client visible. " +
+                                $"Before growth: {beforeGrowth}; after growth: {State()}.");
+                        }
+                        finally
+                        {
+                            Native.SetWindowPos(game, 0, original.X, original.Y, original.Width, original.Height, 0x0014);
+                            GameViewWindows.FlushComposition();
+                        }
+                        check(GameViewPlacements.Bounds(game) == original &&
+                            GameViewPlacements.ClientBounds(game, Environment.ProcessId) == originalClient,
+                            "The post-layout resize probe returns its owned fixture to the original native size.");
                     }
                     finally
                     {
