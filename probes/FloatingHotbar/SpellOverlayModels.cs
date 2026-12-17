@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 namespace TeamBar;
 
-internal enum OverlayButtonView { Compact, SpellList }
+internal enum OverlayButtonView { Compact, SpellList, IconOnly }
 
 internal enum SpellTargetKind { Npc, Player, Either }
 internal enum SpellCasterKind { Mine, Anyone }

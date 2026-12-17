@@ -101,7 +101,7 @@ internal sealed partial class SpellOverlayWindow : W.Window
         RenderDockGroups(definition);
         ObserveLockState(); UpdateInputMode(); layoutLock?.SetDefinition(definition, layoutError);
         var allRows = state.Rows.SelectMany(row => new[] { (Row: row, Child: false) }
-            .Concat((row.Rule.View == OverlayButtonView.Compact ? [] : row.Children ?? []).Select(child => (Row: child, Child: true)))).ToArray();
+            .Concat((row.Rule.View is OverlayButtonView.Compact or OverlayButtonView.IconOnly ? [] : row.Children ?? []).Select(child => (Row: child, Child: true)))).ToArray();
         foreach (var (row, _) in allRows)
             if (row.Rule.Alternatives is not { Length: > 0 } && row.IconId is { } id) seenIcons[row.Rule.SpellId] = id;
         int? IconFor(WatchedSpellRow row) => row.IconId ?? (row.Rule.Alternatives is { Length: > 0 } ? row.Rule.IconId
@@ -127,6 +127,8 @@ internal sealed partial class SpellOverlayWindow : W.Window
             for (int i = 0; i < 3; i++) packed.ColumnDefinitions.Add(new());
             if (allRows.Length > 0) body.Children.Add(packed);
             int packedRow = 0, packedColumn = 0;
+            // Consecutive icon-only spells share one wrapping row, as many as the column width allows.
+            C.WrapPanel? iconRun = null;
             foreach (var (row, child) in allRows)
             {
                 var grid = new C.Grid { Margin = new(0, 3, 0, 3) };
@@ -160,17 +162,43 @@ internal sealed partial class SpellOverlayWindow : W.Window
                 rowBorder.MouseEnter += (_, _) => { if (ClickSurface && parent.ClickKey is not null) rowBorder.BorderBrush = Brush(theme.Accent); };
                 rowBorder.MouseLeave += (_, _) => rowBorder.BorderBrush = IsRepeatingSpell(parent) ? Brush(theme.Accent) : normalBorder;
                 bool compact = !child && parent.View == OverlayButtonView.Compact;
+                bool iconOnly = !child && parent.View == OverlayButtonView.IconOnly;
+                if (!iconOnly && iconRun is not null) { iconRun = null; packedRow++; }
                 if (compact)
                 {
                     grid.ColumnDefinitions.Clear(); grid.ColumnDefinitions.Add(new() { Width = new(30) }); grid.ColumnDefinitions.Add(new());
                     C.Grid.SetColumn(time, 1); labels.Visibility = W.Visibility.Collapsed; time.FontSize = 10;
                     rowBorder.Margin = new(0, 0, 4, 5);
                 }
+                else if (iconOnly)
+                {
+                    // Only the icon remains; the frame color carries the status.
+                    grid.ColumnDefinitions.Clear(); grid.Margin = new(0);
+                    labels.Visibility = W.Visibility.Collapsed; time.Visibility = W.Visibility.Collapsed;
+                    if (IsApplied(row)) { rowBorder.Background = Brush(AppliedBackground); rowBorder.BorderBrush = Brush(AppliedBorder); }
+                    rowBorder.BorderThickness = new(2); rowBorder.Padding = new(3); rowBorder.Margin = new(0, 0, 4, 5);
+                    normalBorder = rowBorder.BorderBrush; normalSpellRepeatBorders[rowBorder] = normalBorder;
+                }
                 else if (packedColumn > 0) { packedRow++; packedColumn = 0; }
-                while (packed.RowDefinitions.Count <= packedRow) packed.RowDefinitions.Add(new() { Height = W.GridLength.Auto });
-                C.Grid.SetRow(rowBorder, packedRow); C.Grid.SetColumn(rowBorder, packedColumn); C.Grid.SetColumnSpan(rowBorder, compact ? 1 : 3);
-                packed.Children.Add(rowBorder);
-                if (!compact || ++packedColumn == 3) { packedRow++; packedColumn = 0; }
+                if (iconOnly)
+                {
+                    if (iconRun is null)
+                    {
+                        if (packedColumn > 0) { packedRow++; packedColumn = 0; }
+                        iconRun = new C.WrapPanel();
+                        while (packed.RowDefinitions.Count <= packedRow) packed.RowDefinitions.Add(new() { Height = W.GridLength.Auto });
+                        C.Grid.SetRow(iconRun, packedRow); C.Grid.SetColumnSpan(iconRun, 3);
+                        packed.Children.Add(iconRun);
+                    }
+                    iconRun.Children.Add(rowBorder);
+                }
+                else
+                {
+                    while (packed.RowDefinitions.Count <= packedRow) packed.RowDefinitions.Add(new() { Height = W.GridLength.Auto });
+                    C.Grid.SetRow(rowBorder, packedRow); C.Grid.SetColumn(rowBorder, packedColumn); C.Grid.SetColumnSpan(rowBorder, compact ? 1 : 3);
+                    packed.Children.Add(rowBorder);
+                    if (!compact || ++packedColumn == 3) { packedRow++; packedColumn = 0; }
+                }
                 if (editingButtons && !child)
                 {
                     rowBorder.Cursor = System.Windows.Input.Cursors.Hand;
@@ -198,7 +226,7 @@ internal sealed partial class SpellOverlayWindow : W.Window
                 ? string.IsNullOrWhiteSpace(row.CasterName) ? "Caster unknown" : "Cast by " + row.CasterName : "";
             string detail = string.Join(" · ", new[] { child ? null : row.Rule.ClickKey, caster }.Where(s => !string.IsNullOrEmpty(s)));
             var parent = definition.Spells[row.Priority - 1];
-            bool compact = !child && parent.View == OverlayButtonView.Compact;
+            bool compact = !child && parent.View is OverlayButtonView.Compact or OverlayButtonView.IconOnly;
             SetDetail(controls.Present, compact ? "" : present); SetDetail(controls.Detail, compact ? "" : detail);
             string description = SpellHoverText(parent, row.Name);
             controls.Border.ToolTip = description;
@@ -223,6 +251,10 @@ internal sealed partial class SpellOverlayWindow : W.Window
             if (!followsFrame) { Width = naturalSize.Width * definition.Scale; Height = naturalSize.Height * definition.Scale; }
         }
     }
+    private const string AppliedBackground = "#1E4A2E", AppliedBorder = "#4FB36D";
+    // Green only when every part of the watched spell is on the target; other states keep the neutral or missing look.
+    private static bool IsApplied(WatchedSpellRow row) =>
+        row.Children is { Length: > 0 } children ? children.All(c => c.State == "Active") : row.State == "Active";
     private static string SpellHoverText(SpellWatch spell, string? name = null) => (name ?? spell.DisplayName)
         + (spell.ClickKey is { } key ? "  [" + key.Replace("+", " + ", StringComparison.Ordinal) + "]" : "");
     internal void Place(SpellOverlayDefinition definition, GameFrame? frame)
