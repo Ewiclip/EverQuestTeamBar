@@ -80,6 +80,7 @@ public partial class SpellOverlayManagerWindow
             Spells = definition.Spells.Select((s, i) => s with { ClickKey = i == 0 ? "5" : null, PersonaClasses = null }).ToArray() };
         var otherPersona = definition with { Id = "berserker-restart", Name = "Berserker Bar", PersonaClass = "Berserker" };
         var activeCapture = capture;
+        var fixtureNames = SpellOverlayTests.InstalledNames();
         var requests = new List<SpellClickRequest>();
         var registrations = new Dictionary<long, string>();
         SpellOverlayStore.Save(profile, new(2, [definition, otherPersona]), null);
@@ -98,6 +99,7 @@ public partial class SpellOverlayManagerWindow
             var client = new DetectedClient(123, 456, 789, 0, new(capture.CharacterName, 10, 130));
             next.DiscoverCharacters = () => new([client], []);
             next.CaptureTarget = (_, _) => activeCapture;
+            next.ReadSpellNames = _ => fixtureNames;
             next.ReadClientFrame = _ => new("restart-fixture", "Fixture", System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea);
             next.RequestSpellInput = request =>
             {
@@ -196,8 +198,51 @@ public partial class SpellOverlayManagerWindow
                     System.Windows.Controls.Grid.GetColumn(middle) == 1 && System.Windows.Controls.Grid.GetRow(lower) == 2 &&
                     System.Windows.Controls.Grid.GetRow(middle) == 1,
                     "The restarted overlay displays the middle and lower buttons in their saved rows with the top cell vacant.");
-                second.Hide_Click(second, new());
-                check(second.floating.Count == 0 && !store.Load().SpellOverlaysLoaded, "explicit Hide stops overlays and disables automatic restoration");
+                await TeamBarApplication.TestOverlayForeground(async foreground =>
+                {
+                    var settingsWindow = new System.Windows.Interop.WindowInteropHelper(second).EnsureHandle();
+                    bool IsPinned(W.Window window) =>
+                        GameViewStacking.IsTopmost(new System.Windows.Interop.WindowInteropHelper(window).Handle);
+                    foreground(settingsWindow);
+                    check(reopened.IsVisible && IsPinned(reopened), "Spell overlays are pinned while Team Bar is active.");
+                    foreground(0);
+                    check(reopened.IsVisible && !IsPinned(reopened) && reopened.LayoutLock is { IsVisible: true } corner && !IsPinned(corner) &&
+                        second.pollTimer.IsEnabled && store.Load().SpellOverlaysLoaded,
+                        "Losing focus unpins the visible overlay and lock without stopping polls.");
+                    using var cover = new System.Windows.Forms.Form { ShowInTaskbar = false };
+                    cover.Show();
+                    var bounds = reopened.ColumnBounds;
+                    check(Native.SetWindowPos(cover.Handle, 0, bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0x10),
+                        "An ordinary fixture window can be placed over the unpinned overlay.");
+                    var frameReader = second.ReadClientFrame;
+                    second.ReadClientFrame = client => frameReader(client) is { } frame
+                        ? frame with { Area = new(frame.Area.X + 40, frame.Area.Y, frame.Area.Width, frame.Area.Height) } : null;
+                    activeCapture = capture with { Buffs = capture.Buffs! with
+                        { Effects = capture.Buffs.Effects.Select(e => e with { RemainingMilliseconds = 55000 }).ToArray() } };
+                    for (int i = 0; i < 100 && second.polling; i++) await Task.Delay(20);
+                    check(!second.polling, "The hidden overlay completes its active read.");
+                    await second.Poll();
+                    nint window = new System.Windows.Interop.WindowInteropHelper(reopened).Handle;
+                    bool covered = false;
+                    for (nint above = window; (above = OverlayFixtureGetWindow(above, 3)) != 0;)
+                        if (above == cover.Handle) { covered = true; break; }
+                    check(reopened.IsVisible && !IsPinned(reopened) && !IsPinned(reopened.LayoutLock!) && covered &&
+                        reopened.ColumnBounds != bounds,
+                        "An ordinary window stays above the unpinned overlay even when polling moves the overlay.");
+                    check(OverlayTestControls(reopened).OfType<System.Windows.Controls.TextBlock>().Any(t => t.Text == "0:55"),
+                        "The unpinned overlay displays the updated spell timer.");
+                    second.ReadClientFrame = frameReader;
+                    await second.Poll();
+                    var beforeRepin = reopened.ColumnBounds;
+                    foreground(settingsWindow);
+                    check(reopened.IsVisible && IsPinned(reopened) && IsPinned(reopened.LayoutLock!) && reopened.ColumnBounds == beforeRepin,
+                        "Returning repins the same overlay and its lock in place.");
+                    second.Hide_Click(second, new());
+                    foreground(0);
+                    foreground(settingsWindow);
+                    check(second.floating.Count == 0 && !store.Load().SpellOverlaysLoaded,
+                        "Returning to Team Bar does not reopen manually hidden bars.");
+                });
                 second.ApplySaved();
                 check(store.Load().SpellOverlaysLoaded, "showing saved overlays re-enables automatic restoration");
                 await second.ExitOverlays();
@@ -207,4 +252,7 @@ public partial class SpellOverlayManagerWindow
         }
         finally { if (!first.closed) await first.ExitOverlays(); }
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindow")]
+    private static extern nint OverlayFixtureGetWindow(nint window, uint command);
 }

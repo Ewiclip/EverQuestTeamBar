@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using W = System.Windows;
 using M = System.Windows.Media;
 
@@ -26,12 +27,43 @@ internal static class UserSettingsTests
         Check(!File.ReadAllText(path).Contains("stopLoopsOnEscape", StringComparison.OrdinalIgnoreCase)
             && !File.ReadAllText(path).Contains("pauseLoopsOnEscape", StringComparison.OrdinalIgnoreCase),
             "Saving appearance retained an obsolete loop preference.");
-        Check(!store.Load().SpellOverlaysLoaded, "Older settings should not start overlays until they have been opened.");
+        Check(!store.Load().SpellOverlaysLoaded && !store.Load().UnpinOverlaysWhenInactive, "Older settings preserve the existing overlay visibility behavior.");
+        var oldOverlayPreferences = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        oldOverlayPreferences.Remove("unpinOverlaysWhenInactive");
+        oldOverlayPreferences["hideOverlaysWhenInactive"] = true;
+        File.WriteAllText(path, oldOverlayPreferences.ToJsonString());
+        Check(store.Load().UnpinOverlaysWhenInactive, "The earlier beta preference enables focus-based pinning after upgrade.");
         store.SaveSpellOverlaysLoaded(true);
+        store.SaveUnpinOverlaysWhenInactive(true);
         var reopened = new LocalUserSettingsStore(path);
         Check(reopened.Load().SpellOverlaysLoaded, "Loaded spell overlays must survive a new settings store.");
         store.Save(new() { Theme = AppearanceTheme.Light });
-        Check(reopened.Load().SpellOverlaysLoaded, "Saving an older settings draft must preserve overlay startup state.");
+        Check(reopened.Load().SpellOverlaysLoaded && reopened.Load().UnpinOverlaysWhenInactive,
+            "Saving an older settings draft must preserve overlay startup and automatic visibility preferences.");
+        string shortcutProfile = Path.Combine(Path.GetDirectoryName(path)!, "team.json");
+        string prefix = KeyboardShortcuts.ProfilePrefix(shortcutProfile);
+        var shortcutChoices = KeyboardShortcuts.Choices(shortcutProfile, new(1, [], [], [new("test", "Fixture button", [])]), []);
+        var action = shortcutChoices.Single(c => c.IsButton && c.Label.StartsWith("Run ", StringComparison.Ordinal));
+        var keys = store.UpdateKeyboardBindings(existing => KeyboardShortcuts.Change(existing, prefix,
+            new(KeyboardShortcuts.Master, "shift + ctrl + F9"), shortcutChoices));
+        Check(keys.Single().Chord == "Ctrl+Shift+F9", "The shortcut store normalizes multi-modifier chords.");
+        try
+        {
+            store.UpdateKeyboardBindings(existing => KeyboardShortcuts.Change(existing, prefix,
+                new(action.Id, "Ctrl+Shift+F9"), shortcutChoices));
+            throw new InvalidOperationException("A duplicate shortcut was accepted.");
+        }
+        catch (InvalidDataException error)
+        {
+            Check(error.Message.Contains("Fixture button") && error.Message.Contains("Toggle keyboard shortcuts"),
+                "Conflicts identify both shortcut actions.");
+        }
+        store.UpdateKeyboardBindings(existing => KeyboardShortcuts.Change(existing, prefix,
+            new(action.Id, "Ctrl+F9", true), shortcutChoices));
+        Check(reopened.Load().KeyboardBindings is [_, { Chord: "Ctrl+F9", PassThrough: true }],
+            "A different exact modifier combination may be assigned and survives reopening settings.");
+        store.UpdateKeyboardBindings(existing => KeyboardShortcuts.Change(existing, prefix, new(action.Id, ""), shortcutChoices));
+        Check(reopened.Load().KeyboardBindings is [{ Action: KeyboardShortcuts.Master }], "Clearing a shortcut only clears its own action.");
         reopened.SaveSpellOverlaysLoaded(false);
         Check(!store.Load().SpellOverlaysLoaded && store.Load().Theme == AppearanceTheme.Light
             && store.Load().Extra!["futurePreference"].GetProperty("keep").GetBoolean(),
@@ -106,6 +138,8 @@ internal static class UserSettingsTests
         public UserSettings Load() => settings;
         public void Save(UserSettings value) => throw new IOException("Simulated settings write failure.");
         public void SaveSpellOverlaysLoaded(bool loaded) => throw new IOException("Simulated settings write failure.");
+        public void SaveUnpinOverlaysWhenInactive(bool enabled) => throw new IOException("Simulated settings write failure.");
+        public ShortcutBinding[] UpdateKeyboardBindings(Func<ShortcutBinding[], ShortcutBinding[]> update) => throw new IOException("Simulated settings write failure.");
         public void SaveScreenDetection(bool enabled) => throw new IOException("Simulated settings write failure.");
         public void SaveSpellBarData(bool enabled) => throw new IOException("Simulated settings write failure.");
         public void SaveDataCollection(bool enabled) => throw new IOException("Simulated settings write failure.");

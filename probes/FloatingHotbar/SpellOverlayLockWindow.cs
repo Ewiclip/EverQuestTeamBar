@@ -30,7 +30,7 @@ internal sealed class SpellOverlayLockWindow : W.Window
     internal int ButtonCount => controls.Columns;
     internal SpellOverlayLockWindow(SpellOverlayWindow display, FloatingTheme theme, Action? openSettings = null, bool showSettings = false, Action? addBar = null)
     {
-        Title = "Team Bar · Overlay lock"; ShowActivated = false; ShowInTaskbar = false; Topmost = true;
+        Title = "Team Bar · Overlay lock"; ShowActivated = false; ShowInTaskbar = false; Topmost = TeamBarApplication.OverlayTopmost;
         WindowStyle = W.WindowStyle.None; ResizeMode = W.ResizeMode.NoResize; AllowsTransparency = true;
         Background = M.Brushes.Transparent; UseLayoutRounding = true; SnapsToDevicePixels = true;
         M.SolidColorBrush Brush(string value) => new((M.Color)M.ColorConverter.ConvertFromString(value));

@@ -19,7 +19,7 @@ internal sealed class SpellContainerSlotWindow : W.Window
     private readonly C.Grid surface=new();
     internal SpellContainerSlotWindow(FloatingTheme theme, string location, Action<SpellContainerSlotWindow> choose)
     {
-        Title="Team Bar · Add spell bar"; ShowActivated=false;ShowInTaskbar=false;Topmost=true;
+        Title="Team Bar · Add spell bar"; ShowActivated=false;ShowInTaskbar=false;Topmost=TeamBarApplication.OverlayTopmost;
         WindowStyle=W.WindowStyle.None;AllowsTransparency=true;ResizeMode=W.ResizeMode.NoResize;
         Background=M.Brushes.Transparent;FontFamily=new("Segoe UI");UseLayoutRounding=true;
         M.Brush Brush(string color)=>new M.SolidColorBrush((M.Color)M.ColorConverter.ConvertFromString(color));
@@ -60,7 +60,11 @@ internal sealed class SpellContainerSlotWindow : W.Window
     {
         Bounds=bounds;Width=bounds.Width;Height=bounds.Height;
         surface.Width=StripWidth;surface.Height=Math.Max(1,bounds.Height*StripWidth/Math.Max(1,bounds.Width));
-        if(!IsVisible) Show();
+        if(!IsVisible)
+        {
+            Show();
+            if (!TeamBarApplication.OverlayTopmost) GameViewStacking.SetOverlayBand(this, false);
+        }
         // Placement must not raise this helper above an already open editor.
         SetWindowPos(new WindowInteropHelper(this).Handle,0,bounds.X,bounds.Y,bounds.Width,bounds.Height,0x14);
         if(Picker is { IsVisible:true }) PositionPicker();

@@ -146,6 +146,14 @@ internal static partial class AppInputSessionTests
                 Check((await SpellStatus()).Session == firstSpellSession,
                     "Clearing hotkeys preserves the spell endpoint session.");
                 await Responsive("cleared host");
+                var followTap = new RoutedTap(client.ProcessId, "fixture-cleric", "Fixture", "F2", InputKeys.Scan("F2"));
+                Check(await first.SendFollowStep([followTap], () => true).WaitAsync(TimeSpan.FromSeconds(4)),
+                    "The hidden spell-only sender acknowledges a group targeting key through the fixture controller.");
+                Check(await first.SendFollowStep([followTap with { Key = "Ctrl+Shift+T", Scan = InputKeys.Scan("T"), Modifiers = 3 }],
+                    () => true).WaitAsync(TimeSpan.FromSeconds(4)),
+                    "The same sender accepts the generic Follow chord after target selection.");
+                Check(!await first.SendFollowStep([followTap], () => false),
+                    "A stale Follow step is rejected before delivery.");
 
                 AppInputSession.Stop();
                 Check(AppInputSession.Current is null, "Stop removes the active runtime reference.");
@@ -194,6 +202,7 @@ internal static partial class AppInputSessionTests
                 AppInputSession.RevokeGameData(MemoryFeature.ScreenDetection);
                 Check(manualSession.Ready && ReferenceEquals(AppInputSession.Current, manualSession), "Revoking game-data access preserves a manually assigned input host.");
                 manualWorkspace!.SendManualFixtureTap(Check);
+                manualWorkspace.TestSavedKeyboardShortcut(Check);
                 foreach (string log in new[] { firstLog, secondLog })
                     foreach (string line in File.ReadLines(log))
                     {
@@ -201,7 +210,7 @@ internal static partial class AppInputSessionTests
                         Check(entry.RootElement.GetProperty("kind").GetString() is not ("tap_requested" or "spell_click_requested"),
                             "Runtime lifecycle fixture dispatches no gameplay requests.");
                     }
-                TeamBarApplication.TestSettingsLifetime(app, profile, controller, manual, preferences, manualSession, Check);
+                TeamBarApplication.TestSettingsLifetime(app, profile, controller, manual, preferences, manualSession, manualWorkspace, Check);
             }
             catch (Exception error) { failure = error; }
             finally
@@ -232,5 +241,50 @@ internal sealed partial class FloatingWorkspace
         SendTap(surfaces.First(), 0); EditionWait(() => !busy);
         check(sequence == before + 1 && !Failed && !identityUnavailable,
             "An explicit manual button click for the custom-folder client completes through the fake controller with memory reading disabled.");
+    }
+
+    internal void TestSavedKeyboardShortcut(Action<bool, string> check)
+    {
+        long before = sequence;
+        var button = appliedButtons.Single();
+        string key = RepeatActionKeys.Saved(button.Value.Id);
+        check(RunButtonShortcut("run:" + key) == "Requested saved button.", "A saved-button shortcut starts the standard sender sequence.");
+        EditionWait(() => !busy);
+        check(sequence == before + 1 && repeatingActionKey is null, "The run shortcut delivers one configured action without repeating.");
+        RunButtonShortcut("repeat:" + key);
+        EditionWait(() => !tapInFlight);
+        check(repeatingActionKey == key && sequence == before + 2, "The repeat shortcut uses the saved button's usual repeat state.");
+        RunButtonShortcut("repeat:" + key);
+        EditionWait(() => !busy);
+        check(repeatingActionKey is null && sequence == before + 2, "Pressing the repeat shortcut again stops it without another tap.");
+    }
+
+    internal void TestOverlayPinningDuringRepeat(Action<bool> setForeground, Action<bool, string> check)
+    {
+        long now = Environment.TickCount64;
+        var originalClock = TapClock;
+        TapClock = () => now;
+        try
+        {
+            var surface = surfaces.First();
+            SendTap(surface, 0, repeat: true);
+            EditionWait(() => !tapInFlight);
+            check(Visible && GameViewStacking.IsTopmost(Handle) && repeatingActionKey is not null,
+                "Floating buttons stay on top while Team Bar is active.");
+            long lastTap = sequence;
+            setForeground(false);
+            check(Visible && Ready && !GameViewStacking.IsTopmost(Handle) && repeatingActionKey is not null,
+                "Focus loss unpins floating controls without hiding them or interrupting repeat.");
+            now += 10000;
+            CheckDelivery();
+            EditionWait(() => !tapInFlight);
+            check(sequence == lastTap + 1, "The existing repeat interval still delivers while the overlay is unpinned.");
+            setForeground(true);
+            check(TeamBarApplication.OverlayTopmost && GameViewStacking.IsTopmost(Handle),
+                "Returning to Team Bar puts the floating controls back in the native topmost band.");
+            check(Visible && Ready && repeatingActionKey is not null, "Repinning preserves the running repeat and sender connection.");
+            StopRepeating(repeatingActionKey!);
+        }
+        finally { TapClock = originalClock; }
     }
 }

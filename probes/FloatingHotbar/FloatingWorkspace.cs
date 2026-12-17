@@ -77,7 +77,7 @@ internal sealed partial class FloatingWorkspace : Form
         Write("input_identities_bound", new { clients = current });
         Text = "Team Bar · Floating buttons"; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false;
         Icon = AppBranding.ApplicationIcon;
-        AutoScaleMode = AutoScaleMode.None; StartPosition = FormStartPosition.Manual; TopMost = true; DoubleBuffered = true;
+        AutoScaleMode = AutoScaleMode.None; StartPosition = FormStartPosition.Manual; TopMost = TeamBarApplication.OverlayTopmost; DoubleBuffered = true;
         Disposed += (_, _) => { tooltipTimer.Dispose(); actionTooltip.Dispose(); };
         tooltipTimer.Tick += (_, _) =>
         {
@@ -119,6 +119,27 @@ internal sealed partial class FloatingWorkspace : Form
         return result;
     }
     protected override bool ShowWithoutActivation => true;
+    private bool surfacesReady;
+    private void UpdateSurfaceVisibility()
+    {
+        if (connected && surfacesReady && surfaces.Count > 0)
+        {
+            if (!Visible)
+            {
+                Show();
+                if (!TeamBarApplication.OverlayTopmost) SetOverlayTopmost(false);
+            }
+        }
+        else if (Visible) Hide();
+    }
+
+    internal void SetOverlayTopmost(bool pinned)
+    {
+        TopMost = pinned;
+        if (Visible && (!pinned || !GameViewStacking.IsTopmost(Handle)))
+            GameViewStacking.SetBand(Handle, pinned);
+    }
+
     protected override CreateParams CreateParams
     { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80; p.ExStyle &= ~0x40000; return p; } }
     internal void Start()
@@ -146,7 +167,9 @@ internal sealed partial class FloatingWorkspace : Form
                     !data.TryGetProperty("paused", out var pausedState) || pausedState.GetBoolean())
                 { FailSession("The input controller is outdated. Rebuild and reconnect Team Bar."); return; }
                 connected = true; status = BuildEdition.ReadyHint; PrepareSurfaces();
-                if (surfaces.Count > 0) Show(); else InitializeInputHost();
+                surfacesReady = true;
+                UpdateSurfaceVisibility();
+                if (!Visible) InitializeInputHost();
                 break;
             case "cancelled": ReceiveCancelled(); break;
             case "accepted": status = "Sending tap…"; break;
@@ -167,7 +190,8 @@ internal sealed partial class FloatingWorkspace : Form
     {
         scale = DeviceDpi / 96f * (float)appearance.Scale; Opacity = appearance.Opacity;
         var desktop = SystemInformation.VirtualScreen;
-        if (!Native.SetWindowPos(Handle, -1, desktop.X, desktop.Y, desktop.Width, desktop.Height, 0x10)) throw new IOException("Cannot position floating controls.");
+        if (!Native.SetWindowPos(Handle, -1, desktop.X, desktop.Y, desktop.Width, desktop.Height, TopMost ? 0x10u : 0x14u))
+            throw new IOException("Cannot position floating controls.");
         var areas = Screen.AllScreens.Select(s => s.WorkingArea).ToArray(); var area = Screen.PrimaryScreen!.WorkingArea;
         int singleIndex = 0;
         var anchoredCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -237,7 +261,7 @@ internal sealed partial class FloatingWorkspace : Form
         var desktop = SystemInformation.VirtualScreen;
         if (Bounds != desktop)
         {
-            if (!Native.SetWindowPos(Handle, -1, desktop.X, desktop.Y, desktop.Width, desktop.Height, 0x10)) return;
+            if (!Native.SetWindowPos(Handle, -1, desktop.X, desktop.Y, desktop.Width, desktop.Height, TopMost ? 0x10u : 0x14u)) return;
             changed = true;
         }
         var frames = new Dictionary<string, GameFrame?>(StringComparer.OrdinalIgnoreCase);
@@ -442,6 +466,7 @@ internal sealed partial class FloatingWorkspace : Form
         if (!ok && TryDeferRepeatDelivery(data)) return;
         tapInFlight = false;
         remainingTaps.Acknowledge(TapClock());
+        activeRun.FollowCompletion?.TrySetResult(ok && userCancelledTap != sequence);
         if (ok) activeRun.DeliveryRetries = 0;
         if (ok && userCancelledTap != sequence)
         {

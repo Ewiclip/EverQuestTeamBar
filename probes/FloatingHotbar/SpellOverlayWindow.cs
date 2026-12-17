@@ -33,7 +33,7 @@ internal sealed partial class SpellOverlayWindow : W.Window
         }, openSettings is not null, addBar is null ? null : () => { if(currentDefinition is {} d) addBar(d.Id); });
         IsVisibleChanged += (_, _) => { if (!IsVisible) { CancelCharacterFocus(); characterFocusWindow?.Hide(); EndButtonEditing(); CancelLayoutEdit(); CancelSpellClick(); layoutLock?.Hide(); } else UpdateInputMode(); };
         Closed += (_, _) => { autoLockTimer.Stop(); CancelCharacterFocus(); CloseCharacterFocusWindow(); EndButtonEditing(); CancelLayoutEdit(); CancelSpellClick(); clickShield?.Dispose(); clickShield = null; layoutLock?.CloseWithDisplay(); };
-        Title = "Team Bar · Spell overlay"; ShowInTaskbar = false; ShowActivated = false; Topmost = true;
+        Title = "Team Bar · Spell overlay"; ShowInTaskbar = false; ShowActivated = false; Topmost = TeamBarApplication.OverlayTopmost;
         WindowStyle = W.WindowStyle.None; ResizeMode = W.ResizeMode.NoResize; AllowsTransparency = true;
         Background = M.Brushes.Transparent; FontFamily = new("Segoe UI"); IsHitTestVisible = false;
         UseLayoutRounding = true; SnapsToDevicePixels = true;
@@ -231,7 +231,11 @@ internal sealed partial class SpellOverlayWindow : W.Window
         if (edit is { } gesture && definition.FollowCharacterWindow && frame != gesture.Frame) CancelLayoutEdit();
         currentFrame = frame; definition = EffectiveDefinition(edit?.Preview ?? definition); currentDefinition = definition;
         followsFrame = true;
-        if (!IsVisible) Show();
+        if (!IsVisible)
+        {
+            Show();
+            if (!TeamBarApplication.OverlayTopmost) GameViewStacking.SetOverlayBand(this, false);
+        }
         nint handle = new WindowInteropHelper(this).Handle;
         double dpi = GetDpiForWindow(handle) / 96.0;
         var areas = ReadDesktopAreas();
@@ -271,7 +275,11 @@ internal sealed partial class SpellOverlayWindow : W.Window
             // Ownership keeps the corner above the body when an unlocked body takes focus.
             if (layoutLock.Owner is null) layoutLock.Owner = this;
             layoutLock.SetDefinition(definition, layoutError);
-            if (!layoutLock.IsVisible) layoutLock.Show();
+            if (!layoutLock.IsVisible)
+            {
+                layoutLock.Show();
+                if (!TeamBarApplication.OverlayTopmost) GameViewStacking.SetOverlayBand(layoutLock, false);
+            }
             var shellBounds = shell.TransformToAncestor(this).TransformBounds(new(0, 0, shell.ActualWidth, shell.ActualHeight));
             double factor = size.Width / naturalSize.Width;
             int side = Math.Max(1, (int)Math.Round(28 * factor)), inset = Math.Max(1, (int)Math.Round(4 * factor));
@@ -284,7 +292,8 @@ internal sealed partial class SpellOverlayWindow : W.Window
     {
         if (!GetWindowRect(handle, out var current) || current.Left != bounds.X || current.Top != bounds.Y
             || current.Right - current.Left != bounds.Width || current.Bottom - current.Top != bounds.Height)
-            SetWindowPos(handle, new(-1), bounds.X, bounds.Y, bounds.Width, bounds.Height, preserveZOrder ? 0x14u : 0x10u);
+            SetWindowPos(handle, new(-1), bounds.X, bounds.Y, bounds.Width, bounds.Height,
+                preserveZOrder || !TeamBarApplication.OverlayTopmost ? 0x14u : 0x10u);
     }
     [StructLayout(LayoutKind.Sequential)] private struct Bounds { internal int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Bounds bounds);

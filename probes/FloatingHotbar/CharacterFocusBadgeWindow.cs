@@ -20,7 +20,7 @@ internal sealed partial class CharacterFocusBadgeWindow : W.Window
     internal CharacterFocusBadgeWindow(SpellOverlayWindow display, Action<int, D.Point> route, Action<bool> hover)
     {
         routePointer = route; hoverPointer = hover;
-        Owner = display; Title = "Team Bar · Character focus"; ShowActivated = false; ShowInTaskbar = false; Topmost = true;
+        Owner = display; Title = "Team Bar · Character focus"; ShowActivated = false; ShowInTaskbar = false; Topmost = TeamBarApplication.OverlayTopmost;
         WindowStyle = W.WindowStyle.None; ResizeMode = W.ResizeMode.NoResize; AllowsTransparency = true;
         Background = M.Brushes.Transparent; Content = hitSurface; Cursor = System.Windows.Input.Cursors.Hand;
         Width = Height = 1; Focusable = false; UseLayoutRounding = true; SnapsToDevicePixels = true;
@@ -137,6 +137,7 @@ internal sealed partial class CharacterFocusBadgeWindow : W.Window
             Left = bounds.Left / dpi; Top = bounds.Top / dpi;
             Width = bounds.Width / dpi; Height = bounds.Height / dpi;
             Show();
+            if (!TeamBarApplication.OverlayTopmost) GameViewStacking.SetOverlayBand(this, false);
         }
         if (!ReadBounds(handle, out var current) || current.Left != bounds.Left || current.Top != bounds.Top
             || current.Right != bounds.Right || current.Bottom != bounds.Bottom)

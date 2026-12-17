@@ -2,25 +2,29 @@ using TeamBar;
 
 internal sealed partial class AppInputSession
 {
-    internal static async Task<IDisposable> PauseForUiLayout(CancellationToken token)
+    internal static Task<IDisposable> PauseForUiLayout(CancellationToken token) =>
+        PauseForChatCommand("Loading saved EQ UI · click again when finished", "ui_layout_load", token);
+
+    internal static async Task<IDisposable> PauseForChatCommand(string status, string reason, CancellationToken token)
     {
+        if (EqUiInputPause.Active) throw new InvalidOperationException("Wait for the current EQ command to finish.");
         var lease = EqUiInputPause.Enter();
         try
         {
             var prior = Current;
-            prior?.workspace.StopForUiLayout();
+            prior?.workspace.StopForChatCommand(status, reason);
             long until = Environment.TickCount64 + 4000;
             while (prior is { IsClosed: false } && !prior.workspace.QuietForUiLayout)
             {
                 token.ThrowIfCancellationRequested();
                 if (Environment.TickCount64 >= until)
-                    throw new InvalidOperationException("Waiting for game keys to release. Try loading the UI again.");
+                    throw new InvalidOperationException("Waiting for game keys to release. Try the command again.");
                 await Task.Delay(25, token);
             }
             token.ThrowIfCancellationRequested();
             if (prior is null || prior.IsClosed) await Backend.WaitForNativeShutdown().WaitAsync(token);
             if (Current is not null && !ReferenceEquals(Current, prior))
-                throw new InvalidOperationException("The input connection changed. Try loading the UI again.");
+                throw new InvalidOperationException("The input connection changed. Try the command again.");
             return lease;
         }
         catch { lease.Dispose(); throw; }
@@ -31,10 +35,10 @@ internal sealed partial class FloatingWorkspace
 {
     internal bool QuietForUiLayout => !busy && !tapInFlight && !cancelInFlight && !sequenceReadPending
         && pressed is null && dragged is null && !Capture;
-    internal void StopForUiLayout()
+    internal void StopForChatCommand(string status, string reason)
     {
         pressed = dragged = null; pressedAction = -1; Capture = false;
-        CancelPendingInput("Loading saved EQ UI · click again when finished", "ui_layout_load");
+        CancelPendingInput(status, reason);
     }
 }
 

@@ -284,6 +284,7 @@ internal sealed partial class TeamBarApplication : IDisposable
     {
         if (exiting) return;
         exiting = true;
+        followCancellation?.Cancel();
         ReleaseUpdateCoordinator.Shared.CancelDownload();
         bool shutdownCommitted = false;
         try
@@ -292,6 +293,7 @@ internal sealed partial class TeamBarApplication : IDisposable
             if (SpellOverlayManagerWindow.CurrentManager is { } manager)
             { await manager.ExitOverlays(preserveLoadedState: true); if (SpellOverlayManagerWindow.CurrentManager is not null) return; }
             layoutUiLoad?.Cancel();
+            if (followTask is { IsCompleted: false } sendingFollow) await sendingFollow;
             await EqUiProfileCoordinator.CancelAndWait();
             EndGameView();
             collector?.Close(); AppInputSession.Stop();
@@ -313,6 +315,9 @@ internal sealed partial class TeamBarApplication : IDisposable
     public void Dispose()
     {
         if (disposed) return; disposed = true;
+        followCancellation?.Cancel();
+        shortcutListener?.Dispose();
+        overlayForegroundTimer?.Stop();
         installerExit?.Dispose();
         try
         {

@@ -30,7 +30,7 @@ internal sealed partial class FloatingWorkspace
         applyingConfiguration = true;
         int revision = configurationRevision;
         var previousSurfaces = surfaces.ToArray(); var previousSetup = live; var previousButtons = appliedButtons;
-        var previousBounds = Bounds; float previousScale = scale; double previousOpacity = Opacity; bool previousVisible = Visible;
+        var previousBounds = Bounds; float previousScale = scale; double previousOpacity = Opacity; bool previousReady = surfacesReady;
         Region? previousRegion = null;
         bool replaced = false;
         try
@@ -53,7 +53,8 @@ internal sealed partial class FloatingWorkspace
             surfaces.Clear(); surfaces.AddRange(next); live = setup; appliedButtons = update.Buttons;
             hovered = null; hoveredAction = -1;
             PrepareSurfaces();
-            if (surfaces.Count > 0) Show(); else Hide();
+            surfacesReady = true;
+            UpdateSurfaceVisibility();
         }
         catch (Exception error) when (ConfigurationRefreshFailure(error))
         {
@@ -70,12 +71,14 @@ internal sealed partial class FloatingWorkspace
                     Opacity = previousOpacity;
                     if (Bounds != previousBounds) Bounds = previousBounds;
                     var failedRegion = Region; Region = previousRegion; previousRegion = null; failedRegion?.Dispose();
-                    if (previousVisible) Show(); else Hide();
+                    surfacesReady = previousReady;
+                    UpdateSurfaceVisibility();
                 }
                 catch (Exception rollbackError) when (ConfigurationRefreshFailure(rollbackError))
                 {
                     // If Windows cannot restore even the previous region, hide
                     // the surfaces until the saved configuration can be retried.
+                    surfacesReady = false;
                     Hide();
                     rollbackProblem = rollbackError.Message;
                 }

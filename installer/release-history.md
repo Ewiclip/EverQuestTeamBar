@@ -1,5 +1,13 @@
 # Team Bar release history
 
+## 0.1.0-beta.33
+
+- In Settings → General, you can let other apps cover Team Bar overlays. Spell bars, containers and floating controls stay visible wherever they’re unobstructed. They regain their usual stacking when you return to EverQuest or Team Bar. The setting is off by default.
+- Settings → Keyboard Shortcuts lets you assign keys to toggle keyboard shortcuts, saved-button shortcuts or spell overlays, and to trigger All follow sender. Shortcuts start empty and support Ctrl, Alt and Shift combinations.
+- All follow sender uses the active character as leader. Team Bar selects the leader in the background using each follower’s group order and F2–F6, then verifies the target before sending Follow. Requires a supported Live build, spell bar data, connected characters in the same group and zone, and standard party targeting keys.
+- The All follow sender grid shows each detected character’s class, hotbutton name, location and keypress. Under Manual overrides, check Any class to record a character’s default key or expand the character to set individual persona keys. Unchecking a persona restores the character default or automatic EQ detection.
+- Team Bar searches saved hotbars for a social with /follow on its own line and a unique keyboard shortcut. Each request checks the active persona’s saved EQ bindings first, then uses installation defaults for unspecified keys. A plain /follow button takes priority. If Team Bar selects a multi-line social, EQ runs every line. Keep the detected page active.
+
 ## 0.1.0-beta.32
 
 - Under Screens → EQ UI layouts, preview up to 27 gameplay panels from EQ’s last saved INI, including hotbars, chat, group and target windows. The preview estimates positions using the client size, windowed edge offsets and modern panel centers. Select a panel to check its bounds and clipping. Unsaved moves and skin-specific details may differ.

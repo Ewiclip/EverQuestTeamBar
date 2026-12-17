@@ -428,6 +428,17 @@ public partial class SpellOverlayManagerWindow : W.Window
     {
         FlushAutoSave(); overlaysHidden = true; RememberLoaded(false); StopOverlays(); Status("Overlays hidden · Show overlays to reopen them");
     });
+    internal void ToggleFromKeyboard()
+    {
+        if (applied.Length > 0) Hide_Click(this, new());
+        else Act(() => { if (FlushAutoSave()) ApplySaved(); });
+    }
+    internal void SetOverlayTopmost(bool pinned)
+    {
+        foreach (var window in floating.Values) window.SetOverlayTopmost(pinned);
+        foreach (var slot in containerSlots.Values) GameViewStacking.SetOverlayBand(slot, pinned);
+    }
+
     private async Task Poll()
     {
         if (polling || closed || review || !GameDataAccess.IsEnabled(MemoryFeature.SpellBarData) || applied.Length == 0) return;

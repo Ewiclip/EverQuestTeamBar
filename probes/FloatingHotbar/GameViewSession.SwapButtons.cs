@@ -80,6 +80,13 @@ internal sealed partial class GameViewSession
         }
     }
 
+    internal void UnpinSwapButtons()
+    {
+        foreach (var button in swapButtons.Values)
+            if (button.Widget.Visible && GameViewStacking.IsTopmost(button.Widget.Handle))
+                GameViewStacking.SetBand(button.Widget.Handle, false);
+    }
+
     private void MoveSwapButton(SlotButton button, RelativePosition point)
     {
         if (ended || updating || plan is not { } current || swapButtons.GetValueOrDefault(button.Slot) != button) return;
@@ -97,7 +104,8 @@ internal sealed partial class GameViewSession
     private void SelectSwapButton(SlotButton button)
     {
         using var scope = trace?.Enter("swap button click");
-        if (ended || updating || AutomaticPromotionSuspended || WaitingForGameDialog || swapButtons.GetValueOrDefault(button.Slot) != button) return;
+        if (ended || updating || AutomaticPromotionSuspended || WaitingForGameDialog ||
+            swapButtons.GetValueOrDefault(button.Slot) != button) return;
         CheckWindows();
         var client = button.Client;
         int index = button.Slot;

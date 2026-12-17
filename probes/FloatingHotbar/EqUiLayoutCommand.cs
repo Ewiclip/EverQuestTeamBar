@@ -2,8 +2,6 @@ using System.Text.RegularExpressions;
 
 namespace TeamBar;
 
-// Only the staged, generated profile filename is accepted. This is deliberately
-// not a general-purpose chat/macro sender.
 internal static class EqUiLayoutCommand
 {
     internal sealed record Command(string Layout, string Filename, string Text);
@@ -51,12 +49,18 @@ internal static class EqUiLayoutCommand
         try
         {
             var command = Create(layout, filename);
-            using var transport = new EqUiChatInput(client, stillAllowed ?? (() => true));
-            return await ExecuteAsync(client, command, transport, cancellation);
+            return await SendAsync(client, command, cancellation, stillAllowed ?? (() => true));
         }
         catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException
             or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
         { return new(false, "The UI layout command was not sent: " + error.Message, ContinueBatch: false); }
+    }
+
+    private static async Task<Result> SendAsync(DetectedClient client, Command command, CancellationToken cancellation,
+        Func<bool> stillAllowed, nint expectedForeground = 0, uint? expectedInputStamp = null)
+    {
+        using var transport = new EqUiChatInput(client, stillAllowed, expectedForeground, expectedInputStamp);
+        return await ExecuteAsync(client, command, transport, cancellation);
     }
 
     internal static async Task<Result> ExecuteAsync(DetectedClient expected, Command command, ITransport transport,
@@ -84,13 +88,11 @@ internal static class EqUiLayoutCommand
         bool draft = false;
         try
         {
-            // Revalidate even fixture-created records; callers cannot turn this
-            // narrowly scoped command path into arbitrary chat or game actions.
             if (Create(command.Layout, command.Filename) != command)
-                throw new InvalidDataException("The prepared UI command changed.");
+                throw new InvalidDataException("The prepared command changed.");
             if (expected.UserAssigned || expected.ProcessId <= 0 || expected.Window == 0 || expected.StartedUtcTicks <= 0
                 || expected.ClientChannel != "Live" || expected.Character.ClassId is < 1 or > 16)
-                throw new InvalidDataException("Loading a UI profile requires a verified Live character.");
+                throw new InvalidDataException("This command requires a verified Live character.");
             cancellation.ThrowIfCancellationRequested();
             State before = await transport.ReadAsync(null, cancellation);
             long version = before.InputVersion;
@@ -101,15 +103,15 @@ internal static class EqUiLayoutCommand
                     || !MemoryReader.MatchesExecutablePath(expected.ExecutablePath ?? "", state.Client.ExecutablePath ?? ""))
                     throw new InvalidDataException("The character, persona or game session changed.");
                 if (!state.Available || state.HeldInput || state.InputVersion != version)
-                    throw new InvalidDataException("Input or the game window changed. Release the controls and try Apply again.");
+                    throw new InvalidDataException("Input or the game window changed. Release the controls and try again.");
                 if (foreground && state.Foreground != (nint)expected.Window)
                     throw new InvalidDataException("Another window became active. No further keys were sent.");
             }
             Guard(before, false);
             if (before.HasDraft || before.Input.Text.Length != 0 || before.OtherTextInputFocused)
-                throw new InvalidDataException("Finish or cancel the current EQ text entry before loading a UI profile.");
+                throw new InvalidDataException("Finish or cancel the current EQ text entry before sending the command.");
             if (!await transport.ActivateAsync(before, cancellation))
-                throw new InvalidDataException("Windows could not activate this character. Restore its window and try Apply again.");
+                throw new InvalidDataException("Windows could not activate this character. Restore its window and try again.");
             ulong input = before.Input.Address;
             State active = await transport.ReadAsync(input, cancellation);
             Guard(active, true);
@@ -138,7 +140,7 @@ internal static class EqUiLayoutCommand
             var final = await transport.ReadAsync(input, cancellation);
             Guard(final, true);
             if (final.Focus != input || final.Input.Text != command.Text)
-                throw new InvalidDataException("The complete UI command could not be verified. It was not submitted.");
+                throw new InvalidDataException("The complete command could not be verified. It was not submitted.");
             await transport.SubmitAsync(cancellation);
             // Return is never replayed, even if the window closes or the read
             // afterwards fails. Submission is not proof of the final geometry.
@@ -162,7 +164,7 @@ internal static class EqUiLayoutCommand
             }
         }
         catch (OperationCanceledException)
-        { return transport.SubmissionStarted ? Unconfirmed() : new(false, "Loading the UI layout was cancelled." + (draft ? " A partial command may remain in EQ; it was not submitted." : ""), draft); }
+        { return transport.SubmissionStarted ? Unconfirmed() : new(false, "The command was cancelled." + (draft ? " A partial command may remain in EQ; it was not submitted." : ""), draft); }
         catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException
             or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
         { return transport.SubmissionStarted ? Unconfirmed() : new(false, error.Message + (draft ? " A partial command may remain in EQ; it was not submitted." : ""), draft); }
@@ -172,6 +174,6 @@ internal static class EqUiLayoutCommand
             catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException
                 or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception) { }
         }
-        Result Unconfirmed() => new(true, "The UI layout command was sent; its result could not be confirmed. Check the game before trying again.");
+        Result Unconfirmed() => new(true, "The command was sent. Check the game to confirm the result before trying again.");
     }
 }

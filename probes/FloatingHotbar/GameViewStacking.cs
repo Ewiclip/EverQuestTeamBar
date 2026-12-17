@@ -13,6 +13,22 @@ internal sealed class GameViewStacking(GameViewPlacements placements, Func<nint,
     private readonly HashSet<nint> protectedControls = [];
 
     internal static bool IsTopmost(nint window) => (GetWindowLongPtrW(window, -20).ToInt64() & 8) != 0;
+    internal static void SetOverlayBand(System.Windows.Window window, bool pinned)
+    {
+        window.Topmost = pinned;
+        if (!window.IsVisible) return;
+        nint handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        if (!pinned || !IsTopmost(handle)) SetBand(handle, pinned);
+    }
+
+    private static bool IsFloatingOverlay(nint window)
+    {
+        if (Control.FromHandle(window) is FloatingWorkspace) return true;
+        nint root = GetAncestor(window, 3);
+        if (root == 0) root = window;
+        return System.Windows.Interop.HwndSource.FromHwnd(root)?.RootVisual is SpellOverlayWindow or SpellContainerSlotWindow;
+    }
+
     internal static void SetBand(nint window, bool pinned, nint? belowWhenPinned = null)
     {
         OrderAfter(window, pinned ? belowWhenPinned ?? -1 : -2);
@@ -57,8 +73,10 @@ internal sealed class GameViewStacking(GameViewPlacements placements, Func<nint,
     {
         var order = WindowOrder();
         var games = seats.Select(s => s.Source).ToHashSet();
+        bool overlayTopmost = TeamBarApplication.OverlayTopmost;
         var controls = order.Where(w => !games.Contains(w) && GameViewWindows.SameOwner(w, Environment.ProcessId) &&
             Control.FromHandle(w) is not (GameViewTile or GameViewSwapButton or GameViewCaptionCover) && !GameViewSwapCover.IsCover(w) &&
+            (overlayTopmost || !IsFloatingOverlay(w)) &&
             (controlFilter?.Invoke(w) ?? true)).ToArray();
         var foreground = foregroundWindow?.Invoke() ?? Native.GetForegroundWindow();
         bool playing = games.Contains(GetAncestor(foreground, 3)) || games.Contains(foreground) || controls.Contains(foreground);
@@ -108,10 +126,10 @@ internal sealed class GameViewStacking(GameViewPlacements placements, Func<nint,
             ReleaseControls();
         }
         else ProtectControls(controls, pinnedSurfaces, order);
-        PositionSlotControls(seats);
+        PositionSlotControls(seats, overlayTopmost);
     }
 
-    private void PositionSlotControls(Seat[] seats)
+    private void PositionSlotControls(Seat[] seats, bool overlayTopmost)
     {
         foreach (var seat in seats)
         {
@@ -120,8 +138,10 @@ internal sealed class GameViewStacking(GameViewPlacements placements, Func<nint,
             nint anchor = placements.PositionCaptionCover(seat.Surface);
             nint button = seat.Button;
             if (button == 0 || !IsWindowVisible(button)) continue;
-            bool pinned = IsTopmost(seat.Surface);
+            bool surfacePinned = IsTopmost(seat.Surface);
+            bool pinned = overlayTopmost && surfacePinned;
             if (IsTopmost(button) != pinned) SetBand(button, pinned);
+            if (surfacePinned && !pinned) continue;
             // Put the button immediately above its game, caption cover or preview. Windows
             // above that surface (including Settings and unrelated apps) win.
             nint previous = GetWindow(anchor, 3); // GW_HWNDPREV
@@ -217,7 +237,9 @@ internal sealed class GameViewStacking(GameViewPlacements placements, Func<nint,
         // Demoting an owner can demote its dialogs too. Restore intrinsically
         // topmost controls last, including pre-existing spell and hotkey bars.
         foreach (var c in live.OrderBy(c => c.Original.ToInt64()))
-            if (IsTopmost(c.Window) != (c.Original == 2)) SetControlBand(c.Window, c.Original == 2);
+            if (IsTopmost(c.Window) != (c.Original == 2) &&
+                (TeamBarApplication.OverlayTopmost || !IsFloatingOverlay(c.Window)))
+                SetControlBand(c.Window, c.Original == 2);
         foreach (var c in live) RemovePropW(c.Window, controlProperty);
         protectedControls.Clear();
     }

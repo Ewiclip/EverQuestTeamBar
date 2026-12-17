@@ -29,6 +29,8 @@ public partial class SetupWindow
             SettingsFeedback.Text = "You can try both themes here. Your saved preferences stay unchanged.";
         }
         ApplyAppearance();
+        ApplyOverlayVisibilityPreference();
+        InitializeKeyboardShortcuts();
         ApplyMemoryPreference();
         InitializeFloatingPreferences();
     }
@@ -57,7 +59,7 @@ public partial class SetupWindow
         FlushFloatingBehavior();
         if (show)
         {
-            try { settings = settingsStore.Load(); ApplyAppearance(); LoadFloatingPreferences(); }
+            try { settings = settingsStore.Load(); ApplyAppearance(); ApplyOverlayVisibilityPreference(); LoadFloatingPreferences(); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException) { SettingsState.Text = "Could not load preferences"; SettingsFeedback.Text = error.Message; }
             ApplyMemoryPreference();
         }
@@ -85,6 +87,32 @@ public partial class SetupWindow
     internal void OpenAppSettings() => ShowGeneralSettings(true);
     internal void OpenMemorySettings()
     { ShowGeneralSettings(true); ShowPreferencePage(PreferencePage.MemoryReading); MemoryPreferencesNav.Focus(); }
+
+    private void ApplyOverlayVisibilityPreference()
+    {
+        OverlayTopmostChoice.IsChecked = settings.UnpinOverlaysWhenInactive;
+        if (!review) TeamBarApplication.Current?.SetOverlayFocusPinning(settings.UnpinOverlaysWhenInactive);
+    }
+
+    private void OverlayTopmost_Click(object sender, W.RoutedEventArgs e)
+    {
+        if (!initialized) return;
+        bool enabled = OverlayTopmostChoice.IsChecked == true;
+        try { settingsStore.SaveUnpinOverlaysWhenInactive(enabled); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        {
+            OverlayTopmostChoice.IsChecked = settings.UnpinOverlaysWhenInactive;
+            SettingsState.Text = "Could not save overlay preference";
+            SettingsState.SetResourceReference(C.TextBlock.ForegroundProperty, "Error");
+            SettingsFeedback.Text = error.Message;
+            return;
+        }
+        settings = settings with { UnpinOverlaysWhenInactive = enabled };
+        ApplyOverlayVisibilityPreference();
+        SettingsState.Text = "Preferences saved";
+        SettingsState.SetResourceReference(C.TextBlock.ForegroundProperty, "Success");
+        SettingsFeedback.Text = "";
+    }
 
     private void ApplyMemoryPreference()
     {

@@ -23,7 +23,7 @@ internal sealed class EqUiChatReader : IDisposable
         try
         {
             if (session.Resolved.Hash != SupportedHash)
-                throw new InvalidDataException("Automatic UI loading has not been validated for this EQ build. The saved profile remains available.");
+                throw new InvalidDataException("Automatic chat entry has not been validated for this EQ build.");
             // CW_ChatInput constructor/member, chat-window array iteration,
             // edit construction/text storage, focus setter and cached clipping.
             evidence = new (uint, int)[] { (0x3ce780, 0x9e), (0x3ce840, 0x1b1), (0x3ceaba, 0x12),

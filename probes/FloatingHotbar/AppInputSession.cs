@@ -9,6 +9,10 @@ internal sealed partial class AppInputSession : IDisposable
     private readonly MemoryFeature identityFeature;
     internal bool IsClosed => disposed || workspace.IsDisposed;
     internal bool Ready => !IsClosed && workspace.Ready;
+    internal void SetOverlayTopmost(bool pinned)
+    {
+        if (!IsClosed) workspace.SetOverlayTopmost(pinned);
+    }
     private readonly FloatingWorkspace workspace;
     private readonly StreamWriter journal;
     private readonly BarSession session;
@@ -22,6 +26,7 @@ internal sealed partial class AppInputSession : IDisposable
         VerifyRecoveryClient = expected => ClientSessions.Verify(expected, identityFeature);
         DiscoverRecoveryClients = () => Identity.Discover(feature: identityFeature).ForNativeInput();
         Profile = Path.GetFullPath(profile);
+        ShortcutProfilePrefix = KeyboardShortcuts.ProfilePrefix(Profile);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(log))!);
         journal = new(new FileStream(log, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { AutoFlush = true };
         try

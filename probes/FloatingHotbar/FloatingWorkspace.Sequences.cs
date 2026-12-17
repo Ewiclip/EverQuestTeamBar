@@ -6,6 +6,7 @@ internal sealed partial class FloatingWorkspace
         internal readonly ScheduledTapSequence Plan = plan;
         internal readonly bool SpellChannel = spellChannel, SpellRequest = spellRequest;
         internal readonly Func<bool>? SourceValid = sourceValid;
+        internal TaskCompletionSource<bool>? FollowCompletion;
         internal readonly Dictionary<int, TargetCapture> Targets = [];
         internal int DeliveryRetries;
     }
@@ -34,7 +35,11 @@ internal sealed partial class FloatingWorkspace
         (!busy || repeatingActionKey is not null && !repeat && sequenceRuns.Count < 9);
     private void ClearSequences()
     {
-        foreach (var run in sequenceRuns) run.Plan.Clear();
+        foreach (var run in sequenceRuns)
+        {
+            run.FollowCompletion?.TrySetResult(false);
+            run.Plan.Clear();
+        }
         activeRun.Plan.Clear(); sequenceRuns.Clear(); repeatRun = null;
         repeatingActionKey = null; repeatSourceWindow = 0; repeatSourceValid = null;
     }
@@ -44,14 +49,15 @@ internal sealed partial class FloatingWorkspace
         : TargetDecoder.Capture(client.ProcessId, client.StartedUtcTicks, MemoryFeature.SpellBarData);
 
     private void BeginTapSequence(RoutedTap[] taps, bool spellChannel = false, string? actionKey = null, bool repeat = false,
-        long sourceWindow = 0, Func<bool>? sourceValid = null, TargetCapture? initialTarget = null)
+        long sourceWindow = 0, Func<bool>? sourceValid = null, TargetCapture? initialTarget = null,
+        TaskCompletionSource<bool>? followCompletion = null)
     {
         // Saving an interval never starts repetition. Only this explicit long
         // click opts in, including for old buttons with no saved interval.
         var interval = repeat ? taps[0].RepeatInterval ?? ActionSequenceSettings.DefaultRepeatInterval : null;
         if (repeat && actionKey is null) throw new InvalidOperationException("A repeating button needs an action identity.");
         var run = new SequenceRun(new(taps.Select(t => t with { RepeatInterval = interval }).ToArray(), ChooseRepeatDelay),
-            spellChannel, sourceWindow != 0, sourceValid);
+            spellChannel, sourceWindow != 0, sourceValid) { FollowCompletion = followCompletion };
         if (sequenceRuns.Count == 0)
         { activeRun = run; sequenceRecipientsSkipped = false; lastSequenceStopStatus = lastRepeatCancellationStatus = null; }
         sequenceRuns.Add(run);
@@ -184,7 +190,16 @@ internal sealed partial class FloatingWorkspace
                 .OrderBy(r => r == repeatRun ? 1 : 0).FirstOrDefault();
             if (ready is null) { status = repeatingActionKey is not null ? "Repeating · click the button to stop" : "Sequence paused…"; return; }
             if (ready.SourceValid is not null && !ready.SourceValid())
-            { CancelPendingInput("Button configuration changed", "settings_changed"); return; }
+            {
+                if (ready.FollowCompletion is { } completion)
+                {
+                    sequenceRuns.Remove(ready);
+                    completion.TrySetResult(false);
+                    if (sequenceRuns.Count == 0) FinishTapSequence();
+                }
+                else CancelPendingInput("Button configuration changed", "settings_changed");
+                return;
+            }
             activeRun = ready; pendingSpellTap = ready.SpellRequest;
             var plan = ready.Plan;
             var batch = plan.TakeReady(TapClock());

@@ -119,7 +119,7 @@ internal sealed partial class SpellOverlayWindow
     }
     internal void KeepButtonEditorAboveContainer()
     {
-        if (buttonEditor is not { IsVisible: true } editor) return;
+        if (!TeamBarApplication.OverlayTopmost || buttonEditor is not { IsVisible: true } editor) return;
         // Column/slot ownership can change during a poll. Editors are the top
         // layer of the container, without taking keyboard focus from the user.
         SetWindowPos(new WindowInteropHelper(editor).Handle, new(-1), 0, 0, 0, 0, 0x13);
@@ -150,6 +150,7 @@ internal sealed partial class SpellOverlayWindow
             editor.LocationChanged += ButtonEditorLocationChanged;
         }
         editor.Owner = this; editor.WindowStartupLocation = W.WindowStartupLocation.Manual;
+        if (!TeamBarApplication.OverlayTopmost) editor.Topmost = false;
         editor.Left = Left; editor.Top = Top;
         var cursor = System.Windows.Forms.Screen.FromHandle(new WindowInteropHelper(this).Handle).WorkingArea;
         var dpi = M.VisualTreeHelper.GetDpi(this);

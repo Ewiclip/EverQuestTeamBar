@@ -5,6 +5,24 @@ namespace TeamBar;
 
 internal sealed partial class TeamBarApplication
 {
+    internal static async Task TestOverlayForeground(Func<Action<nint>, Task> checkVisibility)
+    {
+        using var host = new TeamBarApplication(W.Application.Current, preferences: new MemoryUserSettingsStore());
+        nint foreground = 0;
+        host.overlayForegroundWindow = () => foreground;
+        Current = host;
+        try
+        {
+            await checkVisibility(window =>
+            {
+                foreground = window;
+                host.SetOverlayFocusPinning(true);
+                host.RefreshOverlayTopmost();
+            });
+        }
+        finally { Current = null; }
+    }
+
     internal static async Task TestConnectionNotifications(W.Application app, string profile, LiveSetup live,
         SavedButton[] buttons, IUserSettingsStore preferences, Action<FloatingWorkspace> configure,
         Func<Task> disconnectAndReconnect, Action<bool, string> check)
@@ -55,7 +73,8 @@ internal sealed partial class TeamBarApplication
     // Shares the existing runtime suite's isolated controller and synthetic clients.
     // Exercise the actual host, close handler, reopen path, and Exit button together.
     internal static void TestSettingsLifetime(W.Application app, string profile, string controller,
-        DetectedClient client, IUserSettingsStore preferences, AppInputSession session, Action<bool, string> check)
+        DetectedClient client, IUserSettingsStore preferences, AppInputSession session, FloatingWorkspace workspace,
+        Action<bool, string> check)
     {
         check(Current is null && SpellOverlayManagerWindow.CurrentManager is null && Backend.WaitForNativeShutdown().IsCompleted,
             "Settings lifetime fixture starts without a product host, spell manager, or native game controller.");
@@ -71,6 +90,15 @@ internal sealed partial class TeamBarApplication
         {
             host.ShowSetup(profile, controller);
             var setup = host.setups[Path.GetFullPath(profile)];
+            nint teamBarWindow = new System.Windows.Interop.WindowInteropHelper(setup).Handle;
+            host.overlayForegroundWindow = () => teamBarWindow;
+            host.SetOverlayFocusPinning(true);
+            workspace.TestOverlayPinningDuringRepeat(visible =>
+            {
+                host.overlayForegroundWindow = () => visible ? teamBarWindow : 0;
+                host.RefreshOverlayTopmost();
+            }, check);
+            host.SetOverlayFocusPinning(false);
             bool closed = false;
             setup.Closed += (_, _) => closed = true;
             var footer = (W.FrameworkElement)setup.FindName("ApplicationLifetimeFooter");

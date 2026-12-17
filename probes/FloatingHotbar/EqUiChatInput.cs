@@ -33,12 +33,15 @@ internal sealed class EqUiChatInput : EqUiLayoutCommand.ITransport
     private bool heldMouse;
     public bool SubmissionStarted { get; private set; }
 
-    internal EqUiChatInput(DetectedClient selected, Func<bool> allowed)
+    internal EqUiChatInput(DetectedClient selected, Func<bool> allowed, nint expectedForeground = 0, uint? expectedInputStamp = null)
     {
         client = selected; stillAllowed = allowed;
         var inputStamp = new LastInput { Size = (uint)Marshal.SizeOf<LastInput>() };
         if (!GetLastInputInfo(ref inputStamp)) throw new Win32Exception();
         originalForeground = GetForegroundWindow();
+        if (expectedForeground != 0 && originalForeground != expectedForeground ||
+            expectedInputStamp is { } stamp && inputStamp.Time != stamp)
+            throw new InvalidDataException("Focus or input changed before the EQ command could start.");
         if (originalForeground != (nint)client.Window && ClientSessions.IsEverQuestWindow(originalForeground))
         {
             try
@@ -52,7 +55,7 @@ internal sealed class EqUiChatInput : EqUiLayoutCommand.ITransport
         }
         if (!GameViewWindows.Available((nint)client.Window, client.ProcessId)
             || !GetClientRect((nint)client.Window, out clientBounds))
-            throw new InvalidDataException("Restore the selected EQ window before loading a UI profile.");
+            throw new InvalidDataException("Restore the selected EQ window before sending the command.");
         var origin = new Point();
         if (!ClientToScreen((nint)client.Window, ref origin) || !GetCursorPos(out originalCursor)) throw new Win32Exception();
         clientOrigin = origin;
@@ -74,8 +77,8 @@ internal sealed class EqUiChatInput : EqUiLayoutCommand.ITransport
         {
             hookThread = new Thread(PumpHooks) { IsBackground = true, Name = "Team Bar UI layout input guard" };
             hookThread.Start();
-            if (!hookReady.Wait(TimeSpan.FromSeconds(2))) throw new InvalidOperationException("The UI input guard did not start in time.");
-            if (hookFailure is { } failure) throw new InvalidOperationException("Could not guard UI loading against user input.", failure);
+            if (!hookReady.Wait(TimeSpan.FromSeconds(2))) throw new InvalidOperationException("The EQ input guard did not start in time.");
+            if (hookFailure is { } failure) throw new InvalidOperationException("Could not check for user input during EQ chat entry.", failure);
             var latest = new LastInput { Size = inputStamp.Size };
             if (!GetLastInputInfo(ref latest)) throw new Win32Exception();
             if (latest.Time != inputStamp.Time) Interlocked.Increment(ref inputVersion);
@@ -113,7 +116,7 @@ internal sealed class EqUiChatInput : EqUiLayoutCommand.ITransport
         var point = new Point { X = input.Left + (input.Right - input.Left) / 2, Y = input.Top + (input.Bottom - input.Top) / 2 };
         if (point.X < 0 || point.Y < 0 || point.X >= clientBounds.Right || point.Y >= clientBounds.Bottom
             || !ClientToScreen((nint)client.Window, ref point) || !VisibleAt(point))
-            throw new InvalidDataException("The empty EQ chat input is offscreen or covered. Bring that game window fully onscreen before loading its UI profile.");
+            throw new InvalidDataException("The empty EQ chat input is offscreen or covered. Bring that game window fully onscreen before sending the command.");
         MovePointer(point);
         movedCursor = true; movedPoint = point;
         await Task.Delay(25, cancellation);
@@ -133,7 +136,7 @@ internal sealed class EqUiChatInput : EqUiLayoutCommand.ITransport
             { hovered = true; break; }
             await Task.Delay(20, cancellation);
         }
-        if (!hovered) throw new InvalidDataException("Another EQ window covers the empty chat input, or EQ has not confirmed its position. Move that window away and try Apply again.");
+        if (!hovered) throw new InvalidDataException("Another EQ window covers the empty chat input, or EQ has not confirmed its position. Move that window away and try again.");
         var beforeClick = reader.Read(input.Address);
         if (beforeClick.Input != input || beforeClick.HasDraft || beforeClick.OtherTextInputFocused)
             throw new InvalidDataException("The empty chat input changed before clicking.");
@@ -152,10 +155,10 @@ internal sealed class EqUiChatInput : EqUiLayoutCommand.ITransport
     {
         Check(cancellation);
         ConfirmLastInput();
-        if (value is < ' ' or > '~') throw new InvalidDataException("The generated UI command contains an unsupported character.");
+        if (value is < ' ' or > '~') throw new InvalidDataException("The generated command contains an unsupported character.");
         short key = VkKeyScanExW(value, keyboardLayout);
         if (key == -1 || ((key >> 8) & ~1) != 0)
-            throw new InvalidDataException("The active keyboard layout cannot enter this UI command safely.");
+            throw new InvalidDataException("The active keyboard layout cannot enter this command safely.");
         bool shift = (key & 0x100) != 0;
         if (char.IsAsciiLetter(value) && (GetKeyState(0x14) & 1) != 0) shift = !shift;
         uint mapped = MapVirtualKeyExW((uint)(key & 0xff), 4, keyboardLayout);
@@ -237,7 +240,7 @@ internal sealed class EqUiChatInput : EqUiLayoutCommand.ITransport
     {
         cancellation.ThrowIfCancellationRequested();
         if (!Available() || GetForegroundWindow() != (nint)client.Window || Interlocked.Read(ref inputVersion) != 0 || AnyHeld())
-            throw new InvalidDataException("Input, focus or window geometry changed. The UI command was stopped.");
+            throw new InvalidDataException("Input, focus or window geometry changed. The EQ command was stopped.");
     }
 
     private bool Available()
@@ -257,7 +260,7 @@ internal sealed class EqUiChatInput : EqUiLayoutCommand.ITransport
         return hit != 0 && GetAncestor(hit, 2) == (nint)client.Window && MonitorFromPoint(point, 0) != 0;
     }
 
-    private static bool AnyHeld()
+    internal static bool AnyHeld()
     {
         for (int key = 1; key < 256; key++) if ((GetAsyncKeyState(key) & 0x8000) != 0) return true;
         return false;
