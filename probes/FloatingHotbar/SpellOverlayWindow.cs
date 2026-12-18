@@ -16,7 +16,6 @@ internal sealed partial class SpellOverlayWindow : W.Window
     private FloatingTheme theme;
     private readonly Dictionary<(int, int, bool), (C.TextBlock Time, C.Image Icon, C.TextBlock Present, C.TextBlock Detail, C.Border Border)> rows = [];
     private readonly Dictionary<int, int> seenIcons = [];
-    // The frame each spell button returns to when it isn't hovered or repeating.
     private readonly Dictionary<C.Border, (M.Brush Brush, W.Thickness Thickness)> normalSpellRepeatBorders = [];
     private readonly Dictionary<C.Border, string> normalSpellRepeatHints = [];
     private string layoutKey = "";
@@ -128,7 +127,6 @@ internal sealed partial class SpellOverlayWindow : W.Window
             for (int i = 0; i < 3; i++) packed.ColumnDefinitions.Add(new());
             if (allRows.Length > 0) body.Children.Add(packed);
             int packedRow = 0, packedColumn = 0;
-            // Consecutive icon-only spells share one wrapping row, as many as the column width allows.
             C.WrapPanel? iconRun = null;
             foreach (var (row, child) in allRows)
             {
@@ -173,7 +171,6 @@ internal sealed partial class SpellOverlayWindow : W.Window
                 }
                 else if (iconOnly)
                 {
-                    // Only the icon remains; the frame color carries the status, set on every poll below.
                     grid.ColumnDefinitions.Clear(); grid.Margin = new(0);
                     labels.Visibility = W.Visibility.Collapsed; time.Visibility = W.Visibility.Collapsed;
                     rowBorder.BorderThickness = new(IconOnlyFrame); rowBorder.Padding = new(3); rowBorder.Margin = new(0, 0, 4, 5);
@@ -229,7 +226,6 @@ internal sealed partial class SpellOverlayWindow : W.Window
             bool compact = !child && parent.View is OverlayButtonView.Compact or OverlayButtonView.IconOnly;
             SetDetail(controls.Present, compact ? "" : present); SetDetail(controls.Detail, compact ? "" : detail);
             string description = SpellHoverText(parent, row.Name);
-            // Icon only hides the status text, so its hover text carries the status or time left instead.
             string hover = iconOnly ? description + "\n" + row.Time : description;
             if (iconOnly) ShowIconOnlyStatus(controls.Border, row);
             controls.Border.ToolTip = hover;
@@ -255,10 +251,8 @@ internal sealed partial class SpellOverlayWindow : W.Window
         }
     }
     private const string AppliedBackground = "#1E4A2E", AppliedBorder = "#4FB36D", MissingBackground = "#531F29", MissingBorder = "#BB5862";
-    // Icon-only frames are thicker than other spell buttons, so status color reads at icon size.
     private const double IconOnlyFrame = 2;
-    // Green only when every part of the watched spell is on the target and red while something is missing.
-    // Other states (caster unknown, spell data unavailable, a part not confirmed) keep the plain frame.
+    // Red means missing. Unknown casters, unavailable data and unconfirmed parts keep the plain frame.
     private void ShowIconOnlyStatus(C.Border border, WatchedSpellRow row)
     {
         var (background, frame) = row.Applied ? (AppliedBackground, AppliedBorder)

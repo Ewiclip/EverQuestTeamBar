@@ -36,11 +36,10 @@ internal sealed record WatchedSpellRow(int Priority, SpellWatch Rule, string Sta
     WatchedSpellRow[]? Children = null, string? CasterName = null, string? MatchedSpellName = null)
 {
     public int? DisplayPriority { get; init; }
-    // Required parts left out of Children because they are missing and the rule hides missing rows.
     public int HiddenParts { get; init; }
     public string Name => Rule.DisplayName;
     public bool Missing => State == "Missing" || Children?.Any(c => c.Missing) == true;
-    // Every required part is on the target, including parts hidden from Children.
+    // Parts hidden by Show missing still count, so a partly missing group is never applied.
     public bool Applied => Children is { } children ? HiddenParts == 0 && children.All(c => c.State == "Active") : State == "Active";
     public string Time => Children is { } children ? children.Any(c => c.Missing) ? $"{children.Count(c => c.Missing)} missing"
         : children.Any(c => c.State != "Active") ? "Check caster"

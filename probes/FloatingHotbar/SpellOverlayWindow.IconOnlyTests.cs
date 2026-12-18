@@ -62,8 +62,6 @@ internal sealed partial class SpellOverlayWindow
         TestIconOnlyGroups(check);
     }
 
-    // A grouped (triggered) spell is green only when every required part is on the target,
-    // including parts hidden by Show missing, and its frame follows each poll.
     private static void TestIconOnlyGroups(Action<bool, string> check)
     {
         var (original, capture, catalog) = SpellOverlayTests.GroupFixture();
@@ -99,8 +97,6 @@ internal sealed partial class SpellOverlayWindow
         finally { window.Close(); }
     }
 
-    // Clicking, holding to repeat and pencil-mode editing behave as they do for Compact,
-    // including for an icon on the second line of a wrapped run.
     internal static async Task TestIconOnlyInteraction(Action<bool, string> check)
     {
         var (original, capture) = SpellOverlayTests.Fixture();
