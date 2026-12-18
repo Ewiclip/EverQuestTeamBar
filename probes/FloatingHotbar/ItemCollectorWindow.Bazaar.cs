@@ -13,7 +13,7 @@ public partial class ItemCollectorWindow
     internal Func<DateTimeOffset> BazaarClock = () => DateTimeOffset.UtcNow;
     private CollectionProgress? collectionProgress;
     private string? collectionError, selectedCollectionExport;
-    private DateTimeOffset nextCollectionSearch;
+    private DateTimeOffset nextCollectionSearch; private int collectionMatches;
     private bool fillingCollectionChoices, collectionFailed;
     internal Func<DetectedClient, string[]> CollectionExports = client =>
         CollectionProgressReader.Find(CollectorBuild.ForClient(client).InstallationPath, client.Character.Name);
@@ -27,7 +27,7 @@ public partial class ItemCollectorWindow
     { if (!fillingCollectionChoices) UpdateBazaar(); }
 
     private void ResetCollections()
-    { collectionProgress = null; collectionError = selectedCollectionExport = null; collectionFailed = false; nextCollectionSearch = default; }
+    { collectionProgress = null; collectionError = selectedCollectionExport = null; collectionFailed = false; nextCollectionSearch = default; collectionMatches = 0; }
 
     private void ChooseCollectionExport_Click(object sender, W.RoutedEventArgs e)
     {
@@ -53,7 +53,10 @@ public partial class ItemCollectorWindow
         nextCollectionSearch = now.AddSeconds(5);
         try
         {
-            string[] exports = selectedCollectionExport is { } chosen ? [chosen] : CollectionExports(client); collectionFailed = false;
+            // Keep looking up every match after a choice, so a wrong pick can still be changed.
+            string[] matches = CollectionExports(client); collectionMatches = matches.Length; collectionFailed = false;
+            if (selectedCollectionExport is { } chosen && !matches.Contains(chosen, StringComparer.OrdinalIgnoreCase)) selectedCollectionExport = null;
+            string[] exports = selectedCollectionExport is { } picked ? [picked] : matches;
             if (exports.Length != 1)
             {
                 collectionProgress = null;
@@ -130,7 +133,8 @@ public partial class ItemCollectorWindow
         BazaarCollectionHint.Text = collectionError ?? (collectionProgress is { } listed && missing && !collectionFilter
             ? $"{Path.GetFileName(listed.Path)} has no {choice!.Expansion} collections, so all listings stay visible. Run /outputfile achievements again if it is out of date."
             : "Run /outputfile achievements in EverQuest to compare listings with this character's collections.");
-        BazaarCollectionHintRow.Visibility = collectionProgress is null || missing && !collectionFilter ? W.Visibility.Visible : W.Visibility.Collapsed;
+        BazaarCollectionHint.Visibility = collectionProgress is null || missing && !collectionFilter ? W.Visibility.Visible : W.Visibility.Collapsed;
+        BazaarChooseExport.Visibility = !review && collectionMatches > 1 ? W.Visibility.Visible : W.Visibility.Collapsed;
         BazaarCollectionHint.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
             collectionFailed ? "Error" : "Muted");
         if (!bazaarRows.SequenceEqual(next))
@@ -154,7 +158,7 @@ public partial class ItemCollectorWindow
         if (threshold is not null && bazaarComparison.BazaarAvailable && !bazaarComparison.DepotAvailable)
             BazaarState.Text += " Stock filter will apply when depot quantities are verified; unknown stock stays visible.";
         if (missing && !collectionFilter && bazaarComparison.BazaarAvailable)
-            BazaarState.Text += collectionProgress is null ? " Collection filter will apply when an achievements export is found; all listings stay visible."
+            BazaarState.Text += collectionProgress is null ? " Collection filter will apply when this character's achievements export is read; all listings stay visible."
                 : $" Collection filter will apply when the achievements export lists {choice!.Expansion}; all listings stay visible.";
         BazaarState.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
             bazaarComparison.DepotAvailable ? "Success" : "Muted");

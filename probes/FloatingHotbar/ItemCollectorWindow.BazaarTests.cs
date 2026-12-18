@@ -111,7 +111,7 @@ public partial class ItemCollectorWindow
                     window.AcceptBazaar(bazaar); window.CollectionExports = _ => [exportPath]; window.nextCollectionSearch = default; window.UpdateBazaar();
                     object Choice(string label) => window.BazaarCollectionFilter.Items.Cast<object>().Single(item => item.ToString() == label);
                     Check(window.bazaarRows.Length == 3 && window.bazaarRows[1].CollectionDisplay == "Missing · Tainted Love"
-                        && window.bazaarRows[0].CollectionDisplay == "Collected" && (window.BazaarCollectionFilter.ToolTip as string)?.Contains("Fixture_server-Achievements.txt") == true && window.BazaarCollectionHintRow.Visibility != W.Visibility.Visible
+                        && window.bazaarRows[0].CollectionDisplay == "Collected" && (window.BazaarCollectionFilter.ToolTip as string)?.Contains("Fixture_server-Achievements.txt") == true && window.BazaarCollectionHint.Visibility != W.Visibility.Visible
                         && window.BazaarCollectionFilter.SelectedItem?.ToString() == "All listings",
                         $"{theme}: the achievements export labels each listing without hiding any until a filter is chosen.");
                     window.BazaarCollectionFilter.SelectedItem = Choice("Items missing from Favors of Fortune");
@@ -119,22 +119,31 @@ public partial class ItemCollectorWindow
                         && window.Counts.Text.Contains("1 of 3") && window.Counts.Text.Contains("2 hidden by collections"),
                         $"{theme}: choosing an expansion shows only listings that character still needs for it.");
                     window.CollectionExports = _ => []; window.nextCollectionSearch = default; window.UpdateBazaar();
-                    Check(window.bazaarRows.Length == 3 && window.BazaarState.Text.Contains("Collection filter will apply")
-                        && window.BazaarCollectionHintRow.Visibility == W.Visibility.Visible && window.BazaarCollectionHint.Text.Contains("/outputfile achievements")
+                    Check(window.bazaarRows.Length == 3 && window.BazaarState.Text.Contains("Collection filter will apply") && window.BazaarChooseExport.Visibility != W.Visibility.Visible
+                        && window.BazaarCollectionHint.Visibility == W.Visibility.Visible && window.BazaarCollectionHint.Text.Contains("/outputfile achievements")
                         && window.BazaarCollectionFilter.SelectedItem?.ToString() == "Items missing from Favors of Fortune",
                         $"{theme}: a missing export shows every listing and keeps the chosen expansion for when it returns.");
                     window.CollectionExports = _ => [exportPath, olderExport]; window.nextCollectionSearch = default; window.UpdateBazaar();
                     Check(window.bazaarRows.Length == 3 && window.BazaarCollectionHint.Text.Contains("More than one server")
-                        && window.BazaarCollectionHintRow.Visibility == W.Visibility.Visible && !window.Counts.Text.Contains("hidden by collections"),
-                        $"{theme}: exports from several servers are never guessed between, so every listing stays visible.");
-                    window.selectedCollectionExport = olderExport; window.nextCollectionSearch = default; window.UpdateBazaar();
+                        && window.BazaarCollectionHint.Visibility == W.Visibility.Visible && !window.Counts.Text.Contains("hidden by collections")
+                        && window.BazaarState.Text.Contains("will apply when this character's achievements export is read")
+                        && window.BazaarChooseExport.Visibility == W.Visibility.Visible,
+                        $"{theme}: exports from several servers are never guessed between, so every listing stays visible and Choose export appears.");
+                    window.CollectionExports = _ => [exportPath, swappedExport]; window.selectedCollectionExport = swappedExport; window.nextCollectionSearch = default; window.UpdateBazaar();
+                    Check(window.bazaarRows.Length == 2 && window.bazaarRows.All(row => row.Name == "Fixture collectible")
+                        && window.BazaarChooseExport.Visibility == W.Visibility.Visible,
+                        $"{theme}: after picking one server's export, Choose export stays available to change it.");
+                    window.selectedCollectionExport = exportPath; window.nextCollectionSearch = default; window.UpdateBazaar();
+                    Check(window.bazaarRows.Length == 1 && window.bazaarRows[0].Name == "Needed collectible",
+                        $"{theme}: picking the other export corrects the listings.");
+                    window.CollectionExports = _ => [exportPath, olderExport]; window.selectedCollectionExport = olderExport; window.nextCollectionSearch = default; window.UpdateBazaar();
                     Check(window.bazaarRows.Length == 3 && window.BazaarCollectionHint.Text.Contains("has no Favors of Fortune collections")
-                        && window.BazaarCollectionHintRow.Visibility == W.Visibility.Visible && window.BazaarState.Text.Contains("lists Favors of Fortune")
+                        && window.BazaarCollectionHint.Visibility == W.Visibility.Visible && window.BazaarState.Text.Contains("lists Favors of Fortune")
                         && !window.Counts.Text.Contains("hidden by collections") && window.BazaarCollectionFilter.SelectedItem?.ToString() == "Items missing from Favors of Fortune",
                         $"{theme}: an export without the chosen expansion is unknown progress, so it hides nothing and says why.");
-                    window.ResetCollections(); window.CollectionExports = _ => [exportPath]; window.UpdateBazaar();
-                    Check(window.bazaarRows.Length == 1 && window.selectedCollectionExport is null,
-                        $"{theme}: the chosen expansion applies again once its export is found, and a chosen export is forgotten with the client.");
+                    window.CollectionExports = _ => [exportPath]; window.nextCollectionSearch = default; window.UpdateBazaar();
+                    Check(window.bazaarRows.Length == 1 && window.selectedCollectionExport is null && window.BazaarChooseExport.Visibility != W.Visibility.Visible,
+                        $"{theme}: a pick that no longer matches is dropped, and the chosen expansion applies again with the one export, without Choose export.");
                     window.AcceptBazaar(bazaar with { ReportedResultCount = 1, Items = [bazaar.Items[0]] });
                     Check(window.bazaarRows.Length == 0 && window.BazaarEmpty.Text == "None of these listings are items missing from Favors of Fortune. Choose All listings to show them.",
                         $"{theme}: an empty collection filter says which choice hid the listings.");
@@ -160,6 +169,14 @@ public partial class ItemCollectorWindow
                     Check(window.BazaarCollectionFilter.IsVisible && Math.Abs(window.BazaarCollectionFilter.TranslatePoint(new W.Point(0, 0), window.CollectorRoot).Y
                             - window.BazaarStockThreshold.TranslatePoint(new W.Point(0, 0), window.CollectorRoot).Y) < 12,
                         $"{theme}: Show shares the stock filter row so the collection filter never shrinks the list.");
+                    double listTop = window.BazaarList.TranslatePoint(new W.Point(0, 0), window.CollectorRoot).Y;
+                    window.CollectionExports = _ => [exportPath, olderExport]; window.nextCollectionSearch = default; window.UpdateBazaar(); await Layout();
+                    Check(window.BazaarChooseExport.IsVisible && Math.Abs(window.BazaarChooseExport.TranslatePoint(new W.Point(0, 0), window.CollectorRoot).Y
+                            - window.BazaarStockThreshold.TranslatePoint(new W.Point(0, 0), window.CollectorRoot).Y) < 12,
+                        $"{theme}: Choose export fits on the filter row at minimum viewer size.");
+                    window.CollectionExports = _ => [exportPath]; window.nextCollectionSearch = default; window.UpdateBazaar(); await Layout();
+                    Check(Math.Abs(window.BazaarList.TranslatePoint(new W.Point(0, 0), window.CollectorRoot).Y - listTop) < 1,
+                        $"{theme}: the list returns to its height once one export matches.");
 
                     window.depotError = "Synthetic failed read"; window.UpdateSummary();
                     Check(window.bazaarRows.Length == 3 && window.bazaarRows.All(row => row.DepotQuantity is null && row.DepotQuantityDisplay == "—")
