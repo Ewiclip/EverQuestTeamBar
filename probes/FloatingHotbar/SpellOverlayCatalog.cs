@@ -9,7 +9,8 @@ internal sealed class SpellOverlayCatalog
     private readonly SpellNames source;
     private readonly Dictionary<int, LocalSpellRecord[]> groups;
     private readonly Dictionary<string, LocalSpellRecord[]> ungroupedNames, ungroupedLetters;
-    private readonly Dictionary<int, int[]> appliedBy;
+    private readonly Dictionary<int, int[]> parentsOf;
+    private readonly HashSet<string> rankedNames;
     private readonly Dictionary<int, TriggeredSpellPlan> plans = [];
     private readonly Dictionary<int, int[]> rankFamilies = [];
     private Dictionary<string,int>? abilityIcons;
@@ -26,6 +27,8 @@ internal sealed class SpellOverlayCatalog
         return abilityIcons.TryGetValue(name, out int icon) ? icon : null;
     }
     private static readonly TriggeredSpellPlan Ordinary = new([]);
+    private static readonly int[] LimitSpells = [339, 340, 360, 361, 374, 383, 481],
+        BaseSpells = [85, 201, 289, 323, 333, 373, 406, 419, 427, 429, 442, 443, 453];
     private const string NumberedBleedPrefix = "Languid Bite Bleed ";
     private static readonly Regex RomanRank = new(@"\AM{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -40,9 +43,12 @@ internal sealed class SpellOverlayCatalog
         ungroupedLetters = (source.Records?.Values ?? []).Where(s => s.Group == 0 && LetterRank(s.Name) > 0)
             .GroupBy(s => LetterName(s.Name), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.OrdinalIgnoreCase);
-        appliedBy = (source.Records?.Values ?? []).SelectMany(s => s.Effects
-            .Where(e => e is { Attribute: 374, Base: 100, Formula: 100, Maximum: 0 }).Select(e => (Child: e.Limit, Parent: s.Id)))
+        parentsOf = (source.Records?.Values ?? []).SelectMany(s => s.Effects.Select(e => (Parent: s.Id,
+                Child: LimitSpells.Contains(e.Attribute) ? e.Limit : BaseSpells.Contains(e.Attribute) ? e.Base : 0)))
+            .Where(p => p.Child > 0 && p.Child != p.Parent)
             .GroupBy(p => p.Child).ToDictionary(g => g.Key, g => g.Select(p => p.Parent).Distinct().ToArray());
+        rankedNames = (source.Records?.Values ?? []).Where(s => RankName(s.Name).Length != s.Name.Length)
+            .Select(s => RankName(s.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
     internal bool SameRankFamily(int firstSpellId, int secondSpellId) =>
         firstSpellId == secondSpellId || MatchingSpellIds(firstSpellId).Contains(secondSpellId);
@@ -52,9 +58,8 @@ internal sealed class SpellOverlayCatalog
         if (rankFamilies.TryGetValue(spellId, out var cached)) return cached;
         int[] Exact() => rankFamilies[spellId] = [spellId];
         if (source.Error is not null || source.Records is null || !source.Records.TryGetValue(spellId, out var spell)) return Exact();
-        if (LetterRank(spell.Name) > 0)
+        if (LetterFamily(spell, []) is { } letters)
         {
-            if (LetterFamily(spell) is not { } letters) return Exact();
             foreach (int member in letters) rankFamilies[member] = letters;
             return letters;
         }
@@ -83,24 +88,26 @@ internal sealed class SpellOverlayCatalog
         return family;
     }
     // Azia, Beza and Caza also name variants inside numbered ranks, so they count as
-    // ranks I–III only when installed rank metadata or each rank's guaranteed parent agrees.
-    private int[]? LetterFamily(LocalSpellRecord spell)
+    // ranks I–III only when installed rank metadata or every parent naming them agrees.
+    private int[]? LetterFamily(LocalSpellRecord spell, HashSet<int> visiting)
     {
+        if (LetterRank(spell.Name) == 0 || rankedNames.Contains(spell.Name) || !visiting.Add(spell.Id)) return null;
         string name = LetterName(spell.Name);
         var members = spell.Group > 0 ? groups.GetValueOrDefault(spell.Group) : ungroupedLetters.GetValueOrDefault(name);
-        var ranks = (members ?? []).Where(s => s.Group == spell.Group && LetterRank(s.Name) > 0
+        var ranks = (members ?? []).Where(s => s.Group == spell.Group && LetterRank(s.Name) > 0 && !rankedNames.Contains(s.Name)
             && LetterName(s.Name).Equals(name, StringComparison.OrdinalIgnoreCase)
             && s.Target == spell.Target && s.PlayerSpell == spell.PlayerSpell && (s.Duration > 0) == (spell.Duration > 0)).ToArray();
         if (ranks.Length < 2 || ranks.Select(s => LetterRank(s.Name)).Distinct().Count() != ranks.Length) return null;
-        if (spell.Group > 0 ? ranks.Any(s => s.Rank != LetterRank(s.Name))
-            : ranks.Select(RankedParent).ToArray() is var parents && (parents.Any(p => p is null) || parents.Any(p => !SameRankFamily(parents[0]!.Id, p!.Id))))
+        if (!(spell.Group > 0 && ranks.All(s => s.Rank == LetterRank(s.Name)))
+            && !ranks.All(s => parentsOf.GetValueOrDefault(s.Id) is { Length: > 0 } parents
+                && parents.All(p => ParentRank(source.Records![p], visiting) == LetterRank(s.Name))))
             return null;
         return ranks.OrderBy(s => LetterRank(s.Name)).Select(s => s.Id).ToArray();
     }
-    private LocalSpellRecord? RankedParent(LocalSpellRecord child) =>
-        appliedBy.GetValueOrDefault(child.Id) is [int id] && source.Records!.GetValueOrDefault(id) is { Group: > 0 } parent
-        && LetterRank(parent.Name) == 0 && NumberedBleedRank(parent.Name) == 0
-        && parent.Rank == LetterRank(child.Name) && NameRank(parent.Name) == parent.Rank ? parent : null;
+    private int ParentRank(LocalSpellRecord parent, HashSet<int> visiting) =>
+        LetterRank(parent.Name) > 0 && !rankedNames.Contains(parent.Name)
+            ? LetterFamily(parent, [.. visiting]) is null ? 0 : LetterRank(parent.Name)
+            : NumberedBleedRank(parent.Name) == 0 && MatchingSpellIds(parent.Id).Length > 1 ? NameRank(parent.Name) : 0;
     internal bool CastsEffect(int sourceId, int effectId)
     {
         if (source.Records?.GetValueOrDefault(sourceId) is not { Target: 5, Duration: <= 1 } parent ||

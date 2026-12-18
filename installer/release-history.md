@@ -2,7 +2,7 @@
 
 ## 0.1.0-beta.37
 
-- Watched spells now treat effects named Azia, Beza and Caza as ranks I, II and III of one spell when EverQuest's spell data confirms it, such as the target effect from each rank of Obliterator's Pact. Watching any one of them counts the others as present. Other Azia, Beza and Caza names, which some spell lines use for variants rather than ranks, still count only themselves.
+- Watched spells now treat effects named Azia, Beza and Caza as ranks I, II and III of one spell when EverQuest's spell data confirms it, such as the effects from each rank of Obliterator's Pact or Ro's Burning Cloak. Watching any one of them counts the others as present. Names the spell data can't confirm as ranks, such as the Flames of Power variants, still count only themselves; add the other ranks under Also counts as present if you need them.
 
 ## 0.1.0-beta.36
 
