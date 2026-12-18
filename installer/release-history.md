@@ -1,5 +1,9 @@
 # Team Bar release history
 
+## 0.1.0-beta.36
+
+- In Data Collection → Bazaar, Show can limit listings to items the selected character still needs for a collection, from any expansion or one you choose, such as Items missing from Favors of Fortune. Run /outputfile achievements in EverQuest first. Team Bar reads that character's newest export from the EverQuest folder and checks it again every few seconds, so run the command again after collecting items. The new Collection column shows Missing with the collection's name, Collected, or — for other items. Without an export, every listing stays visible.
+
 ## 0.1.0-beta.35
 
 - Choose Button view → Icon only on a watched spell to fit more spells in a column. Icons wrap to the available width. Green means active, red means missing, and a plain frame means unconfirmed. Hover for the time or status. Thanks to @fadwen for the design and implementation in PR #15.
