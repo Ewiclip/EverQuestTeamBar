@@ -1,5 +1,9 @@
 # Team Bar release history
 
+## 0.1.0-beta.35
+
+- Floating buttons no longer take keyboard focus from EverQuest when they appear, return after being hidden, or switch in and out of always-on-top mode. Thanks to @fadwen for the fix in PR #17.
+
 ## 0.1.0-beta.34
 
 - In Settings → Keyboard Shortcuts, record All assist sender to have connected group members in the same zone assist the active EQ character. Team Bar uses each recipient’s F2–F6 group order, skips targeting if the sender is already selected and verifies the sender before pressing Assist. Requires a supported Live build and spell bar data.
