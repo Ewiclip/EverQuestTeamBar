@@ -331,7 +331,7 @@ public partial class ItemCollectorWindow : W.Window
         history = new(); inspectionCapture = null; lootCapture = null;
         merchantCapture = null; merchantRowsFingerprint = null;
         ResetDepot();
-        ResetBazaar();
+        ResetCollections(); ResetBazaar();
         ResetTarget();
         ResetGathering();
         itemError = recipeError = inspectionError = lootError = merchantError = null;
