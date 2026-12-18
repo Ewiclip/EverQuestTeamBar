@@ -8,7 +8,7 @@ internal sealed record CollectionProgress(string Path, DateTime WrittenUtc, stri
 }
 
 // /outputfile achievements writes "Expansion: Category" headers, then achievements
-// and their parts indented by tabs and led by C, I or L. Only Collections are read.
+// and their parts indented by tabs and led by C, I or L. YoDP also contains collectible sets.
 internal static class CollectionProgressReader
 {
     internal const string Suffix = "-Achievements.txt";
@@ -22,43 +22,90 @@ internal static class CollectionProgressReader
         && Path.GetFileName(path).StartsWith(character + "_", StringComparison.OrdinalIgnoreCase)
         && Path.GetFileName(path).EndsWith(Suffix, StringComparison.OrdinalIgnoreCase);
 
+    private static InvalidDataException Incomplete() => new("The achievements export is incomplete. Run /outputfile achievements again.");
+
     internal static CollectionProgress Load(string path)
     {
-        var written = File.GetLastWriteTimeUtc(path);
-        var progress = Parse(path, written, File.ReadAllLines(path, System.Text.Encoding.Latin1));
-        if (File.GetLastWriteTimeUtc(path) != written) throw new IOException("The achievements export changed while reading.");
-        return progress;
+        // Refuse concurrent writers and a partial last line. Keep the handle only for the read.
+        DateTime written;
+        string text;
+        using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (var reader = new StreamReader(file, System.Text.Encoding.Latin1))
+        {
+            written = File.GetLastWriteTimeUtc(path);
+            text = reader.ReadToEnd();
+            if (!text.EndsWith('\n') || File.GetLastWriteTimeUtc(path) != written) throw Incomplete();
+        }
+        return Parse(path, written, text.Split('\n').Select(line => line.TrimEnd('\r')));
     }
 
     internal static CollectionProgress Parse(string path, DateTime writtenUtc, IEnumerable<string> lines)
     {
+        const string darkpaw = "Year of Darkpaw";
         string? expansion = null, collection = null;
-        var expansions = new List<string>(); var achievements = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var expansions = new List<string>();
+        var achievements = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var parts = new List<(string Name, CollectionItem Item)>();
+        var group = new List<(string Name, bool Collected)>();
+        int sectionStart = 0;
+
+        void FinishGroup()
+        {
+            if (collection is null || expansion is null) return;
+            if (group.Count == 0) throw Incomplete();
+            // Events: YoDP mixes eight-piece zone collections with single-task achievements
+            // and multi-step key awards. Only the collections have both the zone and eight parts.
+            if (expansion != darkpaw || (collection.Contains(" (") && collection.EndsWith(')') && group.Count == 8))
+            {
+                achievements.Add(collection);
+                foreach (var part in group)
+                    parts.Add((part.Name, new(expansion, collection, part.Collected)));
+            }
+            collection = null;
+            group.Clear();
+        }
+
+        void FinishSection()
+        {
+            FinishGroup();
+            if (expansion is not null && parts.Count == sectionStart) throw Incomplete();
+            sectionStart = parts.Count;
+        }
+
         foreach (string line in lines)
         {
+            if (string.IsNullOrWhiteSpace(line)) continue;
             int tab = line.IndexOf('\t');
             if (tab < 0)
             {
-                int colon = line.LastIndexOf(": ", StringComparison.Ordinal); collection = null;
-                expansion = colon > 0 && line[(colon + 2)..].Trim() == "Collections" ? line[..colon].Trim() : null;
+                FinishSection();
+                int colon = line.LastIndexOf(": ", StringComparison.Ordinal);
+                if (expansion is not null && colon < 1) throw Incomplete();
+                expansion = line == "Events: YoDP" ? darkpaw
+                    : colon > 0 && line[(colon + 2)..].Trim() == "Collections" ? line[..colon].Trim() : null;
                 if (expansion is not null && !expansions.Contains(expansion)) expansions.Add(expansion);
                 continue;
             }
             if (expansion is null) continue;
             if (line[..tab] is not ("C" or "I" or "L")) throw new InvalidDataException("The achievements export has an unsupported status.");
             bool part = line.Length > tab + 1 && line[tab + 1] == '\t';
-            string text = line[(tab + (part ? 2 : 1))..]; int end = text.IndexOf('\t');
+            string text = line[(tab + (part ? 2 : 1))..];
+            int end = text.IndexOf('\t');
             string name = (end < 0 ? text : text[..end]).Trim();
-            if (name.Length == 0) continue;
-            if (!part) { collection = name; achievements.Add(name); }
-            else if (collection is not null) parts.Add((name, new(expansion, collection, line[0] == 'C')));
+            if (name.Length == 0) throw Incomplete();
+            if (!part) { FinishGroup(); collection = name; }
+            else if (collection is null) throw Incomplete();
+            else group.Add((name, line[0] == 'C'));
         }
+        // EQ continues into another category after the collection rows. Even a clean
+        // newline in the middle of that block is not proof the export finished.
+        if (expansion is not null) throw Incomplete();
         if (expansions.Count == 0) throw new InvalidDataException("The achievements export has no collections.");
         // Meta collections list other collections as parts. Those are never items.
         var items = parts.Where(part => !achievements.Contains(part.Name))
             .GroupBy(part => part.Name, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.Select(part => part.Item).ToArray(), StringComparer.OrdinalIgnoreCase);
+        if (items.Count == 0) throw Incomplete();
         return new(path, writtenUtc, expansions.ToArray(), items);
     }
 

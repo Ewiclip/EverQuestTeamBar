@@ -67,7 +67,24 @@ internal static class CollectionProgressTests
         Check(CollectionProgressReader.FilterMissing(rows, progress, true, "Night of Shadows").Length == rows.Length
             && !CollectionProgressReader.Applies(progress, true, "Night of Shadows") && CollectionProgressReader.Applies(progress, true, "Favors of Fortune"),
             "An expansion the export does not list is unknown, so nothing is hidden.");
-        foreach (var bad in new[] { new[] { "General: Advancement" }, new[] { "Favors of Fortune: Collections", "X\tUnknown status" } })
+        var eventProgress = CollectionProgressReader.Parse("Fixture", written,
+            ["Events: YoDP", "C\tYear of Darkpaw Tasks", "C\t\tBroken Key of Steam", "C\t\tOasis of Steam",
+             "C\tBroken Key of Steam (Steamfont Mountains)", "C\t\tBroken Key of Steam",
+             "I\tBloodied Chess Set (Butcherblock Mountains)", "I\t\tA Bloodied Bishop Chess Piece\t0/1",
+             "C\t\tA Bloodied Chess Board", "I\t\tCase", "I\t\tKing", "I\t\tKnight", "I\t\tPawn", "I\t\tQueen", "I\t\tRook", "Events: Holiday"]);
+        var bishop = rows[0] with { Collections = eventProgress.Find("A Bloodied Bishop Chess Piece") };
+        Check(eventProgress.Items.Count == 8 && eventProgress.Find("Broken Key of Steam").Length == 0
+            && eventProgress.Find("A Bloodied Chess Board") is [{ Collected: true }]
+            && CollectionProgressReader.FilterMissing([bishop], eventProgress, true, null).Length == 1
+            && CollectionProgressReader.FilterMissing([bishop], eventProgress, true, "Year of Darkpaw").Length == 1,
+            "Year of Darkpaw includes missing chess pieces and excludes tasks, keys and meta achievements.");
+
+        foreach (string[] bad in new string[][] {
+            ["General: Advancement"], ["Favors of Fortune: Collections", "X\tUnknown status"],
+            ["Favors of Fortune: Collections"], ["Favors of Fortune: Collections", "I\tTainted Love"],
+            ["Favors of Fortune: Collections", "I\t\tOrphan item"],
+            [.. Fixture, "New: Collections", "I\tCut off", "I\t\tFirst item"],
+            [.. Fixture, "New: Collections", "I\tCut off"], [.. Fixture, "New: Collections"] })
         {
             bool rejected = false;
             try { CollectionProgressReader.Parse("bad", written, bad); } catch (InvalidDataException) { rejected = true; }
@@ -92,6 +109,16 @@ internal static class CollectionProgressTests
                 "A chosen export must be this character's achievements file from the selected game's folder.");
             Check(CollectionProgressReader.Load(newer) is { WrittenUtc: var loaded } loadedProgress && loaded == written
                 && loadedProgress.Find("Dead Rose").Length == 1, "Loading records the export's write time for refresh checks.");
+            using (File.Open(newer, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+            {
+                bool locked = false;
+                try { CollectionProgressReader.Load(newer); } catch (IOException) { locked = true; }
+                Check(locked, "Never filter on an export that EQ still has open for writing.");
+            }
+            File.WriteAllText(newer, string.Join("\n", Fixture));
+            bool truncated = false;
+            try { CollectionProgressReader.Load(newer); } catch (InvalidDataException) { truncated = true; }
+            Check(truncated, "An unfinished final line prevents the export from hiding listings.");
         }
         finally { Directory.Delete(folder, true); }
         CollectorFormat.WriteNew(output, new { passed = true, checks, gameInputSent = false, processMemoryRead = false });

@@ -33,7 +33,7 @@ public partial class ItemCollectorWindow : W.Window
         timer.Tick += async (_, _) => { UpdateDepotExportAvailability(); UpdateBazaar(); await WatchWindows(); await ReadNow(); };
         targetTimer.Tick += async (_, _) => await ReadTargetNow();
         Loaded += async (_, _) => await InitializeRuntime();
-        Closed += (_, _) => { closed = true; generation++; timer.Stop(); targetTimer.Stop(); CloseContributions(); };
+        Closed += (_, _) => { closed = true; generation++; ResetCollections(); timer.Stop(); targetTimer.Stop(); CloseContributions(); };
         ShowContributionStatus();
     }
     private bool runtimeInitialized;

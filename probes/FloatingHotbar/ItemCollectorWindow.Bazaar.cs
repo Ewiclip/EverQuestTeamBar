@@ -26,16 +26,35 @@ public partial class ItemCollectorWindow
     private void BazaarCollectionFilter_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     { if (!fillingCollectionChoices) UpdateBazaar(); }
 
-    private void ResetCollections()
-    { collectionProgress = null; collectionError = selectedCollectionExport = null; collectionFailed = false; nextCollectionSearch = default; collectionMatches = 0; }
+    private Task collectionRefresh = Task.CompletedTask;
+    private CancellationTokenSource? collectionRequest;
+    private bool CanReadCollections => !review && !closed && !paused && DataCollectionAccess.CanCollect
+        && DataTabs.SelectedItem == BazaarTab;
+
+    private void ResetCollections(bool keepChoice = false)
+    {
+        collectionRequest?.Cancel();
+        collectionRequest = null;
+        collectionProgress = null;
+        collectionError = null;
+        collectionFailed = false;
+        nextCollectionSearch = default;
+        collectionMatches = 0;
+        if (!keepChoice) selectedCollectionExport = null;
+    }
 
     private void ChooseCollectionExport_Click(object sender, W.RoutedEventArgs e)
     {
-        if (review || ClientChoice.SelectedItem is not DetectedClient client) return;
+        if (!CanReadCollections || ClientChoice.SelectedItem is not DetectedClient client) return;
+        int version = generation;
         string installation = CollectorBuild.ForClient(client).InstallationPath;
         var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "EverQuest achievements export (*" + CollectionProgressReader.Suffix + ")|*" + CollectionProgressReader.Suffix,
             CheckFileExists = true, InitialDirectory = installation };
-        if (dialog.ShowDialog(DialogOwner) != true) return;
+        if (dialog.ShowDialog(DialogOwner) != true || version != generation || !CanReadCollections) return;
+        collectionRequest?.Cancel();
+        collectionRequest = null;
+        selectedCollectionExport = null;
+        collectionProgress = null;
         if (!CollectionProgressReader.MatchesClientExport(dialog.FileName, installation, client.Character.Name))
         {
             collectionProgress = null; collectionFailed = true; nextCollectionSearch = DateTimeOffset.UtcNow.AddSeconds(5);
@@ -47,27 +66,62 @@ public partial class ItemCollectorWindow
 
     private void RefreshCollections()
     {
-        if (review || ClientChoice.SelectedItem is not DetectedClient client) { ResetCollections(); FillCollectionChoices(); return; }
+        if (!CanReadCollections || ClientChoice.SelectedItem is not DetectedClient client)
+        {
+            ResetCollections(keepChoice: true);
+            FillCollectionChoices();
+            return;
+        }
         var now = DateTimeOffset.UtcNow;
-        if (now < nextCollectionSearch) return;
+        if (now < nextCollectionSearch || collectionRequest is not null) return;
         nextCollectionSearch = now.AddSeconds(5);
+        collectionRequest = new();
+        collectionRefresh = ReadCollectionsAsync(client, collectionRequest);
+    }
+
+    private async Task ReadCollectionsAsync(DetectedClient client, CancellationTokenSource request)
+    {
+        int version = generation;
+        var token = request.Token;
+        var previous = collectionProgress;
+        var chosen = selectedCollectionExport;
+        var find = CollectionExports;
+        int matches = 0;
+        string? error = null;
+        CollectionProgress? progress = null;
         try
         {
-            // Keep looking up every match after a choice, so a wrong pick can still be changed.
-            string[] matches = CollectionExports(client); collectionMatches = matches.Length; collectionFailed = false;
-            if (selectedCollectionExport is { } chosen && !matches.Contains(chosen, StringComparer.OrdinalIgnoreCase)) selectedCollectionExport = null;
-            string[] exports = selectedCollectionExport is { } picked ? [picked] : matches;
-            if (exports.Length != 1)
+            // Discovery, file metadata and parsing all stay off the dispatcher.
+            progress = await Task.Run(() =>
             {
-                collectionProgress = null;
-                collectionError = exports.Length > 1 ? $"More than one server's achievements export matches {client.Character.Name}. Choose this character's export; all listings stay visible."
-                    : $"No achievements export for {client.Character.Name}. Run /outputfile achievements in EverQuest to compare listings with their collections.";
-            }
-            else if (collectionProgress is not { } current || current.Path != exports[0] || current.WrittenUtc != File.GetLastWriteTimeUtc(exports[0]))
-            { collectionProgress = CollectionProgressReader.Load(exports[0]); collectionError = null; }
+                var paths = find(client);
+                token.ThrowIfCancellationRequested();
+                matches = paths.Length;
+                if (chosen is not null && !paths.Contains(chosen, StringComparer.OrdinalIgnoreCase)) chosen = null;
+                var path = chosen ?? (paths.Length == 1 ? paths[0] : null);
+                if (path is null) return null;
+                if (previous?.Path == path && previous.WrittenUtc == File.GetLastWriteTimeUtc(path)) return previous;
+                return CollectionProgressReader.Load(path);
+            }, token);
         }
-        catch (Exception error) { collectionProgress = null; collectionFailed = true; collectionError = "The achievements export could not be read. " + error.Message; }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+        catch (Exception ex) { error = "The achievements export could not be read. " + ex.Message; }
+        finally
+        {
+            if (collectionRequest == request) collectionRequest = null;
+            request.Dispose();
+        }
+        // A refresh started for one client or server must never filter another.
+        if (token.IsCancellationRequested || version != generation || !CanReadCollections) return;
+        selectedCollectionExport = chosen;
+        collectionProgress = progress;
+        collectionMatches = matches;
+        collectionFailed = error is not null;
+        collectionError = error ?? (progress is not null ? null : matches > 1
+            ? $"More than one server's achievements export matches {client.Character.Name}. Choose this character's export."
+            : $"No achievements export for {client.Character.Name}. Run /outputfile achievements in EverQuest.");
         FillCollectionChoices();
+        UpdateBazaar();
     }
 
     private void FillCollectionChoices()
@@ -95,6 +149,7 @@ public partial class ItemCollectorWindow
 
     private void ResetBazaar()
     {
+        if (DataTabs.SelectedItem != BazaarTab) ResetCollections(keepChoice: true);
         bazaarCapture = null; bazaarError = null;
         bazaarRows = [];
         BazaarList.ItemsSource = bazaarRows;
@@ -112,7 +167,7 @@ public partial class ItemCollectorWindow
             || selectedClient.Character.Name != capture.CharacterName || selectedClient.Character.Class != capture.CharacterClass
             || selectedClient.ClientChannel != capture.ClientChannel || selectedClient.BuildSha256 != capture.BuildSha256))
             error = "Refresh the selected character before comparing bazaar results.";
-        bool active = !review && !closed && !paused && DataCollectionAccess.CanCollect;
+        bool active = CanReadCollections;
         bazaarComparison = BazaarDepotComparison.Compare(bazaarCapture, depotCapture, BazaarClock(), error, depotError, active);
         bool validFilter = BazaarDepotComparison.TryStockThreshold(BazaarStockThreshold.Text, out int? threshold);
         BazaarStockFilterHint.Text = validFilter ? "Blank shows all listings. Unknown stock stays visible."
@@ -131,9 +186,9 @@ public partial class ItemCollectorWindow
             ? $"Using {Path.GetFileName(shown.Path)} from {shown.WrittenUtc.ToLocalTime():g}. Run /outputfile achievements again after collecting items."
             : "Uses this character's /outputfile achievements export.";
         BazaarCollectionHint.Text = collectionError ?? (collectionProgress is { } listed && missing && !collectionFilter
-            ? $"{Path.GetFileName(listed.Path)} has no {choice!.Expansion} collections, so all listings stay visible. Run /outputfile achievements again if it is out of date."
+            ? $"{Path.GetFileName(listed.Path)} has no {choice!.Expansion} collections, so the collection filter is inactive. Run /outputfile achievements again if it is out of date."
             : "Run /outputfile achievements in EverQuest to compare listings with this character's collections.");
-        BazaarCollectionHint.Visibility = collectionProgress is null || missing && !collectionFilter ? W.Visibility.Visible : W.Visibility.Collapsed;
+        BazaarCollectionHint.Visibility = active && (collectionProgress is null || missing && !collectionFilter) ? W.Visibility.Visible : W.Visibility.Collapsed;
         BazaarChooseExport.Visibility = !review && collectionMatches > 1 ? W.Visibility.Visible : W.Visibility.Collapsed;
         BazaarCollectionHint.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
             collectionFailed ? "Error" : "Muted");
@@ -158,8 +213,8 @@ public partial class ItemCollectorWindow
         if (threshold is not null && bazaarComparison.BazaarAvailable && !bazaarComparison.DepotAvailable)
             BazaarState.Text += " Stock filter will apply when depot quantities are verified; unknown stock stays visible.";
         if (missing && !collectionFilter && bazaarComparison.BazaarAvailable)
-            BazaarState.Text += collectionProgress is null ? " Collection filter will apply when this character's achievements export is read; all listings stay visible."
-                : $" Collection filter will apply when the achievements export lists {choice!.Expansion}; all listings stay visible.";
+            BazaarState.Text += collectionProgress is null ? " Collection filter will apply when this character's achievements export is read."
+                : $" Collection filter will apply when the achievements export lists {choice!.Expansion}.";
         BazaarState.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
             bazaarComparison.DepotAvailable ? "Success" : "Muted");
         Counts.Text = bazaarComparison.BazaarAvailable ? (threshold is not null || collectionFilter
