@@ -2,8 +2,8 @@
 
 ## 0.1.0-beta.34
 
-- Watched spells can use Button view → Icon only, which shows just the spell icon. A green frame means the spell is on the target, red means it’s missing, and a plain frame means Team Bar can’t confirm it. Icon-only spells share rows, and their hover text adds the time left or status. Saved action buttons keep Compact and Spell list.
-- Grouped spells with Show missing off count every part, such as “1 of 2 active”, instead of only the parts shown.
+- Watched spells can use Button view → Icon only, which shows just the spell icon. A green frame means the spell is on the target (every part, for grouped spells), red means it’s missing, and a plain frame means Team Bar can’t confirm it, such as when the caster is unknown. Icon-only spells fit as many per row as the column allows, and their hover text adds the time left or status. Saved action buttons keep Compact and Spell list.
+- Grouped spells with Show if missing off now show how many of all their parts are active, such as “1 of 2 active”, in every button view, instead of counting only the parts shown.
 
 ## 0.1.0-beta.33
 
