@@ -1,5 +1,9 @@
 # Team Bar release history
 
+## 0.1.0-beta.34
+
+- With Keep overlays on top only while EverQuest or Team Bar is active turned on, the Team Bar tray menu stays open again, so you can choose Exit Team Bar. Floating buttons no longer take focus when overlays switch between on top and covered.
+
 ## 0.1.0-beta.33
 
 - In Settings → General, you can let other apps cover Team Bar overlays. Spell bars, containers and floating controls stay visible wherever they’re unobstructed. They regain their usual stacking when you return to EverQuest or Team Bar. The setting is off by default.

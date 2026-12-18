@@ -77,7 +77,7 @@ internal sealed partial class FloatingWorkspace : Form
         Write("input_identities_bound", new { clients = current });
         Text = "Team Bar · Floating buttons"; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false;
         Icon = AppBranding.ApplicationIcon;
-        AutoScaleMode = AutoScaleMode.None; StartPosition = FormStartPosition.Manual; TopMost = TeamBarApplication.OverlayTopmost; DoubleBuffered = true;
+        AutoScaleMode = AutoScaleMode.None; StartPosition = FormStartPosition.Manual; overlayPinned = TeamBarApplication.OverlayTopmost; DoubleBuffered = true;
         Disposed += (_, _) => { tooltipTimer.Dispose(); actionTooltip.Dispose(); };
         tooltipTimer.Tick += (_, _) =>
         {
@@ -120,6 +120,11 @@ internal sealed partial class FloatingWorkspace : Form
     }
     protected override bool ShowWithoutActivation => true;
     private bool surfacesReady;
+    // Form.TopMost activates the window whenever WinForms applies it (at first show
+    // and on every change), even with WS_EX_NOACTIVATE. Activation takes focus from
+    // the game and closes open menus such as the tray menu, so the band is kept here
+    // and applied only with the window style and NOACTIVATE stacking.
+    private bool overlayPinned;
     private void UpdateSurfaceVisibility()
     {
         if (connected && surfacesReady && surfaces.Count > 0)
@@ -127,7 +132,7 @@ internal sealed partial class FloatingWorkspace : Form
             if (!Visible)
             {
                 Show();
-                if (!TeamBarApplication.OverlayTopmost) SetOverlayTopmost(false);
+                SetOverlayTopmost(TeamBarApplication.OverlayTopmost);
             }
         }
         else if (Visible) Hide();
@@ -135,13 +140,20 @@ internal sealed partial class FloatingWorkspace : Form
 
     internal void SetOverlayTopmost(bool pinned)
     {
-        TopMost = pinned;
+        overlayPinned = pinned;
         if (Visible && (!pinned || !GameViewStacking.IsTopmost(Handle)))
             GameViewStacking.SetBand(Handle, pinned);
     }
 
     protected override CreateParams CreateParams
-    { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80; p.ExStyle &= ~0x40000; return p; } }
+    {
+        get
+        {
+            var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80; p.ExStyle &= ~0x40000;
+            if (overlayPinned) p.ExStyle |= 0x8; // WS_EX_TOPMOST
+            return p;
+        }
+    }
     internal void Start()
     {
         backend = new(live, Handle);
@@ -190,7 +202,7 @@ internal sealed partial class FloatingWorkspace : Form
     {
         scale = DeviceDpi / 96f * (float)appearance.Scale; Opacity = appearance.Opacity;
         var desktop = SystemInformation.VirtualScreen;
-        if (!Native.SetWindowPos(Handle, -1, desktop.X, desktop.Y, desktop.Width, desktop.Height, TopMost ? 0x10u : 0x14u))
+        if (!Native.SetWindowPos(Handle, -1, desktop.X, desktop.Y, desktop.Width, desktop.Height, overlayPinned ? 0x10u : 0x14u))
             throw new IOException("Cannot position floating controls.");
         var areas = Screen.AllScreens.Select(s => s.WorkingArea).ToArray(); var area = Screen.PrimaryScreen!.WorkingArea;
         int singleIndex = 0;
@@ -261,7 +273,7 @@ internal sealed partial class FloatingWorkspace : Form
         var desktop = SystemInformation.VirtualScreen;
         if (Bounds != desktop)
         {
-            if (!Native.SetWindowPos(Handle, -1, desktop.X, desktop.Y, desktop.Width, desktop.Height, TopMost ? 0x10u : 0x14u)) return;
+            if (!Native.SetWindowPos(Handle, -1, desktop.X, desktop.Y, desktop.Width, desktop.Height, overlayPinned ? 0x10u : 0x14u)) return;
             changed = true;
         }
         var frames = new Dictionary<string, GameFrame?>(StringComparer.OrdinalIgnoreCase);
