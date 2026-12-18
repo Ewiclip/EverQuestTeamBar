@@ -16,6 +16,9 @@ internal sealed record GroupCommand(string Name, string Trigger, string KeyPrefi
         action == Follow.Trigger ? Follow : action == Assist.Trigger ? Assist : null;
     internal static bool IsOverride(string action) => Follow.OwnsKey(action) || Assist.OwnsKey(action);
 
+    internal string ButtonLabel => Name + " me";
+    internal string ButtonIcon => this == Follow ? "follow" : "target";
+    internal string ButtonHint => $"{Title} · Click once from the active EQ window. Uses Settings → Keyboard Shortcuts.";
     internal string Slash => "/" + Name.ToLowerInvariant();
     internal string Title => "All " + Name.ToLowerInvariant() + " sender";
     internal bool OwnsKey(string action) => action.StartsWith(KeyPrefix, StringComparison.Ordinal);
@@ -55,7 +58,7 @@ internal static class KeyboardShortcuts
         string prefix = ProfilePrefix(profile);
         var choices = new List<ShortcutChoice>(PageChoices);
         foreach (var (id, name) in team.Buttons.Select(b => (RepeatActionKeys.Team(b.Id), string.IsNullOrWhiteSpace(b.Label) ? b.Id : b.Label))
-            .Concat(buttons.Select(b => (RepeatActionKeys.Saved(b.Value.Id), b.Value.ManagementName))))
+            .Concat(buttons.Where(b => b.Value.GroupAction is null).Select(b => (RepeatActionKeys.Saved(b.Value.Id), b.Value.ManagementName))))
         {
             choices.Add(new(prefix + "run:" + id, "Run " + name, true));
             choices.Add(new(prefix + "repeat:" + id, "Toggle repeat for " + name, true));

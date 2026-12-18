@@ -158,7 +158,7 @@ internal sealed partial class SpellOverlayWindow
             row.Border.Opacity = repeating || row.Button.Available && dockError is null ? 1 : .5;
             row.Border.Cursor = repeating || row.Button.Available ? I.Cursors.Hand : I.Cursors.Arrow;
             row.Border.ToolTip = repeating ? "Repeating · click to stop" : dockError
-                ?? (row.Button.Available ? "Click once · hold to repeat\n" + row.Button.Hint : row.Button.Hint);
+                ?? (row.Button.Available && !row.Button.SingleClick ? "Click once · hold to repeat\n" + row.Button.Hint : row.Button.Hint);
             W.Automation.AutomationProperties.SetItemStatus(row.Border, repeating ? "Repeating · click to stop" : "");
         }
         foreach (var row in clickRows)

@@ -16,6 +16,19 @@ internal sealed record GroupHotbutton(string? Key, string Detail)
 
     internal sealed record SavedBindings(string[] Character, string[] Settings, string? Problem = null)
     {
+        internal string? LastTargetKey()
+        {
+            if (Problem is not null) return null;
+            var keys = EqKeyMap.Effective(Settings, EqKeyMap.Entries(Character));
+            foreach (var suffix in new[] { "1", "2" })
+            {
+                var matches = keys.Where(k => k.Name == "KEYMAPPING_TOGGLETWOTARGETS_" + suffix).ToArray();
+                if (matches is [{ Code: > 0 }] && keys.Count(k => k.Code == matches[0].Code) == 1 &&
+                    Decode(matches[0].Code) is string key) return key;
+            }
+            return null;
+        }
+
         internal GroupHotbutton Find(GroupCommand command) => Problem is null
             ? Resolve(command, Character, Settings) : new(null, Problem);
     }

@@ -15,6 +15,27 @@ public partial class SetupWindow
     private void InitializeKeyboardShortcuts()
     {
         FollowPanel.Configure(GroupCommand.Follow, RefreshBindings_Click);
+        FollowPanel.Restore.Visibility = W.Visibility.Visible;
+        FollowPanel.Restore.IsChecked = settings.RestoreAfterFollow;
+        FollowPanel.Restore.IsEnabled = !review;
+        FollowPanel.Restore.Click += (_, _) =>
+        {
+            bool enabled = FollowPanel.Restore.IsChecked == true;
+            try
+            {
+                if (review) return;
+                settingsStore.SaveRestoreAfterFollow(enabled);
+                settings = settings with { RestoreAfterFollow = enabled };
+                if (TeamBarApplication.Current is { } host) host.RestoreAfterFollow = enabled;
+                ShowGroupRows();
+            }
+            catch (Exception error) when (GroupCommandRunner.ReadFailure(error))
+            {
+                FollowPanel.Restore.IsChecked = settings.RestoreAfterFollow;
+                FollowPanel.ShowStatus(error.Message);
+            }
+        };
+        if (!review && TeamBarApplication.Current is { } app) app.RestoreAfterFollow = settings.RestoreAfterFollow;
         AssistPanel.Configure(GroupCommand.Assist, RefreshBindings_Click);
         Interop.ComponentDispatcher.ThreadFilterMessage += FilterShortcutRecording;
         Deactivated += (_, _) => { StopShortcutRecording(); shortcutRecordedKeys.Clear(); };
@@ -63,7 +84,7 @@ public partial class SetupWindow
     }
 
     private sealed record GroupDisplay(string Character, string Class, string Name, string Caption,
-        string Bar, string Position, string? Key, string Source, string? Issue)
+        string Bar, string Position, string? Key, string Source, string? Issue, string RestoreKey = "")
     {
         internal static GroupDisplay For(CharacterIdentity character, GroupHotbutton detected, string? manual)
         {
@@ -98,7 +119,11 @@ public partial class SetupWindow
             .Select(row => row.Character).ToHashSet(StringComparer.OrdinalIgnoreCase);
         panel.KeyRows.Children.Clear();
         panel.Detections.ItemsSource = connected.Select(c => GroupDisplay.For(c.Character, c.Bindings.Find(command),
-            command.Key(settings.KeyboardBindings, c.Character))).ToArray();
+            command.Key(settings.KeyboardBindings, c.Character)) with
+            {
+                RestoreKey = command == GroupCommand.Follow && settings.RestoreAfterFollow
+                    ? "Last target · " + (c.Bindings.LastTargetKey() ?? "No usable key") : ""
+            }).ToArray();
         var known = connected.Select(c => (c.Character.Name, Class: (string?)c.Character.Class));
         var profiles = team.Characters.SelectMany(character =>
             team.Personas.Where(p => p.CharacterId == character.Id).Select(p => p.Class).Append(null)

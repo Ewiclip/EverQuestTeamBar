@@ -439,7 +439,7 @@ internal sealed partial class FloatingWorkspace : Form
                 // A stop gesture needs no fresh target data and must work while
                 // the sender is busy, including during a pause or held tap.
                 if (StopRepeating(ActionKey(released, action))) return;
-                if (!CanStartSequence(repeatGesture) || !CheckIdentities()) return;
+                if (!CanStartSequence(repeatGesture && released.Taps[action].FirstOrDefault()?.GroupAction is null) || !CheckIdentities()) return;
                 var taps = released.Taps[action];
                 if (released.Actions[action].DisabledReason is { } reason) status = reason;
                 else if (taps.Length == 0) status = "No active recipients for this button";
@@ -453,6 +453,14 @@ internal sealed partial class FloatingWorkspace : Form
     {
         if (surface.Actions[action].DisabledReason is { } reason) { status = reason; return; }
         if (surface.Taps[action].Length == 0) { status = "No active recipients for this button"; return; }
+        if (surface.Taps[action][0].GroupAction is { } trigger)
+        {
+            var saved = appliedButtons;
+            status = DispatchGroupButton(trigger, downForeground, () => ReferenceEquals(saved, appliedButtons) &&
+                !live.FloatingHotkeysCleared && surfaces.Contains(surface) && surface.Visible)
+                ? "Group action requested" : "Connect hot keys and select a character.";
+            return;
+        }
         busy = true;
         try
         {
@@ -554,7 +562,7 @@ internal sealed partial class FloatingWorkspace : Form
             || !connected || cancelInFlight || !CanStartSequence(true) || IsRepeating(surface, pressedAction)
             || !surface.Visible || surface.Bounds != downBounds || Native.GetForegroundWindow() != downForeground
             || downForeground == Handle || !CheckIdentities()) return;
-        if (surface.Actions[pressedAction].DisabledReason is not null || surface.Taps[pressedAction].Length == 0) return;
+        if (surface.Actions[pressedAction].DisabledReason is not null || surface.Taps[pressedAction].Length == 0 || surface.Taps[pressedAction][0].GroupAction is not null) return;
         heldRepeatStarted = true;
         SendTap(surface, pressedAction, repeat: true);
         Invalidate();

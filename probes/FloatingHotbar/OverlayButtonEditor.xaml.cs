@@ -130,7 +130,7 @@ internal partial class OverlayButtonEditor : W.Window
     }
 
     internal static W.Window CreatePicker(FloatingTheme theme, SavedButton[] saved, IEnumerable<string> placedIds,
-        Action<SavedButton> add, Action create, string title = "Add a button")
+        Action<SavedButton> add, Action create, string title = "Add a button", Action<GroupCommand>? addPreset = null)
     {
         var window = new OverlayButtonEditor(theme, title, 318);
         var placed = placedIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -166,6 +166,18 @@ internal partial class OverlayButtonEditor : W.Window
         var createButton = window.Button("+  Create button…", () => window.Commit(create));
         createButton.Margin = new(0, 9, 0, 0); createButton.SetResourceReference(C.Control.BorderBrushProperty, "Accent");
         window.Body.Children.Add(createButton);
+        if (addPreset is not null)
+        {
+            var presets = new C.WrapPanel { Margin = new(0, 6, 0, 0) };
+            foreach (var preset in new[] { GroupCommand.Follow, GroupCommand.Assist })
+            {
+                var option = window.Button("+ " + preset.ButtonLabel, () => window.Commit(() => addPreset(preset)));
+                option.ToolTip = preset.ButtonHint;
+                option.Margin = new(0, 0, 6, 0);
+                presets.Children.Add(option);
+            }
+            window.Body.Children.Add(presets);
+        }
         window.ContentRendered += (_, _) => search.Focus();
         return window;
     }
@@ -203,6 +215,12 @@ internal partial class OverlayButtonEditor : W.Window
         UpdateIcon(); info.Children.Add(iconButton); info.Children.Add(name); Body.Children.Add(info);
         if (placements > 1)
             Body.Children.Add(new C.TextBlock { Text = $"Shared across {placements} placements", Margin = new(0, 9, 0, 0) });
+        if (draft.Preset is { } preset)
+        {
+            Body.Children.Add(new C.TextBlock { Text = preset.ButtonHint, TextWrapping = W.TextWrapping.Wrap, Margin = new(0, 12, 0, 0) });
+            AddFooter(() => save(draft with { Label = name.Text.Trim(), Icon = icon }));
+            return;
+        }
         var sequences = new ButtonSequenceEditor { Margin = new(0, 12, 0, 0) };
         Body.Children.Add(sequences);
         sequences.RecordKey += BeginRecording;
@@ -262,16 +280,10 @@ internal partial class OverlayButtonEditor : W.Window
         void UpdateTargetOptions() => targetOptions.Visibility = targetRequirement.SelectedIndex > 0 ? W.Visibility.Visible : W.Visibility.Collapsed;
         targetRequirement.SelectionChanged += (_, _) => UpdateTargetOptions();
         UpdateTargetOptions();
-        var footer = new C.DockPanel { LastChildFill = false, Margin = new(0, 12, 0, 0) };
-        if (remove is not null)
-        {
-            var drop = Button("Remove from this bar", () => Commit(remove));
-            drop.Background = M.Brushes.Transparent; footer.Children.Add(drop);
-        }
-        var done = Button(creating ? "Add to bar" : "Done", () => Commit(() =>
+        AddFooter(() =>
         {
             var rules = sequences.Capture();
-            if (rules.Length == 0) throw new InvalidDataException("Click + to record at least one shortcut.");
+            if (rules.Length == 0) throw new InvalidDataException("Click + to record a key or target a group member.");
             if (rules.Any(r => r.PauseAfterMilliseconds < 0))
                 throw new InvalidDataException("Enter a pause between 0 and 600 seconds for each key.");
             var interval = ActionSequenceSettings.ParseRepeatInterval(repeatMinimum.Text, repeatMaximum.Text);
@@ -285,11 +297,22 @@ internal partial class OverlayButtonEditor : W.Window
                 RepeatInterval = draft.RepeatInterval is null && interval == ActionSequenceSettings.DefaultRepeatInterval ? null : interval
             };
             StandaloneButtons.Validate(edited); save(edited);
-        }));
-        done.MinWidth = 85; done.SetResourceReference(C.Control.BackgroundProperty, "Accent");
-        done.SetResourceReference(C.Control.ForegroundProperty, "Surface"); done.FontWeight = W.FontWeights.SemiBold;
-        C.DockPanel.SetDock(done, C.Dock.Right); footer.Children.Add(done); Footer.Content = footer;
-        if (creating) ContentRendered += (_, _) => name.Focus();
+        });
+
+        void AddFooter(Action submit)
+        {
+            var footer = new C.DockPanel { LastChildFill = false, Margin = new(0, 12, 0, 0) };
+            if (remove is not null)
+            {
+                var drop = Button("Remove from this bar", () => Commit(remove));
+                drop.Background = M.Brushes.Transparent; footer.Children.Add(drop);
+            }
+            var done = Button(creating ? "Add to bar" : "Done", () => Commit(submit));
+            done.MinWidth = 85; done.SetResourceReference(C.Control.BackgroundProperty, "Accent");
+            done.SetResourceReference(C.Control.ForegroundProperty, "Surface"); done.FontWeight = W.FontWeights.SemiBold;
+            C.DockPanel.SetDock(done, C.Dock.Right); footer.Children.Add(done); Footer.Content = footer;
+            if (creating) ContentRendered += (_, _) => name.Focus();
+        }
     }
 
     private C.Button Button(string label, Action? click = null)

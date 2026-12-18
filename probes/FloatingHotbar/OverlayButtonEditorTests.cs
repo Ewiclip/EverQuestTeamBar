@@ -94,6 +94,34 @@ internal partial class OverlayButtonEditor
                 || label.StartsWith("Auto-show for ", StringComparison.Ordinal);
         });
 
+        StandaloneButton? groupSaved = null;
+        var preset = value with { GroupAction = GroupCommand.Follow.Trigger, Rules = [], Label = "Follow me" };
+        var groupEditor = (OverlayButtonEditor)CreateEditor(theme, preset, false, 1, b => groupSaved = b);
+        try
+        {
+            Layout(groupEditor);
+            check(!Descendants(groupEditor.PanelRoot).OfType<ButtonSequenceEditor>().Any(),
+                "Preset pencil editing keeps the shared command without showing custom sequences.");
+            Find<C.TextBox>(groupEditor, "Button name").Text = "Gather up";
+            Click(groupEditor, "Done");
+            check(groupSaved is { Label: "Gather up", Rules.Length: 0 } && groupSaved.Preset == GroupCommand.Follow,
+                "A renamed pencil preset retains the follow command.");
+        }
+        finally { groupEditor.Close(); }
+        StandaloneButton? targetSaved = null;
+        var groupTargetEditor = (OverlayButtonEditor)CreateEditor(theme, value, false, 1, b => targetSaved = b);
+        try
+        {
+            var recipient = Persona(groupTargetEditor);
+            Press(recipient.Add); Press(recipient.NewTarget);
+            check(recipient.Member.Text == "Birch", "Target list excludes the character running the sequence.");
+            Press(recipient.UseMember);
+            Click(groupTargetEditor, "Done");
+            check(targetSaved?.Rules.Any(r => r.Key == "Target Birch") == true,
+                "The overlay pencil saves a named group member instead of a physical slot.");
+        }
+        finally { groupTargetEditor.Close(); }
+
         StandaloneButton? result = null;
         var editor = (OverlayButtonEditor)CreateEditor(theme, value, false, 2, b => result = b);
         editor.currentArtwork = () => new EqIconArtwork(Path.GetFullPath(output) + ".no-eq-install");
@@ -165,7 +193,7 @@ internal partial class OverlayButtonEditor
                 "The pencil offers only the two characters and one persona when creating a button.");
             Click(creating, "Add to bar"); Find<C.TextBox>(creating, "Button name").Text = "Test";
             Click(creating, "Add to bar");
-            check(saves == 0 && creating.ErrorMessage.Text.Contains("shortcut"), "Incomplete in-overlay drafts stay open and never reach persistence.");
+            check(saves == 0 && creating.ErrorMessage.Text.Contains("record a key or target a group member"), "Incomplete in-overlay drafts stay open and never reach persistence.");
         }
         finally { creating.Close(); }
 
@@ -192,7 +220,7 @@ internal partial class OverlayButtonEditor
             SelectPersona(true);
             check(!inline.Recording && Inherited() == 2 && Persona(inline).Add.Visibility == W.Visibility.Visible,
                 "Checking a persona only reveals + and keeps the default active.");
-            Press(Persona(inline).Add);
+            Press(Persona(inline).Add); Press(Persona(inline).NewKey);
             long scan = InputKeys.Scan("3") << 16;
             check(inline.Recording && inline.ConsumeKey(0x100, '3', scan, I.ModifierKeys.Alt)
                 && inline.ConsumeKey(0x101, '3', scan, I.ModifierKeys.None)

@@ -55,6 +55,60 @@ internal static class GroupCommandTests
             (_, slot) => GroupTargetReader.PartyKey(["[KeyMaps]", "KEYMAPPING_PARTY2_1=0"], slot), Send, () => true, default);
         check(sent.Count == 0, "An unbound party key blocks the targeting action.");
 
+        var last = new GroupHotbutton.SavedBindings([], ["[KeyMaps]", "KEYMAPPING_TOGGLETWOTARGETS_1=44"]);
+        check(last.LastTargetKey() == "Z", "Read the saved Toggle Last Two Targets binding.");
+        check((last with { Character = ["[KeyMaps]", "KEYMAPPING_TOGGLETWOTARGETS_1=0", "KEYMAPPING_TOGGLETWOTARGETS_2=1610612756"] }).LastTargetKey() == "Ctrl+Shift+T",
+            "A persona can clear the primary and bind an alternate toggle.");
+        check((last with { Character = ["[KeyMaps]", "KEYMAPPING_HOT1_1_1=44"] }).LastTargetKey() is null &&
+            (last with { Problem = "ambiguous" }).LastTargetKey() is null, "Only unique, unambiguous saved toggle keys are eligible.");
+        var prior = target with { RawType = 1, SpawnId = 90, Name = "Wolf" };
+        foreach (var mode in new[] { "restore", "already", "changed", "disbanded", "missing", "rebound", "empty", "unconfirmed" })
+        {
+            sent.Clear();
+            int calls = 0;
+            GroupSnapshot Read(DetectedClient client)
+            {
+                if (client == leader) return mode == "disbanded" && sent.Count >= 2 ? source with { Members = [] } : source;
+                return left with { Target = sent.Count switch
+                {
+                    0 when mode == "empty" => null,
+                    0 when mode != "already" => prior,
+                    2 when mode == "changed" => prior with { SpawnId = 91 },
+                    3 when mode != "unconfirmed" => prior,
+                    _ => target
+                }};
+            }
+            result = await GroupCommandRunner.Run(GroupCommand.Follow, leader, [leader, first], keys,
+                Read, SlotKey, Send, () => true, default, _ => mode == "missing" ? null : ++calls > 1 && mode == "rebound" ? "Y" : "Z");
+            string[] expected = mode switch
+            {
+                "already" => ["Alt+1"],
+                "restore" or "unconfirmed" => ["F3","Alt+1","Z"],
+                _ => ["F3","Alt+1"]
+            };
+            check(sent.SelectMany(b => b).Select(t => t.Key).SequenceEqual(expected) &&
+                result.Contains("unconfirmed") == (mode == "unconfirmed"), "Follow restoration · " + mode);
+        }
+        var preset = new StandaloneButton(1, "group", "Follow me", [], [], [], []) { GroupAction = GroupCommand.Follow.Trigger };
+        StandaloneButtons.Validate(preset);
+        var savedPreset = new SavedButton("", preset, [1,2]);
+        check(SpellDockRules.Describe("group", [savedPreset], [leader,first]).SingleClick &&
+            !FloatingPainter.ActionHint(StandaloneButtons.Display(preset,[leader,first])).Contains("repeat") &&
+            StandaloneButtons.Resolve(preset,[leader,first]).All(t=>t.GroupAction == GroupCommand.Follow.Trigger && t.Scan==0),
+            "Group presets describe the roster without fabricating a physical key or advertising a repeat.");
+        var step = new RoutedTap(2,"elm","Elm","Target Oak",0) { TargetMember = "Oak" };
+        var select = MemberTarget.Evaluate(step,left,null,0,slot=>SlotKey(first,slot));
+        check(select.Select?.Key=="F3" && MemberTarget.Evaluate(step,right,null,0,slot=>SlotKey(second,slot)).Select?.Key=="F2",
+            "Named group steps resolve independently for each recipient.");
+        check(MemberTarget.Evaluate(step,left with { Target=target },null,0,_=>throw new Exception()).Confirmed &&
+            MemberTarget.Evaluate(step,left with { Target=target with { RawType=1 } },select.Expected,100,_=>throw new Exception()).Select is null &&
+            MemberTarget.Evaluate(step,left,select.Expected,1000,_=>throw new Exception()).Error is not null,
+            "Existing targets skip F keys. Pending targets poll only once per read and time out without replay.");
+        check(MemberTarget.Evaluate(step,left with { Members=[oak,ash] },select.Expected,100,_=>throw new Exception()).Error is not null &&
+            MemberTarget.Evaluate(step,left with { Members=[oak with { SpawnId=0 }] },null,0,_=>throw new Exception()).Error is not null,
+            "Changed slots and unavailable spawns stop the named step.");
+        sent.Clear();
+
         string[] social = ["[Socials]", "Page9Button1Name=Go", "Page9Button1Line1= /FOLLOW ",
             "[HotButtons4]", "Page1Button1=E96,@-1,0000000000000000,0,Go,"];
         string[] map = ["[KeyMaps]", "KEYMAPPING_HOT4_1_1=1610612757"];

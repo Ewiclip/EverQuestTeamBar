@@ -20,6 +20,8 @@
   </Border.Resources>
   <StackPanel>
    <StackPanel x:Name="TriggerRows"/>
+   <CheckBox x:Name="Restore" Visibility="Collapsed" Content="Return to previous target after Follow" Style="{DynamicResource FloatingToggle}" Margin="0,3,0,10"
+     ToolTip="Uses each character’s saved Toggle Last Two Targets key in EQ. Without a usable key, Follow still runs."/>
    <DockPanel Margin="0,0,0,8">
     <Button DockPanel.Dock="Right" Content="Refresh" x:Name="RefreshBindings" Padding="12,4" MinHeight="28" FontSize="12"
             ToolTip="Refresh detected characters and saved EQ bindings"/>
@@ -66,6 +68,7 @@
            </Border>
            <TextBlock x:Name="NoKey" Text="Unavailable" Foreground="{DynamicResource WarningText}" FontSize="13" Visibility="Collapsed"/>
            <TextBlock Text="{Binding Source}" Style="{StaticResource CaptionStyle}"/>
+           <TextBlock Text="{Binding RestoreKey}" Style="{StaticResource CaptionStyle}"/>
           </StackPanel>
           <TextBlock x:Name="Issue" Grid.Row="1" Grid.ColumnSpan="4" Text="{Binding Issue}" TextWrapping="Wrap"
                      Foreground="{DynamicResource WarningText}" FontSize="12" Margin="0,6,0,0"/>

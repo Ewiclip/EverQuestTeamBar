@@ -75,15 +75,15 @@ public partial class SetupWindow
         ToggleKey("Shaman");
         check(!IsRecordingKeyboardShortcut && Shaman().Add.IsVisible && Sequences.rows.Count == 1 && !selected!.Dirty,
             "Checking a persona only reveals + and does not save a placeholder or intercept keys.");
-        Click(Shaman().Add);
-        check(IsRecordingKeyboardShortcut && Sequences.rows.Count == 1, "Only + starts recording the first key.");
+        Click(Shaman().Add); Click(Shaman().NewKey);
+        check(IsRecordingKeyboardShortcut && Sequences.rows.Count == 1, "Record key starts capturing the first shortcut.");
         Character().IsExpanded = false; Settle();
         check(!IsRecordingKeyboardShortcut && Sequences.rows.Count == 1, "Collapsing the character cancels pending recording.");
         Character().IsExpanded = true; Settle();
         check(Shaman().Add.IsVisible && Shaman().EnabledKey.IsChecked == true, "Cancelling leaves + ready for another attempt.");
         ToggleKey("Shaman");
         check(!Shaman().Add.IsVisible && !selected!.Dirty, "Unchecking an empty row discards only the pending selection.");
-        ToggleKey("Shaman"); Click(Shaman().Add); CompleteKeyRecording("Shift+F"); Settle();
+        ToggleKey("Shaman"); Click(Shaman().Add); Click(Shaman().NewKey); CompleteKeyRecording("Shift+F"); Settle();
         check(Character().IsExpanded && selected!.Rules[1] == new ButtonRule(new(PersonaId: "shaman"), "Shift+F")
             && selected.Rules[0].Key == "E", "Persona keys preserve the default and expanded state.");
         RenderSettings(Path.Combine(directory, "button-persona-keys.png"));
@@ -93,7 +93,7 @@ public partial class SetupWindow
         DefaultRow().Edit(Sequences.rows[0]); Settle();
         Click(DefaultRow().Record);
         CompleteKeyRecording("Alt+E"); Settle();
-        Click(DefaultRow().Add);
+        Click(DefaultRow().Add); Click(DefaultRow().NewKey);
         check(IsRecordingKeyboardShortcut && Sequences.rows.Count == 1, "Add keypress waits for a key.");
         CompleteKeyRecording("E"); Settle();
         check(FlushAutoSave(), "A button can reuse a key with different modifiers.");
@@ -137,6 +137,12 @@ public partial class SetupWindow
         check(new[] { "TriggerRows", "Detections", "KeyRows", "CommandStatus" }
                 .All(name => W.LogicalTreeHelper.FindLogicalNode(FollowPanel, name) != null),
             "All follow sender groups its trigger, detected grid, status and overrides apart from the other three controls.");
+        check(!settingsStore.Load().RestoreAfterFollow && FollowPanel.Restore.IsVisible && !AssistPanel.Restore.IsVisible,
+            "Restore is opt-in and only offered for Follow.");
+        FollowPanel.Restore.IsChecked = true;
+        FollowPanel.Restore.RaiseEvent(new W.RoutedEventArgs(C.Primitives.ButtonBase.ClickEvent));
+        check(settingsStore.Load().RestoreAfterFollow && settingsStore.Load().KeyboardBindings.Single().Action == "follow-sender",
+            "Toggling previous target restoration preserves shortcut bindings.");
         var assist = KeyboardShortcuts.PageChoices.Single(c => c.Id == GroupCommand.Assist.Trigger);
         SaveKeyboardShortcut(assist, "Ctrl+Alt+F9"); Settle();
         check(settingsStore.Load().KeyboardBindings.Length == 1 && SettingsFeedback.Text.Contains("All follow sender"),

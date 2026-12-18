@@ -556,6 +556,7 @@
       </DockPanel>
       <StackPanel Margin="0,12,0,0">
       <TextBlock x:Name="ButtonConflictMessage" Foreground="{DynamicResource Error}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+      <TextBlock x:Name="GroupButtonHint" Style="{StaticResource Hint}" Visibility="Collapsed" Margin="0,0,0,10"/>
       <local:ButtonSequenceEditor x:Name="Sequences"/>
       <TextBlock x:Name="ButtonValidationMessage" Foreground="{DynamicResource Error}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
       </StackPanel>
@@ -577,7 +578,7 @@
         <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="ButtonVisibilityChoices"/></ScrollViewer>
        </StackPanel>
       </Expander>
-      <StackPanel Margin="0,0,0,14">
+      <StackPanel x:Name="SequenceControls" Margin="0,0,0,14">
        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
         <TextBlock Text="Repeat every" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,10,0"
                    ToolTip="Hold the button to repeat every action in order. All action pauses are kept, then a fresh random wait is added within this range. Click again to stop. Loading or reconnecting never starts repeat."/>

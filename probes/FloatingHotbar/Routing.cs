@@ -31,6 +31,8 @@ internal sealed record ClientBinding(string PersonaId, int ProcessId, long Start
 internal sealed record ClientFile(int Version, ClientBinding[] Clients, DetectedClient[]? Identities = null);
 internal sealed record RoutedTap(int ProcessId, string PersonaId, string Label, string Key, int Scan, int Modifiers = 0)
 {
+    internal string? GroupAction { get; init; }
+    internal string? TargetMember { get; init; }
     public int PauseAfterMilliseconds { get; init; }
     public TargetRequirement TargetRequirement { get; init; }
     public bool StopOnTargetChange { get; init; }
@@ -85,7 +87,8 @@ internal static class Routing
                 Check(rule is not null, "A mapping needs a shortcut and recipient.");
                 Check(rule.PauseAfterMilliseconds is >= 0 and <= ActionSequenceSettings.MaxPauseAfterMilliseconds,
                     "Enter a pause from 0 to 600 seconds, with up to three decimal places.");
-                TeamBar.SpellOverlayKey.Parse(rule.Key); var selector = rule.Target;
+                if (TeamBar.MemberTarget.Name(rule.Key) is null) TeamBar.SpellOverlayKey.Parse(rule.Key);
+                var selector = rule.Target;
                 Check(selector is not null && (selector.CharacterId is not null || selector.Class is not null || selector.PersonaId is not null), "A mapping needs a target.");
                 Check(selector.CharacterId is null || characters.Contains(selector.CharacterId), "Unknown character in mapping.");
                 Check(selector.Class is null || selector.Class is { Length: > 0 and <= 24 }, "Invalid class in mapping.");
@@ -115,10 +118,12 @@ internal static class Routing
         // Equivalent selector rows are an intentional ordered key sequence.
         return matching.Select(entry =>
         {
-            var chord = TeamBar.SpellOverlayKey.Parse(entry.Rule.Key);
+            string? member = TeamBar.MemberTarget.Name(entry.Rule.Key);
+            var chord = member is null ? TeamBar.SpellOverlayKey.Parse(entry.Rule.Key) : null;
             return new RoutedTap(client.ProcessId, persona.Id, label,
-                TeamBar.SpellOverlayKey.Format(chord.Key, chord.Modifiers), chord.Scan, chord.Modifiers)
+                chord is null ? entry.Rule.Key : TeamBar.SpellOverlayKey.Format(chord.Key, chord.Modifiers), chord?.Scan ?? 0, chord?.Modifiers ?? 0)
             {
+                TargetMember = member,
                 PauseAfterMilliseconds = entry.Rule.PauseAfterMilliseconds,
                 TargetRequirement = button.TargetRequirement,
                 StopOnTargetChange = button.StopOnTargetChange,

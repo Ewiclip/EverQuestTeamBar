@@ -70,7 +70,7 @@ internal sealed class ButtonDraft(TeamButton value) : Observable
 
     public ButtonRule[] Rules { get => rules; set { rules = value; Notify(nameof(Description)); Notify(nameof(ManagementName)); } }
     public string Description =>
-        Rules.Length == 0 ? "Add a recipient to get started" : Document is null ? $"{Rules.Length} mapping{(Rules.Length == 1 ? "" : "s")} · click once or hold to repeat"
+        Document?.Preset is { } preset ? preset.Title + " · single click" : Rules.Length == 0 ? "Add a recipient to get started" : Document is null ? $"{Rules.Length} mapping{(Rules.Length == 1 ? "" : "s")} · click once or hold to repeat"
             : (Floating ? "Floating" : "Groups only") + (!PersonaSpecific ? " · always visible" : ShowFor.Length == 0 ? " · choose visibility" : $" · {ShowFor.Length} visibility condition{(ShowFor.Length == 1 ? "" : "s")}");
     internal void VisibilityChanged() => Notify(nameof(Description));
     public TeamButton Build() => new(Id, Label, Rules)

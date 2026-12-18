@@ -107,6 +107,10 @@ public partial class SetupWindow : W.Window
         try
         {
             NameField.Text = selected.Label;
+            var preset = selected.Document?.Preset;
+            GroupButtonHint.Text = preset?.ButtonHint ?? "";
+            GroupButtonHint.Visibility = preset is null ? W.Visibility.Collapsed : W.Visibility.Visible;
+            SequenceControls.Visibility = Sequences.Visibility = preset is null ? W.Visibility.Visible : W.Visibility.Collapsed;
             Sequences.LoadButton(team, selected.Id, selected.Rules);
             SequenceTargetRequirement.SelectedIndex = (int)selected.TargetRequirement;
             StopSequenceOnTargetChange.IsChecked = selected.StopOnTargetChange;
@@ -273,9 +277,25 @@ public partial class SetupWindow : W.Window
     private void AddButton_Click(object sender, W.RoutedEventArgs e) => Act(() =>
     {
         if (!IsStandalone) { AddGroup(); return; }
+        if (sender is C.Button anchor)
+        {
+            var menu = new C.ContextMenu { PlacementTarget = anchor, Placement = C.Primitives.PlacementMode.Bottom };
+            foreach (var choice in new GroupCommand?[] { null, GroupCommand.Follow, GroupCommand.Assist })
+            {
+                var item = new C.MenuItem { Header = choice?.ButtonLabel ?? "Custom button", ToolTip = choice?.ButtonHint };
+                item.Click += (_, _) => AddLibraryButton(choice);
+                menu.Items.Add(item);
+            }
+            menu.IsOpen = true;
+        }
+        else AddLibraryButton(null);
+    });
+    private void AddLibraryButton(GroupCommand? command) => Act(() =>
+    {
         LibrarySearch.Clear();
-        var draft = new ButtonDraft(new("button-" + Guid.NewGuid().ToString("N")[..8], "", []));
-        if (IsStandalone) { draft.Document = DocumentFor(draft); draft.Dirty = true; }
+        var draft = new ButtonDraft(new("button-" + Guid.NewGuid().ToString("N")[..8], command?.ButtonLabel ?? "", []));
+        draft.Document = DocumentFor(draft) with { GroupAction = command?.Trigger, Icon = command?.ButtonIcon };
+        draft.Dirty = true;
         ActiveDrafts.Add(draft);
         ButtonList.SelectedItem = draft; MarkChanged(); NameField.Focus(); NameField.SelectAll();
     });

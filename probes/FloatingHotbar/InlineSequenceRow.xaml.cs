@@ -86,8 +86,10 @@ public partial class InlineSequenceRow : C.UserControl
     internal void Edit(RuleRow row)
     {
         if (Editing == row && Picker.Visibility != W.Visibility.Visible) { CloseDetails(); return; }
+        CloseDetails();
         OpeningDetails?.Invoke(this);
         Editing = row;
+        Retarget.Visibility = MemberTarget.Name(row.Chord) is null ? W.Visibility.Collapsed : W.Visibility.Visible;
         Earlier.IsEnabled = row != Actions.First();
         Later.IsEnabled = row != Actions.Last();
         Pause.SetBinding(C.TextBox.TextProperty, new Binding(nameof(RuleRow.PauseSeconds))
@@ -109,8 +111,19 @@ public partial class InlineSequenceRow : C.UserControl
         Options.Focus();
     }
 
+    internal void ChooseAction()
+    {
+        bool expand = NewStep.Visibility != W.Visibility.Visible;
+        CloseDetails();
+        if (!expand) return;
+        OpeningDetails?.Invoke(this);
+        NewStep.Visibility = W.Visibility.Visible;
+        NewStep.BringIntoView();
+    }
+
     internal void CloseDetails()
     {
+        MemberPicker.Visibility = NewStep.Visibility = W.Visibility.Collapsed;
         Editing = null;
         Details.Visibility = Picker.Visibility = W.Visibility.Collapsed;
         BindingOperations.ClearBinding(Pause, C.TextBox.TextProperty);

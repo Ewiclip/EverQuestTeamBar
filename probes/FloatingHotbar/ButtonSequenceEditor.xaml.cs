@@ -191,6 +191,7 @@ public partial class ButtonSequenceEditor : C.UserControl
             {
                 if (enabled) pendingRecipients.Add(target.Id);
                 else pendingRecipients.Remove(target.Id);
+                if (!enabled) view.CloseDetails();
                 view.ShowAddKey(enabled);
             }
             else if (!enabled)
@@ -203,11 +204,35 @@ public partial class ButtonSequenceEditor : C.UserControl
         {
             if (rows.Count >= MaxButtonSteps)
             {
-                ReportError?.Invoke($"A button can have up to {MaxButtonSteps} keypresses.");
+                ReportError?.Invoke($"A button can have up to {MaxButtonSteps} actions.");
                 return;
             }
-            view.CloseDetails();
-            RecordKey?.Invoke(view.Add, chord =>
+            view.ChooseAction();
+        };
+        void ChooseMember(RuleRow? edit)
+        {
+            view.NewStep.Visibility = view.Details.Visibility = System.Windows.Visibility.Collapsed;
+            string? own = target.Target.CharacterId ?? team.Personas.FirstOrDefault(p => p.Id == target.Target.PersonaId)?.CharacterId;
+            var names = team.Characters.Where(c => c.Id != own).Select(c => c.Name).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray();
+            view.Member.ItemsSource = names;
+            view.Member.Text = edit is null ? names.FirstOrDefault() ?? "" : MemberTarget.Name(edit.Chord) ?? "";
+            view.MemberPicker.Visibility = System.Windows.Visibility.Visible;
+            view.MemberPicker.BringIntoView();
+        }
+        view.NewTarget.Click += (_, _) => ChooseMember(null);
+        view.Retarget.Click += (_, _) => ChooseMember(view.Editing);
+        view.UseMember.Click += (_, _) =>
+        {
+            string label = MemberTarget.Prefix + view.Member.Text.Trim();
+            try { MemberTarget.Name(label); }
+            catch (InvalidDataException error) { ReportError?.Invoke(error.Message); return; }
+            if (view.Editing is { } existing) existing.Chord = label;
+            else AddRow(target, label);
+            FinishSequenceChange();
+        };
+        view.NewKey.Click += (_, _) =>
+        {
+            RecordKey?.Invoke(view.NewKey, chord =>
             {
                 AddRow(target, chord);
                 FinishSequenceChange();

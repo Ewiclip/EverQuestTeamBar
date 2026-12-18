@@ -8,6 +8,8 @@ internal sealed partial class FloatingWorkspace
         internal readonly Func<bool>? SourceValid = sourceValid;
         internal TaskCompletionSource<bool>? GroupCompletion;
         internal readonly Dictionary<int, TargetCapture> Targets = [];
+        internal readonly Dictionary<int, TeamBar.MemberTarget> Selecting = [];
+        internal readonly Dictionary<int, TeamBar.MemberTarget> Confirmed = [];
         internal int DeliveryRetries;
     }
     private readonly List<SequenceRun> sequenceRuns = [];
@@ -112,7 +114,11 @@ internal sealed partial class FloatingWorkspace
         {
             if (repeatingActionKey is not null && repeatSourceValid is not null && !repeatSourceValid())
             { CancelPendingInput("Repeating button configuration changed", "settings_changed"); return; }
-            var guarded = runs.SelectMany(run => run.Plan.ActiveRecipients.Where(ActionSequenceTargetGuard.Required)
+            var guarded = runs.SelectMany(run => run.Plan.ActiveRecipients.Where(a => ActionSequenceTargetGuard.Required(a) &&
+                (!run.Plan.Selecting(a.ProcessId) ||
+                    // Keep monitoring during a pause or repeat wait. Suspend the old
+                    // baseline only for the actual switch to a new group member.
+                    (run.Targets.ContainsKey(a.ProcessId) && !run.Selecting.ContainsKey(a.ProcessId))))
                 .Select(action => (Run: run, Action: action))).ToArray();
             if (guarded.Length > 0)
             {
@@ -202,7 +208,22 @@ internal sealed partial class FloatingWorkspace
             }
             activeRun = ready; pendingSpellTap = ready.SpellRequest;
             var plan = ready.Plan;
-            var batch = plan.TakeReady(TapClock());
+            long due = TapClock();
+            if (ready.Confirmed.Count > 0)
+                foreach (var tap in plan.Due(due))
+                    if (plan.StartingCycle(tap.ProcessId)) ready.Confirmed.Remove(tap.ProcessId);
+            var targets = plan.Due(due).Where(t => t.TargetMember is not null || ready.Confirmed.ContainsKey(t.ProcessId)).ToArray();
+            Dictionary<int,RoutedTap>? selections = null;
+            if (targets.Length > 0)
+            {
+                selections = await PrepareMemberTargets(ready, targets, due);
+                if (!sequenceRuns.Contains(ready) || !busy || !connected || cancelInFlight || IsDisposed || Disposing) return;
+                if (ready.SourceValid?.Invoke() == false)
+                { CancelPendingInput("Group targeting unavailable or settings changed", "settings_changed"); return; }
+            }
+            var batch = plan.TakeReady(due, selections);
+            if (batch.Any(t => t.Scan <= 0 || t.TargetMember is not null || t.GroupAction is not null))
+                throw new InvalidOperationException("Unresolved action cannot be sent.");
             if (batch.Length == 0) { status = repeatingActionKey is not null ? "Repeating · click the button to stop" : "Sequence paused…"; return; }
             pendingSince = TapClock();
             tapInFlight = true;

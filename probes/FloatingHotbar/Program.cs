@@ -8,6 +8,7 @@ internal sealed record ButtonMapping(string Id, string Label, TargetMapping[] Ta
     [property: System.Text.Json.Serialization.JsonIgnore] string? DisabledReason = null)
 {
     [System.Text.Json.Serialization.JsonIgnore] public string? Icon { get; init; }
+    internal bool SingleClick { get; init; }
 }
 internal sealed record BarProfile(int Version, ButtonMapping[] Buttons);
 

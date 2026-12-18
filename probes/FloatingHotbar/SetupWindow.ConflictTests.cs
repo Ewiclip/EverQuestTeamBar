@@ -100,11 +100,11 @@ public partial class SetupWindow
         StandaloneTests.Check(!selected.Dirty && selected.Rules.SequenceEqual(original),
             "Selecting several recipients does not modify the saved sequence.");
         RenderSettings(Path.Combine(directory, "inline-first-key.png"));
-        Click(Find("maple-ranger").Add);
+        Click(Find("maple-ranger").Add); Click(Find("maple-ranger").NewKey);
         CompleteKeyRecording("Alt+5"); Settle();
         StandaloneTests.Check(Find("maple").Add.IsVisible && Find("maple").EnabledKey.IsChecked == true &&
             Find("maple-ranger").Actions.Single().Chord == "Alt+5", "Adding the first key preserves other checked Sequences.rows.");
-        Click(Find("maple-ranger").Add); CompleteKeyRecording("2"); Settle();
+        Click(Find("maple-ranger").Add); Click(Find("maple-ranger").NewKey); CompleteKeyRecording("2"); Settle();
         var recipient = Find("maple-ranger");
         Click(SettingsDescendants(recipient.Steps).OfType<C.Button>().First(b => b.DataContext == recipient.Actions[0]));
         recipient.Pause.Text = "1.25"; Settle();
@@ -158,7 +158,7 @@ public partial class SetupWindow
         Click(any.Record); CompleteKeyRecording("Alt+1"); Settle();
         StandaloneTests.Check(Preview("maple-ranger").SequenceEqual(["Alt+1", " · 2.5 s", "2"])
             && Keys("maple-berserker").SequenceEqual(["3", "4"]), "Default edits update inherited chips without changing overrides.");
-        Click(ranger.Add); CompleteKeyRecording("Ctrl+5"); Settle();
+        Click(ranger.Add); Click(ranger.NewKey); CompleteKeyRecording("Ctrl+5"); Settle();
         StandaloneTests.Check(Keys("maple-ranger").SequenceEqual(["Ctrl+5"]) && Maple().Summary.Text == "2 overrides"
             && FlushAutoSave() && StandaloneButtons.Load(profilePath).Single(d => d.Value.Id == "defaults").Value.Rules.Length == 6,
             "Only explicit keys are saved and counted as overrides.");
