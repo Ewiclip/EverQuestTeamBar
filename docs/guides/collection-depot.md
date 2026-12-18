@@ -25,7 +25,7 @@ Each loaded listing shows its trader, **Price each** in platinum, **For sale** q
 2. Search the Bazaar on that character. The depot does not need to be open.
 3. In **Data Collection → Bazaar**, choose **Show → Items missing from any collection**, or one expansion such as **Items missing from Favors of Fortune**.
 
-The **Collection** column shows **Missing** with the collection's name, **Collected**, or **—** for items that are not part of a collection. Team Bar reads the newest export for the selected character and checks it again every few seconds; run the command again after collecting items. Without an export, all listings stay visible.
+The **Collection** column shows **Missing** with the collection's name, **Collected**, or **—** for items that are not part of a collection. Team Bar reads the selected character's export and checks it again every few seconds; run the command again after collecting items. If the same name has exports from more than one server, click **Choose export…** and pick this character's file. Without an export, or when it has no collections from the chosen expansion, all listings stay visible.
 
 ## Import on the DKP website
 

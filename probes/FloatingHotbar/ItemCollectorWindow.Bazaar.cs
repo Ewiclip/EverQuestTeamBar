@@ -12,10 +12,10 @@ public partial class ItemCollectorWindow
     private BazaarDepotComparisonResult? bazaarComparison;
     internal Func<DateTimeOffset> BazaarClock = () => DateTimeOffset.UtcNow;
     private CollectionProgress? collectionProgress;
-    private string? collectionError, collectionCharacter;
+    private string? collectionError, selectedCollectionExport;
     private DateTimeOffset nextCollectionSearch;
     private bool fillingCollectionChoices, collectionFailed;
-    internal Func<DetectedClient, string?> CollectionExportPath = client =>
+    internal Func<DetectedClient, string[]> CollectionExports = client =>
         CollectionProgressReader.Find(CollectorBuild.ForClient(client).InstallationPath, client.Character.Name);
     private sealed record CollectionChoice(string Label, bool Missing, string? Expansion) { public override string ToString() => Label; }
 
@@ -26,20 +26,42 @@ public partial class ItemCollectorWindow
     private void BazaarCollectionFilter_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     { if (!fillingCollectionChoices) UpdateBazaar(); }
 
+    private void ResetCollections()
+    { collectionProgress = null; collectionError = selectedCollectionExport = null; collectionFailed = false; nextCollectionSearch = default; }
+
+    private void ChooseCollectionExport_Click(object sender, W.RoutedEventArgs e)
+    {
+        if (review || ClientChoice.SelectedItem is not DetectedClient client) return;
+        string installation = CollectorBuild.ForClient(client).InstallationPath;
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "EverQuest achievements export (*" + CollectionProgressReader.Suffix + ")|*" + CollectionProgressReader.Suffix,
+            CheckFileExists = true, InitialDirectory = installation };
+        if (dialog.ShowDialog(DialogOwner) != true) return;
+        if (!CollectionProgressReader.MatchesClientExport(dialog.FileName, installation, client.Character.Name))
+        {
+            collectionProgress = null; collectionFailed = true; nextCollectionSearch = DateTimeOffset.UtcNow.AddSeconds(5);
+            collectionError = "Choose this character's achievements export from the selected game's EverQuest folder.";
+        }
+        else { selectedCollectionExport = dialog.FileName; nextCollectionSearch = default; }
+        UpdateBazaar();
+    }
+
     private void RefreshCollections()
     {
-        if (review || ClientChoice.SelectedItem is not DetectedClient client)
-        { collectionProgress = null; collectionError = null; collectionCharacter = null; collectionFailed = false; FillCollectionChoices(); return; }
+        if (review || ClientChoice.SelectedItem is not DetectedClient client) { ResetCollections(); FillCollectionChoices(); return; }
         var now = DateTimeOffset.UtcNow;
-        if (collectionCharacter == client.Character.Name && now < nextCollectionSearch) return;
-        collectionCharacter = client.Character.Name; nextCollectionSearch = now.AddSeconds(5);
+        if (now < nextCollectionSearch) return;
+        nextCollectionSearch = now.AddSeconds(5);
         try
         {
-            string? path = CollectionExportPath(client); collectionFailed = false;
-            if (path is null)
-            { collectionProgress = null; collectionError = $"No achievements export for {client.Character.Name}. Run /outputfile achievements in EverQuest to compare listings with their collections."; }
-            else if (collectionProgress is not { } current || current.Path != path || current.WrittenUtc != File.GetLastWriteTimeUtc(path))
-            { collectionProgress = CollectionProgressReader.Load(path); collectionError = null; }
+            string[] exports = selectedCollectionExport is { } chosen ? [chosen] : CollectionExports(client); collectionFailed = false;
+            if (exports.Length != 1)
+            {
+                collectionProgress = null;
+                collectionError = exports.Length > 1 ? $"More than one server's achievements export matches {client.Character.Name}. Choose this character's export; all listings stay visible."
+                    : $"No achievements export for {client.Character.Name}. Run /outputfile achievements in EverQuest to compare listings with their collections.";
+            }
+            else if (collectionProgress is not { } current || current.Path != exports[0] || current.WrittenUtc != File.GetLastWriteTimeUtc(exports[0]))
+            { collectionProgress = CollectionProgressReader.Load(exports[0]); collectionError = null; }
         }
         catch (Exception error) { collectionProgress = null; collectionFailed = true; collectionError = "The achievements export could not be read. " + error.Message; }
         FillCollectionChoices();
@@ -98,14 +120,17 @@ public partial class ItemCollectorWindow
             ? bazaarComparison.Rows.Select(row => row with { Collections = progress.Find(row.Name) }).ToArray() : bazaarComparison.Rows;
         var choice = BazaarCollectionFilter.SelectedItem as CollectionChoice;
         var stocked = BazaarDepotComparison.FilterByDepotStock(rows, threshold);
-        var next = CollectionProgressReader.FilterMissing(stocked, collectionProgress, choice?.Missing == true, choice?.Expansion);
+        bool missing = choice?.Missing == true, collectionFilter = CollectionProgressReader.Applies(collectionProgress, missing, choice?.Expansion);
+        var next = CollectionProgressReader.FilterMissing(stocked, collectionProgress, missing, choice?.Expansion);
         int hidden = rows.Length - stocked.Length, uncollectedHidden = stocked.Length - next.Length;
         // Keep the listings tall: the export line only appears when it needs action.
         BazaarCollectionFilter.ToolTip = collectionProgress is { } shown
             ? $"Using {Path.GetFileName(shown.Path)} from {shown.WrittenUtc.ToLocalTime():g}. Run /outputfile achievements again after collecting items."
-            : "Uses this character's newest /outputfile achievements export.";
-        BazaarCollectionHint.Text = collectionError ?? "Run /outputfile achievements in EverQuest to compare listings with this character's collections.";
-        BazaarCollectionHint.Visibility = collectionProgress is null ? W.Visibility.Visible : W.Visibility.Collapsed;
+            : "Uses this character's /outputfile achievements export.";
+        BazaarCollectionHint.Text = collectionError ?? (collectionProgress is { } listed && missing && !collectionFilter
+            ? $"{Path.GetFileName(listed.Path)} has no {choice!.Expansion} collections, so all listings stay visible. Run /outputfile achievements again if it is out of date."
+            : "Run /outputfile achievements in EverQuest to compare listings with this character's collections.");
+        BazaarCollectionHintRow.Visibility = collectionProgress is null || missing && !collectionFilter ? W.Visibility.Visible : W.Visibility.Collapsed;
         BazaarCollectionHint.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
             collectionFailed ? "Error" : "Muted");
         if (!bazaarRows.SequenceEqual(next))
@@ -128,11 +153,11 @@ public partial class ItemCollectorWindow
             : bazaarComparison.Message;
         if (threshold is not null && bazaarComparison.BazaarAvailable && !bazaarComparison.DepotAvailable)
             BazaarState.Text += " Stock filter will apply when depot quantities are verified; unknown stock stays visible.";
-        if (choice?.Missing == true && collectionProgress is null && bazaarComparison.BazaarAvailable)
-            BazaarState.Text += " Collection filter will apply when an achievements export is found; all listings stay visible.";
+        if (missing && !collectionFilter && bazaarComparison.BazaarAvailable)
+            BazaarState.Text += collectionProgress is null ? " Collection filter will apply when an achievements export is found; all listings stay visible."
+                : $" Collection filter will apply when the achievements export lists {choice!.Expansion}; all listings stay visible.";
         BazaarState.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
             bazaarComparison.DepotAvailable ? "Success" : "Muted");
-        bool collectionFilter = choice?.Missing == true && collectionProgress is not null;
         Counts.Text = bazaarComparison.BazaarAvailable ? (threshold is not null || collectionFilter
             ? $"{bazaarRows.Length:N0} of {bazaarComparison.Rows.Length:N0} bazaar listings"
                 + (threshold is not null ? $" · {hidden:N0} hidden by depot stock" : "")
@@ -141,7 +166,8 @@ public partial class ItemCollectorWindow
             + (bazaarComparison.DepotAvailable ? " · Current depot stock matched" : " · Depot stock unavailable")
             : "Waiting for bazaar results…";
         BazaarEmpty.Text = bazaarComparison.BazaarAvailable && bazaarRows.Length == 0
-            ? hidden > 0 && uncollectedHidden == 0 ? $"All {hidden:N0} listings have at least {threshold:N0} in your depot. Raise or clear the stock filter to show them."
+            ? hidden > 0 && uncollectedHidden > 0 ? $"The depot stock and collection filters hide all {rows.Length:N0} listings. Clear the stock filter or choose All listings to show more."
+                : hidden > 0 ? $"All {hidden:N0} listings have at least {threshold:N0} in your depot. Raise or clear the stock filter to show them."
                 : uncollectedHidden > 0 ? $"None of these listings are {char.ToLowerInvariant(choice!.Label[0])}{choice.Label[1..]}. Choose All listings to show them."
                 : "No bazaar listings match the current search. Search again in EverQuest." : BazaarState.Text;
         BazaarEmpty.Visibility = bazaarRows.Length == 0 ? W.Visibility.Visible : W.Visibility.Collapsed;

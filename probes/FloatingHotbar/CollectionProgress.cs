@@ -13,11 +13,14 @@ internal static class CollectionProgressReader
 {
     internal const string Suffix = "-Achievements.txt";
 
-    internal static string? Find(string installation, string character) => Directory.Exists(installation)
-        ? Directory.GetFiles(installation, character + "_*" + Suffix)
-            .Where(path => Path.GetFileName(path).StartsWith(character + "_", StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
-        : null;
+    // Exports carry the server, so one name can match several characters. Never guess.
+    internal static string[] Find(string installation, string character) => Directory.Exists(installation)
+        ? Directory.GetFiles(installation, character + "_*" + Suffix).Where(path => MatchesClientExport(path, installation, character)).Order().ToArray()
+        : [];
+    internal static bool MatchesClientExport(string path, string installation, string character) =>
+        string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), Path.GetFullPath(installation), StringComparison.OrdinalIgnoreCase)
+        && Path.GetFileName(path).StartsWith(character + "_", StringComparison.OrdinalIgnoreCase)
+        && Path.GetFileName(path).EndsWith(Suffix, StringComparison.OrdinalIgnoreCase);
 
     internal static CollectionProgress Load(string path)
     {
@@ -47,7 +50,6 @@ internal static class CollectionProgressReader
             bool part = line.Length > tab + 1 && line[tab + 1] == '\t';
             string text = line[(tab + (part ? 2 : 1))..]; int end = text.IndexOf('\t');
             string name = (end < 0 ? text : text[..end]).Trim();
-            if (name.StartsWith("(Optional) ", StringComparison.Ordinal)) name = name[11..].Trim();
             if (name.Length == 0) continue;
             if (!part) { collection = name; achievements.Add(name); }
             else if (collection is not null) parts.Add((name, new(expansion, collection, line[0] == 'C')));
@@ -69,8 +71,10 @@ internal static class CollectionProgressReader
         _ => "Collected",
     };
 
-    // Unknown progress keeps every listing, so a missing export never hides a needed item.
+    // Unknown progress keeps every listing, so a missing or older export never hides a needed item.
+    internal static bool Applies(CollectionProgress? progress, bool enabled, string? expansion) =>
+        enabled && progress is not null && (expansion is null || progress.Expansions.Contains(expansion));
     internal static BazaarDepotRow[] FilterMissing(BazaarDepotRow[] rows, CollectionProgress? progress, bool enabled, string? expansion) =>
-        !enabled || progress is null ? rows
+        !Applies(progress, enabled, expansion) ? rows
         : rows.Where(row => row.Collections?.Any(item => !item.Collected && (expansion is null || item.Expansion == expansion)) == true).ToArray();
 }
