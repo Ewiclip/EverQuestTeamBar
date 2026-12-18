@@ -231,7 +231,8 @@ public partial class SpellOverlayManagerWindow
                         "spell selector restores the expanded key and modifier after changing selection: " + key);
                 }
                 window.ClickKeyChoice.SelectedIndex = 0;
-                Check(window.selected.Spells[0].ClickKey is null, "editor can restore display-only mode");
+                Check(window.selected.Spells[0].ClickKey is null && window.SpellRepeatPanel.Visibility == W.Visibility.Collapsed,
+                    "Display-only spells hide the repeat controls.");
                 Check(window.FindName("SpellPauseButton") is null && window.FindName("ConnectClicksButton") is null,
                     "spell mappings need no pause, resume, or manual connection controls");
                 foreach (var theme in new[] { AppearanceTheme.Light, AppearanceTheme.Dark })

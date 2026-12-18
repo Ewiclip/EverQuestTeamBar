@@ -336,6 +336,14 @@ public partial class SpellOverlayManagerWindow
     {
         WatchList.SelectedIndex = 0;
         ClickKeyChoice.SelectedItem = "H"; ClickModifierChoice.Value = 3;
+        check(SpellRepeatPanel.Visibility == W.Visibility.Visible && SpellRepeatMinimum.Text == "1" && SpellRepeatMaximum.Text == "2",
+            "A mapped spell starts with the button repeat defaults.");
+        SpellRepeatMinimum.Text = "4";
+        check(SpellRepeatError.Visibility == W.Visibility.Visible && selected!.Spells[0].RepeatInterval is null,
+            "An incomplete range keeps the previous spell timing while editing.");
+        SpellRepeatMaximum.Text = ActionSequenceSettings.FormatPauseSeconds(5500);
+        check(SpellRepeatError.Visibility == W.Visibility.Collapsed && selected!.Spells[0].RepeatInterval == new RepeatInterval(4000,5500),
+            "Raising the maximum completes a valid range without resetting the minimum.");
         SpellAlias.Text = "Priority spell";
         long deadline = Environment.TickCount64 + 5000;
         while (dirty && Environment.TickCount64 < deadline)
@@ -343,6 +351,18 @@ public partial class SpellOverlayManagerWindow
         check(!dirty, "Spell edits save after the debounce without Save & show.");
         var saved = SpellOverlayStore.Load(path).Library.Overlays.Single();
         check(saved.Spells[0].ClickKey == "Ctrl+Shift+H" && saved.Spells[0].Alias == "Priority spell", "Spell overlays support two held modifiers and autosaved aliases.");
+        check(saved.Spells[0].RepeatInterval == new RepeatInterval(4000,5500) && saved.Spells[1].RepeatInterval is null,
+            "Autosave persists a custom repeat interval only for the edited spell.");
+        SpellRepeatMinimum.Text = "0";
+        check(FlushAutoSave() && SpellRepeatError.Visibility == W.Visibility.Visible &&
+            SpellOverlayStore.Load(path).Library.Overlays.Single().Spells[0].RepeatInterval == new RepeatInterval(4000,5500),
+            "Invalid edits cannot overwrite saved spell timing.");
+        WatchList.SelectedIndex = 1;
+        check(SpellRepeatMinimum.Text == "1" && SpellRepeatMaximum.Text == "2" && SpellRepeatError.Visibility == W.Visibility.Collapsed,
+            "Selecting another spell loads independent timing without carrying over a validation error.");
+        WatchList.SelectedIndex = 0;
+        check(SpellRepeatMinimum.Text == "4" && SpellRepeatMaximum.Text == ActionSequenceSettings.FormatPauseSeconds(5500),
+            "Reselecting the first spell restores its saved range.");
         PlacementChoice.SelectedIndex = 1; FlushAutoSave();
         var free = SpellOverlayStore.Load(path).Library.Overlays.Single();
         check(!free.FollowCharacterWindow && free.FreePosition is not null && free.Locked == saved.Locked,

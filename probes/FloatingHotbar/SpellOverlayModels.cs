@@ -12,6 +12,8 @@ internal sealed record SpellWatch(int SpellId, string Name, SpellTargetKind Targ
     SpellCasterKind Caster = SpellCasterKind.Mine, bool ShowMissing = true, int? IconId = null, bool ExpandTriggered = true,
     string[]? PersonaClasses = null, string? ClickKey = null, SpellAlternative[]? Alternatives = null, string? Alias = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RepeatInterval? RepeatInterval { get; init; }
     public OverlayButtonView View { get; init; } = OverlayButtonView.SpellList;
     [JsonIgnore] public string DisplayName => string.IsNullOrWhiteSpace(Alias) ? Name : Alias.Trim();
 }
@@ -208,6 +210,7 @@ internal static class SpellOverlayStore
                         || classes.Distinct(StringComparer.OrdinalIgnoreCase).Count() != classes.Length)
                     || !spells.Add((rule.SpellId, rule.Target))) throw new InvalidDataException("Choose valid spells and at least one class for persona-specific rules; avoid duplicate spell/target entries.");
                 if (rule.ClickKey is not null) SpellOverlayKey.Parse(rule.ClickKey);
+                ActionSequenceSettings.ValidateRepeatInterval(rule.RepeatInterval);
                 if (rule.Alias is { } alias && (alias.Length > 80 || alias.Any(char.IsControl)))
                     throw new InvalidDataException("Spell aliases may contain up to 80 characters on one line.");
                 if (rule.Alternatives is { } alternatives)

@@ -5,7 +5,8 @@ A spell overlay shows a target’s effects, remaining time, and missing spells f
 1. In **Settings → Memory Reading**, select **Enable Spell Bar Data**. This lets Team Bar read target effects and timers for your overlays.
 2. Open **Spell Overlays → Saved spell bars**, add a bar, and choose its character. In **Bar settings**, choose its class visibility and appearance. You can leave the name blank. Add the saved bar to a container with **+ Add spell bar**; placement belongs to the container.
 3. Select **Add spells**, search the installed catalog or the current target, and choose the spells to watch. Order them within the NPC or Player section. Use **Mine**, **Others**, or **All** to choose whose effects count.
-4. To make a row clickable, select its **Click Key** and any **Hold Key(s)**. Restore the game windows and show the overlay. The timer updates on its own. A short click sends the configured shortcut once. A long click repeats that shortcut with a fresh random 1–2 second wait each cycle. Click the repeating row again to stop; a watched spell row also stops automatically when its target changes, disappears, or dies.
+4. To make a row clickable, select its **Click Key** and any **Hold Key(s)**. Under **When clicked**, set **Repeat every** for this spell. Enter a minimum and maximum from 1 to 600 seconds. Use equal values for a fixed delay or keep the default of 1–2 seconds. Grouped effects use the parent spell’s key and delay.
+5. Restore the game windows and show the overlay. A short click sends the configured shortcut once. Hold to repeat it with a fresh wait in the selected range after each key release. Click the repeating row again to stop. Repeating also stops if its target changes, disappears, or dies.
 
 ![A sample spell overlay for the fictional character Alder with action groups docked beside and above its current target](images/overlay-editing.png)
 

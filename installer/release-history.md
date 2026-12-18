@@ -2,6 +2,7 @@
 
 ## 0.1.0-beta.35
 
+- Each clickable spell now has its own Repeat every setting under When clicked. Set a range for a fresh random delay between repeats or enter the same value twice for a fixed delay. Existing spells keep the 1–2 second default. Hold to repeat and click again to stop.
 - Choose Follow me or Assist me from + Add button in Hot Keys or from a spell bar’s pencil picker. Each click runs the matching group command once from the active EQ character. Buttons share EQ hotbutton detection and overrides with Keyboard Shortcuts. A keyboard trigger is optional.
 - In either custom button editor, click + and choose Record key or Target group member. Select or type a name. Team Bar uses that recipient’s group order, skips the F-key if already targeted and confirms the player before continuing. If verification fails, that recipient stops. Group actions require a supported Live build, Spell Bar Data and standard F2–F6 group keys.
 - Under Settings → Keyboard Shortcuts → All follow sender, optionally turn on Return to previous target after Follow. Team Bar uses each recipient’s saved EQ Toggle Last Two Targets key only when it changed a target and the sender is still selected. Without a usable binding, Follow still runs. Restoration is off by default.
