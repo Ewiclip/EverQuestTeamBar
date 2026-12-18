@@ -2,8 +2,8 @@
 
 ## 0.1.0-beta.34
 
-- With Keep overlays on top only while EverQuest or Team Bar is active turned on, the Team Bar tray menu stays open again, so you can choose Exit Team Bar.
-- Floating buttons no longer take focus when they appear, or when overlays switch between on top and covered.
+- When other apps can cover Team Bar overlays (Settings → General), the tray menu stays open again, so Exit Team Bar works from the tray.
+- Floating buttons no longer take focus from EverQuest when they appear or when overlays move above or below other apps.
 
 ## 0.1.0-beta.33
 

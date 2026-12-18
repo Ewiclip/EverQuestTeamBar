@@ -376,7 +376,7 @@ internal sealed class Hotbar : Form
         AutoScaleMode = AutoScaleMode.None;
         ClientSize = new Size(barWidth, barHeight);
         BackColor = Color.FromArgb(24, 31, 38);
-        DoubleBuffered = true; TabStop = false; // Topmost comes from CreateParams: Form.TopMost would activate the bar.
+        DoubleBuffered = true; TabStop = false;
         SetStyle(ControlStyles.Selectable, false);
         var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
         Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + 100);
@@ -431,7 +431,7 @@ internal sealed class Hotbar : Form
     protected override bool ShowWithoutActivation => true;
     protected override CreateParams CreateParams
     {
-        get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80 | 0x8; p.ExStyle &= ~0x40000; return p; } // NOACTIVATE, TOOLWINDOW, TOPMOST
+        get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80 | 0x8; p.ExStyle &= ~0x40000; return p; } // NOACTIVATE | TOOLWINDOW | TOPMOST, never Form.TopMost
     }
     protected override void WndProc(ref Message m)
     {

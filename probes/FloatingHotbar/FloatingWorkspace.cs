@@ -119,12 +119,9 @@ internal sealed partial class FloatingWorkspace : Form
         return result;
     }
     protected override bool ShowWithoutActivation => true;
-    private bool surfacesReady;
-    // Form.TopMost activates the window whenever WinForms applies it (at first show
-    // and on every change), even with WS_EX_NOACTIVATE. Activation takes focus from
-    // the game and closes open menus such as the tray menu, so the band is kept here
-    // and applied only with the window style and NOACTIVATE stacking.
-    private bool overlayPinned;
+    // Never set Form.TopMost here. WinForms applies it without NOACTIVATE, which
+    // takes focus from EQ and closes an open tray menu. Keep the band ourselves.
+    private bool surfacesReady, overlayPinned;
     private void UpdateSurfaceVisibility()
     {
         if (connected && surfacesReady && surfaces.Count > 0)
@@ -146,14 +143,7 @@ internal sealed partial class FloatingWorkspace : Form
     }
 
     protected override CreateParams CreateParams
-    {
-        get
-        {
-            var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80; p.ExStyle &= ~0x40000;
-            if (overlayPinned) p.ExStyle |= 0x8; // WS_EX_TOPMOST
-            return p;
-        }
-    }
+    { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80 | (overlayPinned ? 0x8 : 0); p.ExStyle &= ~0x40000; return p; } } // NOACTIVATE | TOOLWINDOW | TOPMOST
     internal void Start()
     {
         backend = new(live, Handle);
