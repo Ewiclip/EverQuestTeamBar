@@ -8,7 +8,8 @@ internal sealed class SpellOverlayCatalog
 {
     private readonly SpellNames source;
     private readonly Dictionary<int, LocalSpellRecord[]> groups;
-    private readonly Dictionary<string, LocalSpellRecord[]> ungroupedNames;
+    private readonly Dictionary<string, LocalSpellRecord[]> ungroupedNames, ungroupedLetters;
+    private readonly Dictionary<int, int[]> appliedBy;
     private readonly Dictionary<int, TriggeredSpellPlan> plans = [];
     private readonly Dictionary<int, int[]> rankFamilies = [];
     private Dictionary<string,int>? abilityIcons;
@@ -36,6 +37,12 @@ internal sealed class SpellOverlayCatalog
         ungroupedNames = (source.Records?.Values ?? []).Where(s => s.Group == 0)
             .GroupBy(s => RankName(s.Name), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.OrdinalIgnoreCase);
+        ungroupedLetters = (source.Records?.Values ?? []).Where(s => s.Group == 0 && LetterRank(s.Name) > 0)
+            .GroupBy(s => LetterName(s.Name), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.OrdinalIgnoreCase);
+        appliedBy = (source.Records?.Values ?? []).SelectMany(s => s.Effects
+            .Where(e => e is { Attribute: 374, Base: 100, Formula: 100, Maximum: 0 }).Select(e => (Child: e.Limit, Parent: s.Id)))
+            .GroupBy(p => p.Child).ToDictionary(g => g.Key, g => g.Select(p => p.Parent).Distinct().ToArray());
     }
     internal bool SameRankFamily(int firstSpellId, int secondSpellId) =>
         firstSpellId == secondSpellId || MatchingSpellIds(firstSpellId).Contains(secondSpellId);
@@ -45,6 +52,12 @@ internal sealed class SpellOverlayCatalog
         if (rankFamilies.TryGetValue(spellId, out var cached)) return cached;
         int[] Exact() => rankFamilies[spellId] = [spellId];
         if (source.Error is not null || source.Records is null || !source.Records.TryGetValue(spellId, out var spell)) return Exact();
+        if (LetterRank(spell.Name) > 0)
+        {
+            if (LetterFamily(spell) is not { } letters) return Exact();
+            foreach (int member in letters) rankFamilies[member] = letters;
+            return letters;
+        }
         bool numberedBleed = NumberedBleedRank(spell.Name) > 0;
         // This effect numbers its upgrades I, II, ... XXVIII rather than Rk. I–III.
         // Require its installed group/rank metadata; other numbered spell lines
@@ -69,6 +82,25 @@ internal sealed class SpellOverlayCatalog
         foreach (int member in family) rankFamilies[member] = family;
         return family;
     }
+    // Azia, Beza and Caza also name variants inside numbered ranks, so they count as
+    // ranks I–III only when installed rank metadata or each rank's guaranteed parent agrees.
+    private int[]? LetterFamily(LocalSpellRecord spell)
+    {
+        string name = LetterName(spell.Name);
+        var members = spell.Group > 0 ? groups.GetValueOrDefault(spell.Group) : ungroupedLetters.GetValueOrDefault(name);
+        var ranks = (members ?? []).Where(s => s.Group == spell.Group && LetterRank(s.Name) > 0
+            && LetterName(s.Name).Equals(name, StringComparison.OrdinalIgnoreCase)
+            && s.Target == spell.Target && s.PlayerSpell == spell.PlayerSpell && (s.Duration > 0) == (spell.Duration > 0)).ToArray();
+        if (ranks.Length < 2 || ranks.Select(s => LetterRank(s.Name)).Distinct().Count() != ranks.Length) return null;
+        if (spell.Group > 0 ? ranks.Any(s => s.Rank != LetterRank(s.Name))
+            : ranks.Select(RankedParent).ToArray() is var parents && (parents.Any(p => p is null) || parents.Any(p => !SameRankFamily(parents[0]!.Id, p!.Id))))
+            return null;
+        return ranks.OrderBy(s => LetterRank(s.Name)).Select(s => s.Id).ToArray();
+    }
+    private LocalSpellRecord? RankedParent(LocalSpellRecord child) =>
+        appliedBy.GetValueOrDefault(child.Id) is [int id] && source.Records!.GetValueOrDefault(id) is { Group: > 0 } parent
+        && LetterRank(parent.Name) == 0 && NumberedBleedRank(parent.Name) == 0
+        && parent.Rank == LetterRank(child.Name) && NameRank(parent.Name) == parent.Rank ? parent : null;
     internal bool CastsEffect(int sourceId, int effectId)
     {
         if (source.Records?.GetValueOrDefault(sourceId) is not { Target: 5, Duration: <= 1 } parent ||
@@ -134,6 +166,9 @@ internal sealed class SpellOverlayCatalog
         }
         return total;
     }
+    private static int LetterRank(string name) => name.EndsWith(" Azia", StringComparison.OrdinalIgnoreCase) ? 1
+        : name.EndsWith(" Beza", StringComparison.OrdinalIgnoreCase) ? 5 : name.EndsWith(" Caza", StringComparison.OrdinalIgnoreCase) ? 10 : 0;
+    private static string LetterName(string name) => LetterRank(name) > 0 ? name[..^5] : name;
     private static int NameRank(string name) => name.EndsWith(" Rk. III", StringComparison.OrdinalIgnoreCase) ? 10
         : name.EndsWith(" Rk. II", StringComparison.OrdinalIgnoreCase) ? 5 : 1;
 }

@@ -74,6 +74,7 @@ internal static class SpellOverlayTests
         TestTriggeredAndPersonas(Check);
         SpellOverlayRankTests.Run(Check);
         SpellOverlayNumberedBleedTests.Run(Check);
+        SpellOverlayLetterRankTests.Run(Check);
         SpellOverlayAlternativeTests.Run(Check, output);
         SpellOverlayLayoutTests.Run(Check);
         SpellOverlayMigrationTests.Run(Check, output);
