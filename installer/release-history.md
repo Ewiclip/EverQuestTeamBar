@@ -2,7 +2,9 @@
 
 ## 0.1.0-beta.37
 
-- In Data Collection → Bazaar, Show can limit listings to items the selected character still needs for a collection, from any expansion or one you choose, such as Items missing from Favors of Fortune. Run /outputfile achievements in EverQuest first. Team Bar reads that character's export from the EverQuest folder and checks it again every few seconds, so run the command again after collecting items. If the same name has exports from more than one server, click Choose export… and pick the right one. The new Collection column shows Missing with the collection's name, Collected, or — for other items. Without an export, or when it has no collections from the chosen expansion, every listing stays visible.
+- Missing spells now turn gray and show a countdown when a known cooldown is visible. They return to red if the effect is still missing when the timer ends.
+- Filter Bazaar listings by collectibles your character still needs. Run /outputfile achievements in EQ to refresh progress. Thanks to @fadwen for the collection filter in PR #18.
+- Watched spells now recognize Azia, Beza and Caza as equivalent ranks when EQ spell data confirms the match. Thanks to @fadwen for PR #19.
 
 ## 0.1.0-beta.36
 
