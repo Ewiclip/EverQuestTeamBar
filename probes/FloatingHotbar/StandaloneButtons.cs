@@ -58,7 +58,7 @@ internal static class StandaloneButtons
     }
     internal static void Validate(StandaloneButton value)
     {
-        if (!Enum.IsDefined(value.View)) throw new InvalidDataException("Choose compact or spell list button view.");
+        if (value.View is not (TeamBar.OverlayButtonView.Compact or TeamBar.OverlayButtonView.SpellList)) throw new InvalidDataException("Choose compact or spell list button view.");
         if (value.Version != 1 || value.ShowFor is null || value.ShowFor.Length > 32) throw new InvalidDataException("Invalid standalone button visibility.");
         if (value.Preset is not null && (value.Rules is not { Length: 0 } || value.RepeatInterval is not null ||
             value.TargetRequirement != TargetRequirement.Any || value.StopOnTargetChange))

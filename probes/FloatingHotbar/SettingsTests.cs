@@ -338,6 +338,7 @@ public partial class SpellOverlayManagerWindow
         ClickKeyChoice.SelectedItem = "H"; ClickModifierChoice.Value = 3;
         check(SpellRepeatPanel.Visibility == W.Visibility.Visible && SpellRepeatMinimum.Text == "1" && SpellRepeatMaximum.Text == "2",
             "A mapped spell starts with the button repeat defaults.");
+        spellViewChoice.SelectedIndex = (int)OverlayButtonView.IconOnly;
         SpellRepeatMinimum.Text = "4";
         check(SpellRepeatError.Visibility == W.Visibility.Visible && selected!.Spells[0].RepeatInterval is null,
             "An incomplete range keeps the previous spell timing while editing.");
@@ -351,6 +352,8 @@ public partial class SpellOverlayManagerWindow
         check(!dirty, "Spell edits save after the debounce without Save & show.");
         var saved = SpellOverlayStore.Load(path).Library.Overlays.Single();
         check(saved.Spells[0].ClickKey == "Ctrl+Shift+H" && saved.Spells[0].Alias == "Priority spell", "Spell overlays support two held modifiers and autosaved aliases.");
+        check(saved.Spells[0].View == OverlayButtonView.IconOnly && saved.Spells[1].View != OverlayButtonView.IconOnly,
+            "Only the selected spell changes to Icon only and the view survives reload.");
         check(saved.Spells[0].RepeatInterval == new RepeatInterval(4000,5500) && saved.Spells[1].RepeatInterval is null,
             "Autosave persists a custom repeat interval only for the edited spell.");
         SpellRepeatMinimum.Text = "0";

@@ -30,7 +30,15 @@ Each column starts with a bordered character nameplate and a separate rounded cl
 
 The wider class badge also switches to that character's game window. Click it while the bar is locked to bring a stacked EQ window to the front. This does not require a selected target, spell shortcut, or hotkey-sender connection. The character and game session are checked again before switching. The badge does not switch windows while you are editing the bar; hover over it for feedback if a window cannot be activated.
 
-For each watched spell, choose **Button view → Compact** for up to three buttons per row or **Spell list** for a full-width row. Compact spell buttons display the icon and status/timer. Spell hover text shows only the name and shortcut, such as **Spell Name  [Alt + 1]**; spells without a shortcut show only their name. This stays the same while repeating. In pencil mode, clicking a watched spell opens that same spell's settings. Saved action buttons use **Overlay display** in the main button editor. The attached-button popup focuses on name/icon, shortcuts, pauses, repeat timing and target checks; it preserves display, floating placement and visibility settings without showing those sections. To place saved buttons inside a character column, choose **Inline** for the group's dock edge, or use the inline add button in pencil mode. Buttons follow saved order, left to right and then down; full-width buttons start a new row.
+Choose **Button view** separately for each watched spell.
+
+- **Spell list** uses the full width of the column.
+- **Compact** fits three spells per row and shows the icon and timer or status.
+- **Icon only** packs consecutive icons into as many rows as needed to fit the column. A green frame means the spell is active, red means it is missing, and a plain frame means its status is unconfirmed. A grouped spell turns green only when every required effect is active. With **Show if missing** off, a partially hidden group keeps a plain frame and counts the hidden parts in its summary.
+
+Hover over a spell to see its name and shortcut. **Icon only** adds a second line with the remaining time or status, such as **Caster unknown** or **1 of 2 active**. A thicker accent frame marks a repeat. In pencil mode, clicking a watched spell opens its settings.
+
+Saved action buttons use **Overlay display** in the main button editor. The attached-button popup focuses on name/icon, shortcuts, pauses, repeat timing and target checks; it preserves display, floating placement and visibility settings without showing those sections. To place saved buttons inside a character column, choose **Inline** for the group's dock edge, or use the inline add button in pencil mode. Buttons follow saved order, left to right and then down; full-width buttons start a new row.
 
 Use **Auto-show for character or persona** in the main saved-button editor to control visibility. No selections means always shown; multiple selections match any selected character, persona or class. A saved button retains its own recipient mappings, even when placed in another character's column. Column visibility is controlled by the bar's character and class selection.
 

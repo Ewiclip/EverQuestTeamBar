@@ -164,9 +164,13 @@ internal sealed partial class SpellOverlayWindow
         foreach (var row in clickRows)
         {
             bool repeating = IsRepeatingSpell(row.Parent);
-            if (normalSpellRepeatBorders.TryGetValue(row.Border, out var normal))
-                row.Border.BorderBrush = repeating ? Brush(theme.Accent) : normal;
-            row.Border.BorderThickness = new(repeating ? 2 : 1);
+            var normal = normalSpellRepeatBorders[row.Border];
+            // Repeat adds a pixel so it stays distinct from icon-only status frames.
+            row.Border.BorderBrush = repeating ? Brush(theme.Accent) : normal.Brush;
+            row.Border.BorderThickness = repeating ? new(normal.Thickness.Left + 1) : normal.Thickness;
+            // Grow the repeat frame inward so a full row never reflows mid-click.
+            if (row.Parent.View == OverlayButtonView.IconOnly)
+                row.Border.Padding = new(repeating ? IconOnlyPadding - 1 : IconOnlyPadding);
             W.Automation.AutomationProperties.SetItemStatus(row.Border, repeating ? "Repeating · click to stop" : "");
             row.Border.ToolTip = normalSpellRepeatHints.GetValueOrDefault(row.Border) ?? SpellHoverText(row.Parent);
         }
