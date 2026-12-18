@@ -97,7 +97,19 @@ internal sealed partial class SpellOverlayWindow
 
     private static void TestIconOnlyGroups(Action<bool, string> check)
     {
-        var (original, capture, catalog) = SpellOverlayTests.GroupFixture();
+        // The container suite also runs on clean Windows machines without an EQ installation.
+        // Exercise the real group resolver using the two required effects in the fixture.
+        LocalSpellRecord[] spells =
+        [
+            new(70420, "Fixture group", 0, 5, 42, 0, 1, true,
+                [new(0, 470, 100, 901, 100, 0), new(1, 470, 100, 902, 100, 0)]),
+            new(67167, "Caustic Blood Rk. III", 10, 5, 42, 901, 10, true, []),
+            new(67174, "Nectar of Obscurity Rk. II", 10, 5, 42, 902, 5, true, []),
+            new(72115, "Breath of Pustim", 10, 5, 41, 0, 1, true, [])
+        ];
+        var names = new SpellNames(spells.ToDictionary(s => s.Id, s => s.Name), "icon-only-fixture", null,
+            spells.ToDictionary(s => s.Id));
+        var (original, capture, catalog) = SpellOverlayTests.GroupFixture(names);
         var definition = original with { Spells = original.Spells.Select(s => s with { View = OverlayButtonView.IconOnly }).ToArray() };
         var hidden = definition with { Spells = [definition.Spells[0] with { ShowMissing = false }, definition.Spells[1]] };
         var window = new SpellOverlayWindow(FloatingThemes.Presets[1]);

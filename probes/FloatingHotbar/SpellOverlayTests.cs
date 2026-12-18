@@ -84,7 +84,7 @@ internal static class SpellOverlayTests
         SpellOverlayManagerWindow.TestEditor(checks, output + ".button-editing.png");
         CollectorFormat.WriteNew(output, new { passed = true, tests = checks, gameInputSent = false, processMemoryRead = false, processMemoryWritten = false });
     }
-    internal static (SpellOverlayDefinition Definition, TargetCapture Capture, SpellOverlayCatalog Catalog) GroupFixture()
+    internal static (SpellOverlayDefinition Definition, TargetCapture Capture, SpellOverlayCatalog Catalog) GroupFixture(SpellNames? names = null)
     {
         var (_, capture) = Fixture();
         var definition = new SpellOverlayDefinition("groups", "Debuff priorities", capture.CharacterName,
@@ -93,7 +93,7 @@ internal static class SpellOverlayTests
         capture = capture with { Buffs = capture.Buffs! with { Effects =
             [new(0, 67174, "Nectar of Obscurity Rk. II", capture.CharacterName, 94000, 42),
              new(1, 72115, "Breath of Pustim", capture.CharacterName, 132000, 41)] } };
-        return (definition, capture, new(InstalledNames()));
+        return (definition, capture, new(names ?? InstalledNames()));
     }
     private static void TestTriggeredAndPersonas(Action<bool, string> check)
     {
