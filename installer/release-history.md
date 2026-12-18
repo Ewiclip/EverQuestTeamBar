@@ -1,5 +1,15 @@
 # Team Bar release history
 
+## 0.1.0-beta.34
+
+- In Settings → Keyboard Shortcuts, record All assist sender to have connected group members in the same zone assist the active EQ character. Team Bar uses each recipient’s F2–F6 group order, skips targeting if the sender is already selected and verifies the sender before pressing Assist. Requires a supported Live build and spell bar data.
+- The Assist grid shows each character’s saved hotbutton and key. Automatic detection looks for /assist on its own line and prefers a plain social. Keep its hotbar page active. EQ runs every line of a multi-line social. Assist has its own character and persona overrides, separate from Follow. Both commands show results in Keyboard Shortcuts without Windows notifications.
+- In Hot Keys → Buttons or the spell overlay’s pencil editor, check Any class to set a character default or expand a character to select individual personas. Click + to record each key. Checking a row alone leaves the current sequence active.
+- Personas show inherited keys and pauses in muted text. A persona override replaces the entire default sequence. The character header counts overrides when a default is set. Uncheck a persona to restore its default. Both editors offer only characters and personas for new keys. Existing class-wide keys keep working and can be moved or removed.
+- Click a key to record it again, adjust its pause, move it or remove it. Drag keys within a row to reorder them with their pauses. In the overlay, select Done to save edits or Add to bar to save a new button.
+- Spell overlays request a fresh redraw when a character window returns, the visible columns change, or Team Bar pins the overlay again.
+- With focus-based overlay pinning enabled, Team Bar waits until you close the system tray menu or its Window layouts submenu before changing which overlays stay on top.
+
 ## 0.1.0-beta.33
 
 - In Settings → General, you can let other apps cover Team Bar overlays. Spell bars, containers and floating controls stay visible wherever they’re unobstructed. They regain their usual stacking when you return to EverQuest or Team Bar. The setting is off by default.

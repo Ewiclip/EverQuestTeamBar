@@ -466,7 +466,7 @@ internal sealed partial class FloatingWorkspace : Form
         if (!ok && TryDeferRepeatDelivery(data)) return;
         tapInFlight = false;
         remainingTaps.Acknowledge(TapClock());
-        activeRun.FollowCompletion?.TrySetResult(ok && userCancelledTap != sequence);
+        activeRun.GroupCompletion?.TrySetResult(ok && userCancelledTap != sequence);
         if (ok) activeRun.DeliveryRetries = 0;
         if (ok && userCancelledTap != sequence)
         {

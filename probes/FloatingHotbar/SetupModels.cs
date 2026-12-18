@@ -95,13 +95,11 @@ internal sealed class RuleRow(RecipientChoice choice, string key, int pauseAfter
 {
     private RecipientChoice target = choice;
     public RecipientChoice Target { get => target; set { if (value is null || value == target) return; target = value; Notify(); } }
-    private string keyValue = key.Length == 0 ? "" : SpellOverlayKey.Parse(key).Key;
-    public string Key { get => keyValue; set { if (value is null || value == keyValue) return; keyValue = value; Notify(); } }
-    private int modifiers = key.Length == 0 ? 0 : SpellOverlayKey.Parse(key).Modifiers;
-    public int Modifiers { get => modifiers; set { if (value < 0 || value == modifiers) return; modifiers = value; Notify(); } }
-    internal string Chord => Key.Length == 0 ? "" : SpellOverlayKey.Format(Key, Modifiers);
+    private string chord = key;
+    public string Chord { get => chord; set { if (value == chord) return; chord = value; Notify(); } }
     private string pauseSeconds = ActionSequenceSettings.FormatPauseSeconds(pauseAfterMilliseconds);
-    public string PauseSeconds { get => pauseSeconds; set { if (value == pauseSeconds) return; pauseSeconds = value; Notify(); } }
+    public string PauseSeconds { get => pauseSeconds; set { if (value == pauseSeconds) return; pauseSeconds = value; Notify(); Notify(nameof(PauseLabel)); } }
+    public string PauseLabel => PauseAfterMilliseconds switch { 0 => "", < 0 => " · Check pause", _ => " · " + PauseSeconds + " s" };
     internal int PauseAfterMilliseconds
     {
         get

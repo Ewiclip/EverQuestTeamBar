@@ -53,7 +53,7 @@ internal sealed record RoutingConflict(string ButtonId, string PersonaId, int[] 
 internal static class Routing
 {
     private static bool Equal(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
-    private static string ClassKey(string? value) => string.Concat((value ?? "").Where(c => !char.IsWhiteSpace(c))).ToLowerInvariant();
+    internal static string ClassKey(string? value) => string.Concat((value ?? "").Where(c => !char.IsWhiteSpace(c))).ToLowerInvariant();
     private static bool Id(string? value) => value is { Length: > 0 and <= 40 } && value.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
     private static void Check([System.Diagnostics.CodeAnalysis.DoesNotReturnIf(false)] bool value, string message) { if (!value) throw new InvalidDataException(message); }
     internal static int Scan(string key) => InputKeys.Scan(key);
@@ -126,7 +126,7 @@ internal static class Routing
             };
         }).ToArray();
     }
-    private static (ButtonRule Rule, int Index)[] WinningRules(TeamButton button, PersonaProfile persona)
+    internal static (ButtonRule Rule, int Index)[] WinningRules(TeamButton button, PersonaProfile persona)
     {
         var matching = button.Rules.Select((rule, index) => (Rule: rule, Index: index)).Where(entry =>
         {

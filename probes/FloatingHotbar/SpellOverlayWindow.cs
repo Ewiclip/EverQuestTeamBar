@@ -234,6 +234,7 @@ internal sealed partial class SpellOverlayWindow : W.Window
         if (!IsVisible)
         {
             Show();
+            QueueSurfaceRepaint();
             if (!TeamBarApplication.OverlayTopmost) GameViewStacking.SetOverlayBand(this, false);
         }
         nint handle = new WindowInteropHelper(this).Handle;
@@ -288,6 +289,28 @@ internal sealed partial class SpellOverlayWindow : W.Window
         }
         else layoutLock?.Hide();
     }
+    // Layered windows can have the correct bounds and unchanged WPF content after
+    // a restore while their desktop surface is stale. Request a full paint once
+    // the new owner, bounds and layout have settled, without erasing or activating.
+    internal bool SurfaceRepaintPending { get; private set; }
+    internal void QueueSurfaceRepaint()
+    {
+        if (SurfaceRepaintPending || Dispatcher.HasShutdownStarted) return;
+        SurfaceRepaintPending = true;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
+        {
+            SurfaceRepaintPending = false;
+            if (!IsVisible || W.PresentationSource.FromVisual(this) is not HwndSource source ||
+                source.IsDisposed || source.Handle == 0) return;
+            shell.InvalidateVisual();
+            dockRoot.InvalidateVisual();
+            InvalidateRect(source.Handle, 0, false);
+        }));
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool InvalidateRect(nint window, nint rectangle, bool erase);
+
     private static void SetBounds(nint handle, System.Drawing.Rectangle bounds, bool preserveZOrder = false)
     {
         if (!GetWindowRect(handle, out var current) || current.Left != bounds.X || current.Top != bounds.Y

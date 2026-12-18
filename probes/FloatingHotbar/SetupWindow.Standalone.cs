@@ -170,7 +170,7 @@ public partial class SetupWindow
         StandaloneTests.Check(clients.Count == 2, "Standalone editor discovery failed.");
         StandaloneLibraryMode.IsChecked = true;
         StandaloneTests.Check(EmptyButtonState.Visibility == W.Visibility.Visible, "Empty standalone library needs an add state.");
-        AddButton_Click(this, new()); NameField.Text = "Persona action"; AddRecipient_Click(this, new());
+        AddButton_Click(this, new()); NameField.Text = "Persona action"; AddSequenceKey("5");
         StandaloneTests.Check(SaveControl.IsEnabled && selected?.Document is not null, "Standalone creation failed.");
         KeyPickerSelfTest(StandaloneTests.Check);
         SequenceEditorSelfTest(StandaloneTests.Check);

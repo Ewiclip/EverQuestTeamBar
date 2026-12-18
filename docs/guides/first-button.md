@@ -11,16 +11,27 @@ Start with one action that already works from the keyboard in EverQuest.
 
 ![Assign game windows showing numbered windows, character and class selectors, and assignment confirmation](images/assign-characters.png)
 
-3. Open **Buttons → + Add button**. In **Send to**, pick a character, persona, or class. Choose the **Click Key** and any **Hold Key(s)**. Add a separate mapping for each recipient that needs a different shortcut.
+3. Open **Buttons → + Add button**. In **Send to**, check **Any class** for a character default or expand the character and check a persona. Click **+** on that row, then press the key combination to send. You can check multiple rows before recording. A checked row without keys leaves the existing mappings unchanged. Click the recording prompt again to cancel. Click a saved key and choose **Record again** to change it. Uncheck a persona to use the character default again.
 4. Turn on **Show as a floating button** and select **Connect hot keys**. Hover the button to review its mappings. Click once to send its sequence.
 
-![Hot Keys editor showing a fictional Invisibility button mapped to Alt + 6 and displayed as a floating button](images/team-bar-configuration.png)
+![Hot Keys editor showing the Assist target button with E as the character default and Shift + F for Shaman](images/team-bar-configuration.png)
 
-The screenshot shows an Invisibility button that sends **Alt + 6** to Rowan. You can use the same saved button in a group, or turn off its floating display to keep only the grouped placement. [Arrange buttons and groups](button-groups.md)
+In the example, **Assist target** sends **Shift + F** when Fellwort is a Shaman and **E** on other personas. You can use the same saved button in a group, or turn off its floating display to keep only the grouped placement. [Arrange buttons and groups](button-groups.md)
+
+## Assist or follow the active character
+
+1. Connect your characters in **Hot Keys** and enable **Spell Bar Data**. They need to be in the same group and zone on a supported Live build.
+2. On each receiving character, put `/assist` or `/follow` on its own line in an EQ social. Assign the hotbutton a unique key and keep its page active. Use the standard F2–F6 group keys. A single-command social takes priority. EQ runs every line of a multi-line social.
+3. Open **Settings → Keyboard Shortcuts** and record a trigger for **All assist sender** or **All follow sender**. Check the detected name, location and key for each character. Use **Refresh** after saving changes in EQ. If needed, expand **Manual overrides** and record a key for **Any class** or an individual persona. Each command has its own overrides.
+4. With the sender’s EQ window active, press and release the trigger. Each recipient targets the sender by its own group order unless already targeting that character. Team Bar verifies the selected player before pressing the recipient’s hotbutton. If no usable key is found, that character keeps its current target.
 
 ## Add pauses and target checks
 
-Use **+ Add keypress** to add the next action for the same recipient. **Pause after** sets how many seconds to wait after that keypress has finished sending. For example, give Rowan an **Alt + 1** row with a **5** second pause, then an **Alt + 2** row with a **4** second pause, followed by the next keypress. Use **0** for no pause; fractional seconds such as **1.5** are supported, up to 600 seconds per row. Drag a row's grip to reorder it with its pause.
+Click **+** on the recipient’s row and press the next key combination. Click a key to set **Pause after** in seconds, change the key, move it to another recipient or remove it. For example, record **Alt + 1**, set its pause to **5**, then record **Alt + 2** and set its pause to **4**. You can enter fractional seconds such as **1.5** or use **0** for no pause. The maximum is 600 seconds per key. Drag keys within a row or use the arrow controls to move each key with its pause.
+
+**Uses default** shows the character’s **Any class** keys and pauses in muted text. Edit them on the **Any class** row. To give a persona its own sequence, check the persona and click **+** to record the first key. That sequence replaces the entire default for that persona. The header counts overrides, and unchecking a persona restores the current default.
+
+Both editors offer only characters and personas for new keys. If an older button has a class-wide key, it appears as **Legacy** and still applies when neither the persona nor the character has a sequence. Click that key to move it to a character or persona, or remove it. **Off** means no keys will be sent. Only keys you record count toward the 24-key limit per button.
 
 Within a sequence, each recipient runs its keypresses in order and waits independently. One character's action pause does not delay another character's next action. A normal click runs the sequence once; a long click starts repeat. Skipped or cancelled actions are not replayed.
 

@@ -5,8 +5,8 @@ internal sealed partial class AppInputSession
     internal string ShortcutProfilePrefix { get; }
     internal bool OwnsShortcutWindow(nint window, uint pid) => !IsClosed && workspace.OwnsShortcutWindow(window, pid);
     internal DetectedClient[] ShortcutClients => IsClosed ? [] : workspace.ShortcutClients;
-    internal Task<bool> SendFollowStep(RoutedTap[] taps, Func<bool> valid) =>
-        Ready ? workspace.SendFollowStep(taps, valid) : Task.FromResult(false);
+    internal Task<bool> SendGroupStep(GroupCommand command, RoutedTap[] taps, Func<bool> valid) =>
+        Ready ? workspace.SendGroupStep(command, taps, valid) : Task.FromResult(false);
     internal void CancelShortcutRepeats() { if (!IsClosed) workspace.CancelShortcutRepeats(); }
     internal string RunButtonShortcut(string action) =>
         !IsClosed && action.StartsWith(ShortcutProfilePrefix, StringComparison.Ordinal)
@@ -16,14 +16,14 @@ internal sealed partial class AppInputSession
 internal sealed partial class FloatingWorkspace
 {
     internal DetectedClient[] ShortcutClients => current;
-    internal Task<bool> SendFollowStep(RoutedTap[] taps, Func<bool> valid)
+    internal Task<bool> SendGroupStep(GroupCommand command, RoutedTap[] taps, Func<bool> valid)
     {
         if (!Ready || cancelInFlight || !CanStartSequence(false) || !CheckIdentities() || !valid())
             return Task.FromResult(false);
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         busy = true;
-        BeginTapSequence(taps, sourceValid: valid, followCompletion: completion);
-        Write("follow_step", new { clients = taps.Select(t => t.ProcessId) });
+        BeginTapSequence(taps, sourceValid: valid, groupCompletion: completion);
+        Write(command == GroupCommand.Assist ? "assist_step" : "follow_step", new { clients = taps.Select(t => t.ProcessId) });
         return completion.Task;
     }
     internal bool OwnsShortcutWindow(nint window, uint pid) =>
