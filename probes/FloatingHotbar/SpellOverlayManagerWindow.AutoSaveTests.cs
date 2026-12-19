@@ -12,6 +12,7 @@ public partial class SpellOverlayManagerWindow
         public void SaveSpellOverlaysLoaded(bool value) => inner.SaveSpellOverlaysLoaded(value);
         public void SaveRestoreAfterFollow(bool value) => inner.SaveRestoreAfterFollow(value);
         public void SaveUnpinOverlaysWhenInactive(bool value) => inner.SaveUnpinOverlaysWhenInactive(value);
+        public void SaveSharing(KeySharing sharing) => inner.SaveSharing(sharing);
         public ShortcutBinding[] UpdateKeyboardBindings(Func<ShortcutBinding[], ShortcutBinding[]> update) => inner.UpdateKeyboardBindings(update);
         public void SaveScreenDetection(bool value) => inner.SaveScreenDetection(value);
         public void SaveSpellBarData(bool value) => inner.SaveSpellBarData(value);

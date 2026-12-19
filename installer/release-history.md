@@ -1,5 +1,11 @@
 # Team Bar release history
 
+## 0.1.0-beta.38
+
+- Record shortcuts to activate or repeat saved Action Buttons and switch to a character across personas. The focused game still receives the original keystroke.
+- Use the Key Pass-through tab to choose characters and share all supported keys, only your White List, or all except your Blacklist. Optional keyboard icons follow each character’s EQ window or preview. Click to toggle participation or hold and drag to reposition.
+- Shortcuts pause in EQ chat by default. Separately opt in to toggling pass-through or sharing keys between active EQ chats using the selected mode. Pass-through logs omit the keys. EQ shortcuts require Screen Detection on a supported Live build and verified focus.
+
 ## 0.1.0-beta.37
 
 - Missing spells now turn gray and show a countdown when a known cooldown is visible. They return to red if the effect is still missing when the timer ends.

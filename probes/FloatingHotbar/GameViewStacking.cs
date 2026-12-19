@@ -23,7 +23,7 @@ internal sealed class GameViewStacking(GameViewPlacements placements, Func<nint,
 
     private static bool IsFloatingOverlay(nint window)
     {
-        if (Control.FromHandle(window) is FloatingWorkspace) return true;
+        if (Control.FromHandle(window) is FloatingWorkspace or PassThroughIcon) return true;
         nint root = GetAncestor(window, 3);
         if (root == 0) root = window;
         return System.Windows.Interop.HwndSource.FromHwnd(root)?.RootVisual is SpellOverlayWindow or SpellContainerSlotWindow;
@@ -47,7 +47,7 @@ internal sealed class GameViewStacking(GameViewPlacements placements, Func<nint,
             throw new InvalidOperationException("Windows could not apply the layout's window stacking order.");
     }
 
-    private static List<nint> WindowOrder()
+    internal static List<nint> WindowOrder()
     {
         var order = new List<nint>();
         EnumWindows((window, _) =>

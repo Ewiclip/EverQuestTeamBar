@@ -9,13 +9,42 @@ internal sealed partial class TeamBarApplication
     private KeyboardShortcutListener? shortcutListener;
     private bool keyboardShortcutsEnabled = true, buttonShortcutsEnabled = true;
 
-    internal void SetKeyboardBindings(ShortcutBinding[] bindings)
+    internal void SetKeyboardBindings(ShortcutBinding[] bindings, KeySharing sharing)
     {
+        shortcutGeneration++;
+        keySharing = sharing;
+        RefreshSharingIndicator();
         groupKeys = bindings.Where(b => GroupCommand.IsOverride(b.Action)).ToArray();
-        bindings = bindings.Where(b => !GroupCommand.IsOverride(b.Action)).ToArray();
+        bindings = bindings.Where(b => !GroupCommand.IsOverride(b.Action) && !KeyboardShortcuts.IsForward(b.Action)).Concat(sharing.Bindings()).ToArray();
         if (shortcutListener is null && bindings.Length == 0) return;
-        shortcutListener ??= new(application.Dispatcher, CanUseShortcut, RunShortcut);
+        shortcutListener ??= new(application.Dispatcher, CanUseShortcut, RunShortcut, CheckShortcutFocus,
+            (binding, focus) => keySharing.Allows(binding, focus));
         shortcutListener.Configure(bindings);
+    }
+
+    private Task<ShortcutFocus> CheckShortcutFocus(nint foreground)
+    {
+        if (GetWindowThreadProcessId(foreground, out uint owner) == 0) return Task.FromResult(ShortcutFocus.Blocked);
+        // Team Bar text boxes and recorders are already handled by CanUseShortcut.
+        if (owner == Environment.ProcessId) return Task.FromResult(ShortcutFocus.Game);
+        var session = AppInputSession.Current;
+        var client = session?.ShortcutClients.FirstOrDefault(c => c.Window == foreground.ToInt64() && c.ProcessId == owner);
+        if (client == null) return Task.FromResult(ShortcutFocus.Blocked);
+        return Task.Run(() =>
+        {
+            try
+            {
+                if (Native.GetForegroundWindow() != foreground) return ShortcutFocus.Blocked;
+                var focus = EqUiChatReader.ReadShortcutFocus(client);
+                return AppInputSession.Current == session && Native.GetForegroundWindow() == foreground
+                    ? focus : ShortcutFocus.Blocked;
+            }
+            catch (Exception error) when (GroupCommandRunner.ReadFailure(error))
+            {
+                application.Dispatcher.BeginInvoke(() => ReportKey("EQ shortcuts paused · " + error.Message));
+                return ShortcutFocus.Blocked;
+            }
+        });
     }
 
     private bool CanUseShortcut(ShortcutBinding binding, nint foreground)
@@ -31,7 +60,10 @@ internal sealed partial class TeamBarApplication
             application.Windows.OfType<OverlayButtonEditor>().Any(w => w.IsActive))) return false;
         if (binding.Action == KeyboardShortcuts.Master) return true;
         if (!keyboardShortcutsEnabled) return false;
-        if (binding.Action == KeyboardShortcuts.Buttons) return true;
+        if (binding.Action is KeyboardShortcuts.Buttons or KeyboardShortcuts.Sharing) return true;
+        if (KeyboardShortcuts.IsSwitch(binding.Action)) return session is { Ready: true };
+        if (KeyboardShortcuts.IsForward(binding.Action))
+            return !teamBarActive && keySharing.Enabled && session is { Ready: true };
         if (binding.Action == KeyboardShortcuts.Overlays) return GameDataAccess.IsEnabled(MemoryFeature.SpellBarData);
         if (GroupCommand.FromTrigger(binding.Action) != null)
             return !teamBarActive;
@@ -40,9 +72,10 @@ internal sealed partial class TeamBarApplication
     }
 
     internal string KeyboardShortcutStatus => !keyboardShortcutsEnabled ? "Keyboard shortcuts paused"
-        : buttonShortcutsEnabled ? "Keyboard shortcuts ready" : "Saved-button shortcuts paused";
+        : (buttonShortcutsEnabled ? "Keyboard shortcuts ready" : "Saved-button shortcuts paused") +
+          (keySharing.Enabled ? " · Key pass-through on" : "");
 
-    private void RunShortcut(ShortcutBinding binding)
+    private void RunShortcut(ShortcutBinding binding, ShortcutFocus focus)
     {
         try
         {
@@ -52,6 +85,18 @@ internal sealed partial class TeamBarApplication
                 if (!keyboardShortcutsEnabled) AppInputSession.Current?.CancelShortcutRepeats();
                 ShowShortcutStatus();
             }
+            else if (binding.Action == KeyboardShortcuts.Sharing)
+            {
+                var store = preferences;
+                var latest = store.Load();
+                var updated = latest.Sharing with { Enabled = !keySharing.Enabled };
+                store.SaveSharing(updated);
+                SetKeyboardBindings(latest.KeyboardBindings, updated);
+                foreach (var window in setups.Values) window.SharingChanged(updated);
+                ShowShortcutStatus();
+            }
+            else if (KeyboardShortcuts.IsSwitch(binding.Action)) _ = SwitchCharacter(binding.Action);
+            else if (KeyboardShortcuts.IsForward(binding.Action)) _ = ForwardKey(binding, focus);
             else if (binding.Action == KeyboardShortcuts.Buttons)
             {
                 buttonShortcutsEnabled = !buttonShortcutsEnabled;
@@ -75,6 +120,8 @@ internal sealed partial class TeamBarApplication
 
     private void ShowShortcutStatus()
     {
+        shortcutGeneration++;
+        RefreshSharingIndicator();
         foreach (var setup in setups.Values) setup.ShowKeyboardShortcutStatus(KeyboardShortcutStatus);
         tray.ShowBalloonTip(2500, "Team Bar shortcuts", KeyboardShortcutStatus, System.Windows.Forms.ToolTipIcon.Info);
     }

@@ -147,6 +147,26 @@ public partial class SetupWindow
             host.DiscoverySetup(profile).Show();
             Await(() => !setup.refreshing && setup.clients.Count == 1 && connections == 6 && !setup.restoreFloatingPending,
                 "Close floating buttons cancels startup even when EQ launches later and the tray is reopened.");
+            setup.CloseForExit();
+            TeamEditing.Save(profile, team, []);
+            store.UpdateKeyboardBindings(_ => [new(KeyboardShortcuts.SwitchTo("Rowan"), "Shift+Alt+1")]);
+            setup = host.DiscoverySetup(profile);
+            setup.Show();
+            Await(() => connections == 7 && !setup.restoreFloatingPending,
+                "A character shortcut reconnects without visible controls.");
+            setup.CloseForExit();
+            store.UpdateKeyboardBindings(_ => []);
+            StandaloneButtons.Remove(saved.Path, File.ReadAllBytes(saved.Path));
+            store.SaveSharing(new() { Enabled = true, ShowIndicator = false });
+            setup = host.DiscoverySetup(profile);
+            setup.Show();
+            Await(() => connections == 8 && !setup.HasButtonDrafts && !setup.restoreFloatingPending,
+                "Pass-through connects a team with an empty button library.");
+            setup.CloseForExit();
+            store.SaveSharing(new() { Enabled = false, ShowCharacterIcons = true });
+            setup = host.DiscoverySetup(profile);
+            setup.Show();
+            Await(() => connections == 9 && !setup.restoreFloatingPending, "Icons can edit membership while pass-through is paused.");
         }
         finally { setup.CloseForExit(); }
         CollectorFormat.WriteNew(output, new { passed = true, checks, gameInputSent = false, processMemoryRead = false });

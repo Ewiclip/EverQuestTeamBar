@@ -33,7 +33,7 @@ public partial class SetupWindow
         };
         if (!review && TeamBarApplication.Current is { } app) app.RestoreAfterFollow = settings.RestoreAfterFollow;
         AssistPanel.Configure(GroupCommand.Assist, RefreshBindings_Click);
-        try { if (!review) TeamBarApplication.Current?.SetKeyboardBindings(settings.KeyboardBindings); }
+        try { if (!review) TeamBarApplication.Current?.SetKeyboardBindings(settings.KeyboardBindings, settings.Sharing); }
         catch (System.ComponentModel.Win32Exception error) { ShortcutStatus.Text = error.Message; }
     }
 
@@ -53,7 +53,11 @@ public partial class SetupWindow
         { SettingsFeedback.Text = error.Message; }
     }
 
-    internal void ShowKeyboardShortcutStatus(string status) => ShortcutStatus.Text = status == "Keyboard shortcuts ready" ? "" : status;
+    internal void ShowKeyboardShortcutStatus(string status)
+    {
+        ShortcutStatus.Text = status == "Keyboard shortcuts ready" ? "" : status;
+        SharingStatus.Text = ShortcutStatus.Text;
+    }
 
     private GroupShortcutPanel PanelFor(GroupCommand command) => command == GroupCommand.Assist ? AssistPanel : FollowPanel;
 
@@ -69,11 +73,21 @@ public partial class SetupWindow
     {
         KeyRecorder.Stop();
         ShortcutRows.Children.Clear();
+        ShowSwitchRows();
         FollowPanel.TriggerRows.Children.Clear();
         AssistPanel.TriggerRows.Children.Clear();
-        foreach (var choice in KeyboardShortcuts.PageChoices)
+        foreach (var choice in KeyboardShortcuts.PageChoices.Where(c => c.Id != KeyboardShortcuts.Sharing))
             AddKeyRow(GroupCommand.FromTrigger(choice.Id) is { } command ? PanelFor(command).TriggerRows : ShortcutRows, choice);
         ShowGroupRows();
+    }
+
+    private void ShowSwitchRows()
+    {
+        SwitchRows.Children.Clear();
+        foreach (string name in ShortcutNames())
+            AddKeyRow(SwitchRows, new(KeyboardShortcuts.SwitchTo(name), "Switch to " + name));
+        if (SwitchRows.Children.Count == 0)
+            SwitchRows.Children.Add(new C.TextBlock { Text = "Connect a character to record a switch shortcut." });
     }
 
     private sealed record GroupDisplay(string Character, string Class, string Name, string Caption,
@@ -156,7 +170,7 @@ public partial class SetupWindow
         W.Automation.AutomationProperties.SetName(clear, "Clear " + choice.Label);
         row.Children.Add(key);
         var description = new C.StackPanel { VerticalAlignment = W.VerticalAlignment.Center, Margin = new(0, 0, 12, 0) };
-        var label = new C.TextBlock { Text = choice.Label, TextWrapping = W.TextWrapping.Wrap };
+        var label = new C.TextBlock { Text = choice.IsButton ? (choice.Id.Contains(":run:") ? "Activate shortcut" : "Toggle repeat shortcut") : choice.Label, TextWrapping = W.TextWrapping.Wrap };
         if (GroupCommand.FromTrigger(choice.Id) != null)
         {
             label.FontSize = 18;
@@ -177,9 +191,11 @@ public partial class SetupWindow
         {
             string prefix = KeyboardShortcuts.ProfilePrefix(profilePath);
             var bindings = settingsStore.UpdateKeyboardBindings(existing => KeyboardShortcuts.Change(
-                existing, prefix, new(choice.Id, chord), KeyboardShortcuts.PageChoices));
+                existing, prefix, new(choice.Id, chord), CurrentShortcutChoices()));
             settings = settings with { KeyboardBindings = bindings };
-            if (!review) TeamBarApplication.Current?.SetKeyboardBindings(bindings);
+            ApplyShortcuts();
+            if (choice.IsButton) ButtonShortcutFeedback.Text = ShortcutOverlap(bindings, choice.Id);
+            if (choice.Id == KeyboardShortcuts.Sharing) SharingShortcutFeedback.Text = "";
             SettingsState.Text = "";
             SettingsState.SetResourceReference(C.TextBlock.ForegroundProperty, "Success");
             SettingsFeedback.Text = "";
@@ -187,10 +203,21 @@ public partial class SetupWindow
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
             System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
         {
-            SettingsState.Text = "Check the shortcut";
-            SettingsState.SetResourceReference(C.TextBlock.ForegroundProperty, "Error");
-            SettingsFeedback.Text = error.Message;
+            if (choice.IsButton) ButtonShortcutFeedback.Text = error.Message;
+            if (choice.Id == KeyboardShortcuts.Sharing) SharingShortcutFeedback.Text = error.Message;
+            else
+            {
+                SettingsState.Text = "Check the shortcut";
+                SettingsState.SetResourceReference(C.TextBlock.ForegroundProperty, "Error");
+                SettingsFeedback.Text = error.Message;
+            }
         }
-        ShowShortcutRows();
+        if (choice.IsButton) ShowButtonShortcuts(false);
+        else if (choice.Id == KeyboardShortcuts.Sharing)
+        {
+            ShowSharingToggle();
+            SharingWarning.Text = ShortcutOverlap(settings.KeyboardBindings);
+        }
+        else { ShowShortcutRows(); ShowButtonShortcuts(); }
     }
 }

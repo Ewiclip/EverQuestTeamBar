@@ -18,6 +18,38 @@ Start with one action that already works from the keyboard in EverQuest.
 
 In the example, **Assist target** sends **Shift + F** when Fellwort is a Shaman and **E** on other personas. You can use the same saved button in a group, or turn off its floating display to keep only the grouped placement. [Arrange buttons and groups](button-groups.md)
 
+## Keyboard control
+
+In **Action Buttons**, select a custom button and record **Activate shortcut** to run it once or **Toggle repeat shortcut** to start and stop repeating it. The button keeps its recipients, pauses, target checks and repeat interval. It can stay in the library with floating display off. Pause saved-button shortcuts to stop a keyboard repeat.
+
+In **Settings → Keyboard Shortcuts**, record a **Switch to character** key for each name. For example, use **Shift+Alt+1** and **Shift+Alt+2**. Switching follows a verified character through persona changes. Use a connected EQ window or Team Bar to trigger shortcuts.
+
+Open the **Key Pass-through** tab next to **Action Docks**. Turn on **Enable key pass-through** to send one tap from an included EQ window to each other included character. Record an optional toggle shortcut here and choose which keys to share.
+
+- **All** shares every supported key and its Shift, Ctrl and Alt combinations.
+- **White List Only** shares the keys you record with **+ Add key**. Existing settings use this mode. New lists start with the number row.
+- **All Except Blacklist** shares every supported combination except those you record with **+ Block key**. Blocking **F** still allows **Shift+F**.
+
+Click a listed combination to remove it. Each list is saved separately when you switch modes. During gameplay, assigned shortcuts take priority over shared keys. The optional overall indicator reads **Key pass-through: enabled** while sharing is on.
+
+Two chat options start off and work independently.
+
+- **Allow toggle even when chat is active** lets you turn key pass-through on or off while typing. EQ still receives the shortcut, so choose a combination you’re unlikely to type in a message.
+- **Share keys between active EQ chats using the selected mode** applies the same key filter to chat and gameplay. Open chat on each included character before typing. **All** shares ordinary typing, including spaces, shifted letters and punctuation. **White List Only** shares just the listed combinations. **All Except Blacklist** skips blocked combinations. If **Shift+F** is assigned to Follow, typing it in chat can share a capital F without triggering Follow. An enabled chat toggle still takes priority over its own key.
+
+Team Bar shares individual keypresses. It skips characters outside chat, other text fields and windows whose focus it cannot verify. Gameplay taps also skip anyone typing. Let the other chats catch up before closing chat or pressing Enter. Closing chat can cancel pending keys.
+
+Select **Show a keyboard icon on each EQ window** to see and edit participation. Click the keyboard to exclude a character from both sending and receiving. Click again to include them. This updates the character checkboxes and leaves the global switch alone. The overall indicator has its own setting.
+
+- Teal means included. A gold up arrow flashes when sending and a blue down arrow flashes when receiving.
+- A gray keyboard with an × means excluded. A pause symbol means included while sharing is paused or unavailable.
+- Hold for **0.6 seconds** to unlock the icon, then drag it within that character’s visible EQ window or preview. It locks after three idle seconds. Team Bar remembers each character’s position per monitor.
+- Icons follow their characters when you swap or resize windows. If another character covers the saved spot, the icon moves out of the way or hides until there’s room. It returns to the saved spot when clear.
+
+The focused game receives the original key normally. While you type in EQ chat, **Shift+F** types a capital F even if it is assigned to Follow. Team Bar checks which control has focus without reading your message. Shortcuts from EQ require **Screen Detection** and a supported Live build. If Team Bar cannot verify text focus, it skips that shortcut.
+
+Once you leave chat, press the shortcut again and release the modifiers to send mapped keys. Holding a key does not start a repeat.
+
 ## Assist or follow the active character
 
 1. Connect your characters in **Action Buttons** and enable **Spell Bar Data**. They need to be in the same group and zone on a supported Live build.

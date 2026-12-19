@@ -131,6 +131,115 @@ public partial class SetupWindow
         ShowHotKeys(); Settle();
         check(ReviewRoot.IsVisible && !SpellSettingsHost.IsVisible && selected is not null, "Switching back to Hot Keys preserves the current editor.");
         ShowGeneralSettings(true); ShortcutPreferences_Click(this, new());
+        var switchKey = new ShortcutChoice(KeyboardShortcuts.SwitchTo("Fellwort"), "Switch to Fellwort");
+        var trigger = KeyboardShortcuts.ButtonChoices(KeyboardShortcuts.ProfilePrefix(profilePath), selected!.Id, "Assist target");
+        check(ShortcutPreferencePanel.IsVisible && SwitchRows.Children.Count > 0 && ButtonShortcutRows.Children.Count == 2 &&
+            !KeySharingView.IsVisible && !ShareKeys.IsVisible && !SharingToggleRow.IsVisible,
+            "Keyboard Shortcuts keeps character switches and button triggers without the pass-through controls.");
+        SaveKeyboardShortcut(switchKey, "Shift+Alt+1");
+        SaveKeyboardShortcut(trigger[0], "Shift+Alt+1");
+        check(ButtonShortcutFeedback.Text.Contains("Fellwort") && settingsStore.Load().KeyboardBindings.Length == 1,
+            "A character switch cannot be silently replaced by a button trigger.");
+        SaveKeyboardShortcut(trigger[0], "1");
+        SaveKeyboardShortcut(trigger[1], "Ctrl+Shift+Alt+1");
+        check(settingsStore.Load().KeyboardBindings.Length == 3 && ShortcutOverlap(settings.KeyboardBindings).Contains("priority"),
+            "A button can run or repeat with exact modifiers and warns of a shared key.");
+        KeySharingTab.IsChecked = true; Settle();
+        check(KeySharingView.IsVisible && !GeneralSettingsView.IsVisible && !ReviewRoot.IsVisible && !SpellSettingsHost.IsVisible &&
+            SharingKeys.Children.Count == 12 && ShareKeys.IsChecked == false && SharingToggleRow.Children.Count == 1 &&
+            !SwitchRows.IsVisible, "Key Pass-through opens directly from Settings with its own toggle and default number row.");
+        var toggleChoice = KeyboardShortcuts.PageChoices.Single(c => c.Id == KeyboardShortcuts.Sharing);
+        SaveKeyboardShortcut(toggleChoice, "Shift+Alt+1");
+        check(SharingShortcutFeedback.IsVisible && SharingShortcutFeedback.Text.Contains("Fellwort"),
+            "Conflicts with character switches are shown on Key Pass-through.");
+        var recordToggle = SettingsDescendants(SharingToggleRow).OfType<C.Button>().Single(b => b.Content as string == "Record");
+        Click(recordToggle); KeyRecorder.Complete("Ctrl+F8"); Settle();
+        check(SharingShortcutFeedback.Text == "" && settingsStore.Load().KeyboardBindings.Any(b => b.Action == toggleChoice.Id && b.Chord == "Ctrl+F8"),
+            "The tab records and saves its pass-through shortcut independently.");
+        check(AllowToggleInChat.IsChecked == false && ShareInChat.IsChecked == false, "Chat exceptions start off.");
+        AllowToggleInChat.IsChecked = true;
+        Click(AllowToggleInChat);
+        check(settingsStore.Load().Sharing is { AllowToggleInChat: true, ShareInChat: false, Enabled: false },
+            "Allowing the toggle does not enable sharing or pass chat keys.");
+        ShareInChat.IsChecked = true;
+        Click(ShareInChat);
+        ShowGeneralSettings(true); ShortcutPreferences_Click(this, new()); Settle();
+        check(!KeySharingView.IsVisible && KeySharingTab.IsChecked == false && ShortcutPreferencePanel.IsVisible,
+            "Opening Settings hides the active Key Pass-through tab.");
+        KeySharingTab.IsChecked = true; Settle();
+        check(SettingsDescendants(SharingToggleRow).OfType<C.Button>().Any(b => b.Content as string == "Ctrl+F8"),
+            "The recorded toggle survives leaving the tab and coming back.");
+        SaveKeyboardShortcut(toggleChoice, "");
+        check(settingsStore.Load().Sharing is { ShareInChat: true, AllowToggleInChat: true } &&
+            ShareInChat.IsChecked == true && AllowToggleInChat.IsChecked == true, "Both chat choices survive rebuilding the shortcut rows.");
+        check(ShowCharacterKeyIcons.IsChecked == false, "Character keyboard icons are opt-in.");
+        ShowCharacterKeyIcons.IsChecked = true;
+        Click(ShowCharacterKeyIcons);
+        check(settingsStore.Load().Sharing is { ShowCharacterIcons: true, Enabled: false },
+            "Character icons save independently of the global switch.");
+        SharingChanged(settings.Sharing.WithIncluded("Fellwort", false));
+        check(SharingCharacters.Children.OfType<C.CheckBox>().Single().IsChecked == false,
+            "Changing character membership from an icon updates the open settings.");
+        var include = SharingCharacters.Children.OfType<C.CheckBox>().Single();
+        include.IsChecked = true;
+        Click(include);
+        check(settingsStore.Load().Sharing.Includes("Fellwort"), "The character checkbox uses the same membership.");
+        PassThroughIconTests.Run(directory, check);
+        SaveSharing(settings.Sharing with { Keys = ["1", "Alt+2"], Excluded = ["Fellwort"] });
+        check(SharingKeys.Children.Count == 2 && !settingsStore.Load().Sharing.Includes("fellwort"), "Pass-through keys and opt-outs save separately.");
+        check(ShareWhiteList.IsChecked == true, "Previously configured keys open in White List Only.");
+        Click(ShareAll);
+        check(settingsStore.Load().Sharing is { Mode: KeySharingMode.All, Keys: ["1", "Alt+2"] } &&
+            !SharingKeyEditor.IsVisible && SharingWarning.Text.Split(" · ")[0].Split(", ").Contains("Shift+Alt+1"), "All hides the lists and checks every assigned shortcut.");
+        RenderSettings(Path.Combine(directory, "key-mode-all.png"));
+        Click(ShareExceptBlacklist);
+        Click(AddSharedKey); KeyRecorder.Complete("Shift+Alt+1"); Settle();
+        check(settingsStore.Load().Sharing is { Mode: KeySharingMode.AllExceptBlacklist, Blacklist: ["Shift+Alt+1"] } &&
+            !SharingWarning.Text.Split(" · ")[0].Split(", ").Contains("Shift+Alt+1") && SharingKeys.Children.Count == 1,
+            "The blacklist recorder excludes an exact combination and removes its overlap warning.");
+        RenderSettings(Path.Combine(directory, "key-mode-blacklist.png"));
+        Click(AddSharedKey); KeyRecorder.Complete("Alt+Shift+1");
+        check(SharingKeys.Children.Count == 1 && SharingWarning.Text.Contains("already"), "Duplicate exclusions are rejected.");
+        Click(ShareWhiteList);
+        Click(AddSharedKey); KeyRecorder.Complete("Ctrl+G");
+        Click(ShareExceptBlacklist);
+        check(SharingKeys.Children.Count == 1 && settings.Sharing.Keys is ["1", "Alt+2", "Ctrl+G"],
+            "Switching modes preserves the separate lists.");
+        Click((C.Button)SharingKeys.Children[0]);
+        check(settings.Sharing.Blacklist.Length == 0 && settings.Sharing.Keys.Length == 3, "Removing a blocked key changes only the blacklist.");
+        Click(AddSharedKey); KeyRecorder.Complete("E");
+        Click(ResetSharedKeys);
+        check(settings.Sharing.Blacklist.Length == 0 && settings.Sharing.Keys.Length == 3 && !settings.Sharing.Enabled,
+            "Clearing the blacklist preserves the white list and global switch.");
+        Click(ShareWhiteList);
+        SaveSharing(settings.Sharing with { Keys = ["Alt+2"] });
+        ShowHotKeys(); Settle();
+        check(ButtonShortcutFeedback.Text.Length == 0 && !KeySharingView.IsVisible,
+            "Changing shared keys updates conflict feedback back in Action Buttons.");
+        KeySharingTab.IsChecked = true; Settle();
+        check(ShareWhiteList.IsChecked == true && SharingKeys.Children.Count == 1 && !settings.Sharing.Includes("Fellwort"),
+            "Reopening the top-level tab restores its selected mode, key list and character exclusions.");
+        ResetSharedKeys_Click(this, new());
+        check(SharingKeys.Children.Count == 12 && !settings.Sharing.Includes("Fellwort"), "Reset only replaces the keys.");
+        SaveSharing(new());
+        Settle(); RenderSettings(Path.Combine(directory, "key-pass-through.png"));
+        var previousWidth = Width;
+        Width = MinWidth;
+        Settle();
+        RenderSettings(Path.Combine(directory, "key-pass-through-narrow.png"));
+        Width = previousWidth;
+        Click(AddSharedKey);
+        ShowHotKeys(); Settle();
+        check(!IsRecordingKeyboardShortcut && !KeySharingView.IsVisible && EditorBody.IsVisible,
+            "Switching tabs cancels key recording and restores the action button editor.");
+        ShowGeneralSettings(true); ShortcutPreferences_Click(this, new()); Settle();
+        RenderSettings(Path.Combine(directory, "keyboard-shortcuts.png"));
+        Width = MinWidth; Settle();
+        RenderSettings(Path.Combine(directory, "keyboard-shortcuts-narrow.png"));
+        Width = previousWidth; Settle();
+        SaveKeyboardShortcut(trigger[0], "");
+        SaveKeyboardShortcut(trigger[1], "");
+        SaveKeyboardShortcut(switchKey, "");
         var shortcut = KeyboardShortcuts.PageChoices.Single(c => c.Id == GroupCommand.Follow.Trigger);
         SaveKeyboardShortcut(shortcut, "Ctrl+Alt+F9");
         Settle();

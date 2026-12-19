@@ -72,6 +72,7 @@ internal static class ActionSequenceRuntimeTests
             "Target-change diagnostics remain distinct from unavailable or mismatched target types.");
         Check(Failure(capture) == ActionTargetFailure.None && Failure(player, friendly) == ActionTargetFailure.None,
             "Successful target checks produce no stop reason.");
+        TeamBar.KeySharingTests.Run(Check);
         ActionTargetReaderTests.Run(Check);
         Task.Run(() => GroupCommandTests.Run(Check)).GetAwaiter().GetResult();
         CollectorFormat.WriteNew(output, new { passed = true, checks, gameInput = false, processMemoryRead = false });

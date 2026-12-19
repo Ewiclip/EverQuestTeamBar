@@ -8,6 +8,7 @@ internal sealed partial class FloatingWorkspace
         internal readonly Func<bool>? SourceValid = sourceValid;
         internal Func<TeamBar.SpellSendCheck>? BeforeSend;
         internal TaskCompletionSource<bool>? GroupCompletion;
+        internal bool KeyboardRepeat, PassThrough;
         internal readonly Dictionary<int, TargetCapture> Targets = [];
         internal readonly Dictionary<int, TeamBar.MemberTarget> Selecting = [];
         internal readonly Dictionary<int, TeamBar.MemberTarget> Confirmed = [];
@@ -53,14 +54,15 @@ internal sealed partial class FloatingWorkspace
 
     private void BeginTapSequence(RoutedTap[] taps, bool spellChannel = false, string? actionKey = null, bool repeat = false,
         long sourceWindow = 0, Func<bool>? sourceValid = null, TargetCapture? initialTarget = null,
-        TaskCompletionSource<bool>? groupCompletion = null, Func<TeamBar.SpellSendCheck>? beforeSend = null)
+        TaskCompletionSource<bool>? groupCompletion = null, Func<TeamBar.SpellSendCheck>? beforeSend = null, bool keyboardRepeat = false,
+        bool passThrough = false)
     {
         // Saving an interval never starts repetition. Only this explicit long
         // click opts in, including for old buttons with no saved interval.
         var interval = repeat ? taps[0].RepeatInterval ?? ActionSequenceSettings.DefaultRepeatInterval : null;
         if (repeat && actionKey is null) throw new InvalidOperationException("A repeating button needs an action identity.");
         var run = new SequenceRun(new(taps.Select(t => t with { RepeatInterval = interval }).ToArray(), ChooseRepeatDelay),
-            spellChannel, sourceWindow != 0, sourceValid) { GroupCompletion = groupCompletion, BeforeSend = beforeSend };
+            spellChannel, sourceWindow != 0, sourceValid) { GroupCompletion = groupCompletion, BeforeSend = beforeSend, KeyboardRepeat = keyboardRepeat, PassThrough = passThrough };
         if (sequenceRuns.Count == 0)
         { activeRun = run; sequenceRecipientsSkipped = false; lastSequenceStopStatus = lastRepeatCancellationStatus = null; }
         sequenceRuns.Add(run);
@@ -253,7 +255,11 @@ internal sealed partial class FloatingWorkspace
             tapInFlight = true;
             if (ready.SpellChannel) backend!.SpellTap(++sequence, batch.Single());
             else backend!.Tap(++sequence, batch);
-            Write("sequence_step", new { id = sequence, remaining = plan.Count, targets = batch });
+            // Shared taps may be text. Retain delivery IDs, never the keys or scans.
+            if (ready.PassThrough)
+                Write("key_pass_through", new { id = sequence, clients = batch.Select(t => t.ProcessId) });
+            else
+                Write("sequence_step", new { id = sequence, remaining = plan.Count, targets = batch });
         }
         catch (TeamBar.InputSettingsPendingException)
         {

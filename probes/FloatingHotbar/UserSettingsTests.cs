@@ -15,6 +15,13 @@ internal static class UserSettingsTests
         Check(store.Load().Theme == AppearanceTheme.Dark && !File.Exists(path), "Missing preferences should default to dark without writing.");
         store.Save(new() { Theme = AppearanceTheme.Light });
         Check(new LocalUserSettingsStore(path).Load().Theme == AppearanceTheme.Light, "Theme was not remembered by a new store.");
+        File.WriteAllText(path, """{"version":2,"sharing":{"enabled":true,"keys":["Ctrl+G","1"]}}""");
+        Check(store.Load().Sharing is { Mode: KeySharingMode.WhiteListOnly, Keys: ["Ctrl+G", "1"], Blacklist: [] },
+            "Pre-mode preferences stay on their original white list.");
+        store.SaveSharing(store.Load().Sharing with { Mode = KeySharingMode.AllExceptBlacklist, Blacklist = ["Shift+F"] });
+        Check(new LocalUserSettingsStore(path).Load().Sharing is
+            { Mode: KeySharingMode.AllExceptBlacklist, Keys: ["Ctrl+G", "1"], Blacklist: ["Shift+F"] },
+            "The selected mode and both key lists survive restart.");
         const string legacyPreferences = "{\"Version\":1,\"theme\":\"light\",\"AllowGameMemoryReading\":true,\"EnableDataCollection\":true,\"stopLoopsOnEscape\":true,\"StopLoopsOnEscape\":false,\"pauseLoopsOnEscape\":true,\"PauseLoopsOnEscape\":false,\"futurePreference\":{\"keep\":true}}";
         File.WriteAllText(path, legacyPreferences);
         var legacy = store.Load();
@@ -64,6 +71,10 @@ internal static class UserSettingsTests
             "A different exact modifier combination may be assigned and survives reopening settings.");
         store.UpdateKeyboardBindings(existing => KeyboardShortcuts.Change(existing, prefix, new(action.Id, ""), shortcutChoices));
         Check(reopened.Load().KeyboardBindings is [{ Action: KeyboardShortcuts.Master }], "Clearing a shortcut only clears its own action.");
+        store.SaveSharing(new() { Enabled = true, Keys = ["Shift+Alt+1"], Excluded = ["Elm"], ShowIndicator = false, ShowCharacterIcons = true, AllowToggleInChat = true, ShareInChat = true });
+        Check(reopened.Load().Sharing is { Enabled: true, Keys: ["Shift+Alt+1"], Excluded: ["Elm"], ShowIndicator: false, ShowCharacterIcons: true, AllowToggleInChat: true, ShareInChat: true } &&
+            reopened.Load().KeyboardBindings.Length == 1, "Pass-through options survive reopening without replacing shortcuts.");
+        store.SaveSharing(new());
         reopened.SaveSpellOverlaysLoaded(false);
         Check(!store.Load().SpellOverlaysLoaded && store.Load().Theme == AppearanceTheme.Light
             && store.Load().Extra!["futurePreference"].GetProperty("keep").GetBoolean(),
@@ -140,6 +151,7 @@ internal static class UserSettingsTests
         public void SaveSpellOverlaysLoaded(bool loaded) => throw new IOException("Simulated settings write failure.");
         public void SaveRestoreAfterFollow(bool enabled) => throw new IOException("Simulated settings write failure.");
         public void SaveUnpinOverlaysWhenInactive(bool enabled) => throw new IOException("Simulated settings write failure.");
+        public void SaveSharing(KeySharing sharing) => throw new IOException();
         public ShortcutBinding[] UpdateKeyboardBindings(Func<ShortcutBinding[], ShortcutBinding[]> update) => throw new IOException("Simulated settings write failure.");
         public void SaveScreenDetection(bool enabled) => throw new IOException("Simulated settings write failure.");
         public void SaveSpellBarData(bool enabled) => throw new IOException("Simulated settings write failure.");

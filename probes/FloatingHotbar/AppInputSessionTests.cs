@@ -155,12 +155,21 @@ internal static partial class AppInputSessionTests
                 Check(await first.SendGroupStep(GroupCommand.Assist, [followTap with { Key = "Alt+H", Scan = InputKeys.Scan("H"), Modifiers = 4 }],
                     () => true).WaitAsync(TimeSpan.FromSeconds(4)),
                     "The shared sender acknowledges the Assist chord through the fixture controller.");
+                Check(await first.SendGroupStep(null, [followTap with { Key = "Shift+Alt+1", Scan = InputKeys.Scan("1"), Modifiers = 5 }],
+                    () => true).WaitAsync(TimeSpan.FromSeconds(4)),
+                    "A pass-through tap with two modifiers uses the same acknowledged, input-free test sender.");
                 Check(!await first.SendGroupStep(GroupCommand.Follow, [followTap], () => false),
                     "A stale Follow step is rejected before delivery.");
 
                 AppInputSession.Stop();
                 Check(AppInputSession.Current is null, "Stop removes the active runtime reference.");
                 await Closed(first, firstWindow, firstLog);
+                var entries = File.ReadLines(firstLog).Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
+                var shared = entries.Single(entry => entry.GetProperty("kind").GetString() == "key_pass_through").GetProperty("data");
+                Check(shared.GetProperty("clients").GetArrayLength() == 1 && shared.EnumerateObject().Count() == 2 &&
+                    !entries.Any(entry => entry.GetProperty("kind").GetString() == "sequence_step" &&
+                        entry.GetProperty("data").GetProperty("id").GetInt64() == shared.GetProperty("id").GetInt64()),
+                    "Shared taps log only the delivery ID and recipients, without a separate key or scan record.");
                 var second = await AppInputSession.Start(live, buttons, profile, secondLog, preferences,
                     workspace => { Configure(workspace); secondWorkspace = workspace; });
                 Check(second.Ready && !ReferenceEquals(first, second) && !ReferenceEquals(firstWorkspace, secondWorkspace)
@@ -260,6 +269,11 @@ internal sealed partial class FloatingWorkspace
         RunButtonShortcut("repeat:" + key);
         EditionWait(() => !busy);
         check(repeatingActionKey is null && sequence == before + 2, "Pressing the repeat shortcut again stops it without another tap.");
+        RunButtonShortcut("repeat:" + key);
+        EditionWait(() => !tapInFlight);
+        CancelShortcutRepeats();
+        EditionWait(() => !busy);
+        check(repeatingActionKey is null && sequence == before + 3, "Pausing keyboard control ends a keyboard repeat.");
     }
 
     internal void TestOverlayPinningDuringRepeat(Action<bool> setForeground, Action<bool, string> check)

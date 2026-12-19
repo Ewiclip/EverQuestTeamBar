@@ -129,7 +129,7 @@ internal sealed partial class TeamBarApplication
             created++;
             return new SetupWindow(selectedProfile, selectedController, () => new([client], []),
                 reviewOnly: true, userSettings: preferences) { ShowActivated = false };
-        });
+        }, preferences: preferences);
         Current = host;
         try
         {
@@ -145,6 +145,30 @@ internal sealed partial class TeamBarApplication
             }, check);
             await host.TestTrayMenuPinning(profile, teamBarWindow, workspace, check);
             host.SetOverlayFocusPinning(false);
+            var originalSharing = preferences.Load().Sharing;
+            host.keySharing = originalSharing with { ShowIndicator = true, Enabled = true };
+            host.RefreshSharingIndicator();
+            check(host.sharingIndicator is { IsVisible: true, Content: C.Border { Child: C.TextBlock { Text: "Key pass-through: enabled" } } },
+                "The overall pass-through indicator explicitly shows the enabled state.");
+            host.keySharing = originalSharing with { ShowCharacterIcons = true, Enabled = false };
+            host.RefreshSharingIndicator();
+            check(host.sharingIndicator?.IsVisible == false, "Pausing pass-through hides the overall indicator.");
+            preferences.SaveSharing(host.keySharing);
+            host.RefreshCharacterIcons();
+            var icon = host.characterIcons[client.ProcessId];
+            host.ToggleSharingMember(client with { StartedUtcTicks = client.StartedUtcTicks + 1 });
+            check(preferences.Load().Sharing.Includes(client.Character.Name), "A stale icon cannot toggle a replacement process.");
+            host.ToggleSharingMember(client);
+            check(!preferences.Load().Sharing.Includes(client.Character.Name) && !host.keySharing.Enabled &&
+                !host.keySharing.Includes(client.Character.Name), "An icon updates saved and live participation while preserving global pause.");
+            host.ToggleSharingMember(client);
+            check(preferences.Load().Sharing.Includes(client.Character.Name) && ReferenceEquals(session, AppInputSession.Current),
+                "Re-enabling a character keeps the existing sender connection.");
+            preferences.SaveSharing(originalSharing);
+            host.keySharing = originalSharing;
+            host.RefreshCharacterIcons();
+            check(icon.IsDisposed && host.characterIcons.Count == 0 && host.characterIconTimer is null,
+                "Hiding the icons disposes all character overlays and their positioning timer.");
             bool closed = false;
             setup.Closed += (_, _) => closed = true;
             var footer = (W.FrameworkElement)setup.FindName("ApplicationLifetimeFooter");

@@ -13,6 +13,7 @@ internal sealed record UserSettings
     public bool SpellOverlaysLoaded { get; init; }
     public bool RestoreAfterFollow { get; init; }
     public bool UnpinOverlaysWhenInactive { get; init; }
+    public KeySharing Sharing { get; init; } = new();
     public ShortcutBinding[] KeyboardBindings { get; init; } = [];
     public bool EnableScreenDetection { get; init; }
     public bool EnableSpellBarData { get; init; }
@@ -46,6 +47,7 @@ internal interface IUserSettingsStore
     void SaveSpellOverlaysLoaded(bool loaded);
     void SaveRestoreAfterFollow(bool enabled);
     void SaveUnpinOverlaysWhenInactive(bool enabled);
+    void SaveSharing(KeySharing sharing);
     ShortcutBinding[] UpdateKeyboardBindings(Func<ShortcutBinding[], ShortcutBinding[]> update);
     void SaveScreenDetection(bool enabled);
     void SaveSpellBarData(bool enabled);
@@ -58,13 +60,18 @@ internal sealed class LocalUserSettingsStore(string path) : IUserSettingsStore
     private static readonly JsonSerializerOptions Options = new()
     {
         PropertyNameCaseInsensitive = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true,
-        Converters = { new JsonStringEnumConverter<AppearanceTheme>(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
+        Converters =
+        {
+            new JsonStringEnumConverter<AppearanceTheme>(JsonNamingPolicy.CamelCase, allowIntegerValues: false),
+            new JsonStringEnumConverter<KeySharingMode>(JsonNamingPolicy.CamelCase, allowIntegerValues: false)
+        }
     };
     internal static void Validate(UserSettings settings)
     {
         if (settings.Version != 2 || !Enum.IsDefined(settings.Theme)) throw new InvalidDataException("This preferences file needs a newer version of Team Bar.");
         FloatingThemes.Validate(settings.Floating);
         KeyboardShortcuts.Validate(settings.KeyboardBindings);
+        KeySharing.Validate(settings.Sharing);
     }
     public UserSettings Load()
     {
@@ -108,6 +115,7 @@ internal sealed class LocalUserSettingsStore(string path) : IUserSettingsStore
         Update(latest => latest with { KeyboardBindings = result = update(latest.KeyboardBindings) });
         return result;
     }
+    public void SaveSharing(KeySharing sharing) => Update(latest => latest with { Sharing = sharing });
     public void SaveScreenDetection(bool enabled) => Update(latest => latest with { EnableScreenDetection = enabled });
     public void SaveSpellBarData(bool enabled) => Update(latest => latest with { EnableSpellBarData = enabled });
     public void SaveDataCollection(bool enabled) => Update(latest => latest with { EnableDataCollection = enabled });
@@ -158,6 +166,7 @@ internal sealed class MemoryUserSettingsStore(UserSettings? initial = null) : IU
         value = value with { KeyboardBindings = result };
         return result;
     }
+    public void SaveSharing(KeySharing sharing) { KeySharing.Validate(sharing); value = value with { Sharing = sharing }; }
     public void SaveScreenDetection(bool enabled) => value = value with { EnableScreenDetection = enabled };
     public void SaveSpellBarData(bool enabled) => value = value with { EnableSpellBarData = enabled };
     public void SaveDataCollection(bool enabled) => value = value with { EnableDataCollection = enabled };

@@ -25,7 +25,7 @@ public partial class SetupWindow : W.Window
     private bool CanConnectHotkeys { get; set; }
     private readonly HashSet<string> pendingFloatingButtons = [];
     private bool floatingConnectionPending, teamSelectionChanged, restoreFloatingPending, cancelFloatingStart;
-    private bool HasFloatingControls => standaloneDrafts.Any(d => d.Floating) || groupDrafts.Any(g => g.Buttons.Length != 0);
+    private bool HasFloatingControls => NeedsKeyboardSession || standaloneDrafts.Any(d => d.Floating) || groupDrafts.Any(g => g.Buttons.Length != 0);
     private Func<Task> connectHotkeys;
     private bool HasButtonDrafts => groupDrafts.Count > 0 || standaloneDrafts.Count > 0;
 
@@ -107,6 +107,7 @@ public partial class SetupWindow : W.Window
         if (!initialized) return;
         if (KeyRecorder.Current is { } active && Sequences.IsAncestorOf(active.Button)) KeyRecorder.Stop();
         UpdateLibraryControls();
+        ShowButtonShortcuts();
         if (!IsStandalone) { LoadGroupEditor(); UpdatePreview(); return; }
         if (selected is null) { UpdatePreview(); return; }
         loading = true;
@@ -153,7 +154,8 @@ public partial class SetupWindow : W.Window
                 option.PropertyChanged += (_, _) => UpdatePreview(); clients.Add(option);
             }
             if (ScreensView.IsVisible) RefreshScreenWindowedWarning();
-            if (ShortcutPreferencePanel.IsVisible && !IsRecordingKeyboardShortcut) ShowGroupRows();
+            if (KeySharingView.IsVisible) ShowSharingCharacters();
+            if (ShortcutPreferencePanel.IsVisible && !IsRecordingKeyboardShortcut) { ShowSwitchRows(); ShowGroupRows(); }
             NoClients.Visibility = clients.Count == 0 ? W.Visibility.Visible : W.Visibility.Collapsed;
             Status(scan.Errors.Length > 0 ? string.Join(" ", scan.Errors.Distinct())
                 : scan.Clients.Any(c => c.UserAssigned) ? "Using your assignments. Assign again before clicking after character or persona switches."
@@ -216,7 +218,7 @@ public partial class SetupWindow : W.Window
         // An intentional empty library must clear old hotkeys without starting a
         // controller or disconnecting spell overlays that share the current host.
         // Recheck disk so a new standalone saved by another editor is not erased.
-        if (!HasButtonDrafts && StandaloneButtons.Load(profilePath).Length == 0)
+        if (!HasButtonDrafts && !NeedsKeyboardSession && StandaloneButtons.Load(profilePath).Length == 0)
         {
             Save(includeClients: false);
             await clearHotkeys(profilePath);
@@ -313,6 +315,7 @@ public partial class SetupWindow : W.Window
         if (selected is null) return;
         var collection = ActiveDrafts; int index = ButtonList.SelectedIndex;
         if (IsStandalone && !review) StandaloneButtons.Remove(StandaloneButtons.PathFor(profilePath, selected.Id), selected.SavedBytes);
+        if (IsStandalone && !review) RemoveButtonShortcuts(selected.Id);
         collection.Remove(selected); ButtonList.SelectedIndex = Math.Min(index, ButtonList.Items.Count - 1); selected = ButtonList.SelectedItem as ButtonDraft;
         if (!IsStandalone) MarkChanged();
         libraryChanged = true; ScheduleAutoSave();
@@ -357,11 +360,11 @@ public partial class SetupWindow : W.Window
         var active = AppInputSession.ActiveProfile;
         bool connected = string.Equals(active, profilePath, StringComparison.OrdinalIgnoreCase);
         bool clear = teamSelectionChanged && connected && SelectedClients().Length == 0;
-        if (HasButtonDrafts && !clear && !CanConnectHotkeys) return; // Retry after discovery or a completed edit.
+        if (!clear && ((HasButtonDrafts && !CanConnectHotkeys) || (NeedsKeyboardSession && SelectedClients().Length is 0 or > 6))) return; // Retry after discovery or a completed edit.
         bool rebind = teamSelectionChanged;
         restoreFloatingPending = floatingConnectionPending = teamSelectionChanged = false;
         pendingFloatingButtons.Clear();
-        if (!HasButtonDrafts || (connected && !rebind)) return;
+        if ((!HasButtonDrafts && !NeedsKeyboardSession) || (connected && !rebind)) return;
         if (!connected && active is not null && !string.Equals(active, SpellOverlayInputHost.ProfilePath, StringComparison.OrdinalIgnoreCase))
         {
             Status("Another team is connected. Close its floating buttons and refresh your team.", true);
