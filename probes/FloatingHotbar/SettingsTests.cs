@@ -156,13 +156,11 @@ public partial class SetupWindow
         Click(recordToggle); KeyRecorder.Complete("Ctrl+F8"); Settle();
         check(SharingShortcutFeedback.Text == "" && settingsStore.Load().KeyboardBindings.Any(b => b.Action == toggleChoice.Id && b.Chord == "Ctrl+F8"),
             "The tab records and saves its pass-through shortcut independently.");
-        check(AllowToggleInChat.IsChecked == false && ShareInChat.IsChecked == false, "Chat exceptions start off.");
+        check(AllowToggleInChat.IsChecked == false && FindName("ShareInChat") == null, "Only the toggle has a chat setting, off by default.");
         AllowToggleInChat.IsChecked = true;
         Click(AllowToggleInChat);
-        check(settingsStore.Load().Sharing is { AllowToggleInChat: true, ShareInChat: false, Enabled: false },
-            "Allowing the toggle does not enable sharing or pass chat keys.");
-        ShareInChat.IsChecked = true;
-        Click(ShareInChat);
+        check(settingsStore.Load().Sharing is { AllowToggleInChat: true, Enabled: false },
+            "Allowing the toggle does not enable sharing.");
         ShowGeneralSettings(true); ShortcutPreferences_Click(this, new()); Settle();
         check(!KeySharingView.IsVisible && KeySharingTab.IsChecked == false && ShortcutPreferencePanel.IsVisible,
             "Opening Settings hides the active Key Pass-through tab.");
@@ -170,8 +168,8 @@ public partial class SetupWindow
         check(SettingsDescendants(SharingToggleRow).OfType<C.Button>().Any(b => b.Content as string == "Ctrl+F8"),
             "The recorded toggle survives leaving the tab and coming back.");
         SaveKeyboardShortcut(toggleChoice, "");
-        check(settingsStore.Load().Sharing is { ShareInChat: true, AllowToggleInChat: true } &&
-            ShareInChat.IsChecked == true && AllowToggleInChat.IsChecked == true, "Both chat choices survive rebuilding the shortcut rows.");
+        check(settingsStore.Load().Sharing is { AllowToggleInChat: true } &&
+            AllowToggleInChat.IsChecked == true, "The chat toggle choice survives rebuilding the shortcut rows.");
         check(ShowCharacterKeyIcons.IsChecked == false, "Character keyboard icons are opt-in.");
         ShowCharacterKeyIcons.IsChecked = true;
         Click(ShowCharacterKeyIcons);

@@ -8,7 +8,6 @@ internal sealed record KeySharing
     public bool ShowIndicator { get; init; } = true;
     public bool ShowCharacterIcons { get; init; }
     public bool AllowToggleInChat { get; init; }
-    public bool ShareInChat { get; init; }
     // Existing settings contain only Keys, which remains the white list.
     public KeySharingMode Mode { get; init; } = KeySharingMode.WhiteListOnly;
     public string[] Blacklist { get; init => field = Normalize(value); } = [];
@@ -29,10 +28,9 @@ internal sealed record KeySharing
             throw new InvalidDataException("Check the pass-through keys and character list.");
     }
 
-    internal bool Allows(ShortcutBinding binding, ShortcutFocus focus) =>
+    internal bool AllowsShortcut(ShortcutBinding binding, ShortcutFocus focus) =>
         focus == ShortcutFocus.Game || focus == ShortcutFocus.Chat &&
-            (binding.Action == KeyboardShortcuts.Sharing ? AllowToggleInChat :
-                Enabled && ShareInChat && KeyboardShortcuts.IsForward(binding.Action) && Shares(binding.Chord));
+            binding.Action == KeyboardShortcuts.Sharing && AllowToggleInChat;
 
     internal bool Includes(string name) => !Excluded.Contains(name, StringComparer.OrdinalIgnoreCase);
 
@@ -105,8 +103,7 @@ internal sealed record KeySharing
         return matches is [{ UserAssigned: false, ClientChannel: "Live" } client] ? client : null;
     }
 
-    internal (RoutedTap[] Taps, string Status) Plan(DetectedClient[] roster, long foreground, string chord,
-        Func<DetectedClient, ShortcutFocus> readFocus, ShortcutFocus expected = ShortcutFocus.Game)
+    internal (RoutedTap[] Taps, string Status) Plan(DetectedClient[] roster, long foreground, string chord)
     {
         var sender = roster.Where(c => c.Window == foreground && foreground != 0).ToArray();
         if (!Enabled || sender.Length != 1 || sender[0].ClientChannel != "Live" || sender[0].UserAssigned || !Includes(sender[0].Character.Name))
@@ -114,8 +111,6 @@ internal sealed record KeySharing
         var key = SpellOverlayKey.Parse(chord);
         var canonical = SpellOverlayKey.Format(key.Key, key.Modifiers);
         if (!Shares(canonical)) return ([], "Key excluded by pass-through settings.");
-        if (expected == ShortcutFocus.Blocked || (expected == ShortcutFocus.Chat && !ShareInChat) ||
-            readFocus(sender[0]) != expected) return ([], "Pass-through paused · check chat focus.");
         var taps = new List<RoutedTap>();
         var summary = new List<string>();
         foreach (var client in roster.Where(c => c.ProcessId != sender[0].ProcessId).DistinctBy(c => c.ProcessId))
@@ -123,18 +118,9 @@ internal sealed record KeySharing
             string name = client.Character.Name;
             if (!Includes(name)) { summary.Add(name + " (excluded)"); continue; }
             if (client.UserAssigned || client.ClientChannel != "Live") { summary.Add(name + " (unverified)"); continue; }
-            try
-            {
-                if (readFocus(client) != expected)
-                {
-                    summary.Add(name + (expected == ShortcutFocus.Chat ? " (chat inactive)" : " (typing)"));
-                    continue;
-                }
-                taps.Add(new(client.ProcessId, name, name, chord, key.Scan, key.Modifiers));
-                summary.Add(name);
-            }
-            catch (Exception e) when (GroupCommandRunner.ReadFailure(e)) { summary.Add(name + " (chat focus unavailable)"); }
+            taps.Add(new(client.ProcessId, name, name, canonical, key.Scan, key.Modifiers));
+            summary.Add(name);
         }
-        return (taps.ToArray(), summary.Count == 0 ? "No other connected characters." : (expected == ShortcutFocus.Chat ? "Chat" : chord) + " · " + string.Join(", ", summary));
+        return (taps.ToArray(), summary.Count == 0 ? "No other connected characters." : "Pass-through · " + string.Join(", ", summary));
     }
 }

@@ -18,7 +18,7 @@ internal sealed partial class TeamBarApplication
         bindings = bindings.Where(b => !GroupCommand.IsOverride(b.Action) && !KeyboardShortcuts.IsForward(b.Action)).Concat(sharing.Bindings()).ToArray();
         if (shortcutListener is null && bindings.Length == 0) return;
         shortcutListener ??= new(application.Dispatcher, CanUseShortcut, RunShortcut, CheckShortcutFocus,
-            (binding, focus) => keySharing.Allows(binding, focus));
+            (binding, focus) => keySharing.AllowsShortcut(binding, focus), ForwardEdge, StopSharedKeys, PulseSharedKeys, ReleaseSharedModifiers);
         shortcutListener.Configure(bindings);
     }
 
@@ -75,14 +75,18 @@ internal sealed partial class TeamBarApplication
         : (buttonShortcutsEnabled ? "Keyboard shortcuts ready" : "Saved-button shortcuts paused") +
           (keySharing.Enabled ? " · Key pass-through on" : "");
 
-    private void RunShortcut(ShortcutBinding binding, ShortcutFocus focus)
+    private void RunShortcut(ShortcutBinding binding)
     {
         try
         {
             if (binding.Action == KeyboardShortcuts.Master)
             {
                 keyboardShortcutsEnabled = !keyboardShortcutsEnabled;
-                if (!keyboardShortcutsEnabled) AppInputSession.Current?.CancelShortcutRepeats();
+                if (!keyboardShortcutsEnabled)
+                {
+                    shortcutListener?.ResetSharing();
+                    AppInputSession.Current?.CancelShortcutRepeats();
+                }
                 ShowShortcutStatus();
             }
             else if (binding.Action == KeyboardShortcuts.Sharing)
@@ -96,7 +100,6 @@ internal sealed partial class TeamBarApplication
                 ShowShortcutStatus();
             }
             else if (KeyboardShortcuts.IsSwitch(binding.Action)) _ = SwitchCharacter(binding.Action);
-            else if (KeyboardShortcuts.IsForward(binding.Action)) _ = ForwardKey(binding, focus);
             else if (binding.Action == KeyboardShortcuts.Buttons)
             {
                 buttonShortcutsEnabled = !buttonShortcutsEnabled;

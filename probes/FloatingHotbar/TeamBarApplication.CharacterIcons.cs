@@ -114,6 +114,7 @@ internal sealed partial class TeamBarApplication
             preferences.SaveSharing(updated);
             // No listener changes are needed for a roster edit. Invalidate any in-flight
             // pass-through plan without interrupting unrelated Follow or Assist commands.
+            shortcutListener?.ResetSharing();
             keySharing = updated;
             shortcutGeneration++;
             foreach (var window in setups.Values) window.SharingChanged(updated);

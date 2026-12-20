@@ -9,8 +9,10 @@ internal sealed partial class TeamBarApplication
     private KeySharing keySharing = new();
     private int shortcutGeneration, switchRequest;
     private W.Window? sharingIndicator;
-    private readonly Queue<(AppInputSession Session, nint Window, int Generation, long Time, string Chord, ShortcutFocus Focus)> sharedKeys = new();
-    private bool processingKeys;
+    private AppInputSession? sharingSession;
+    private nint sharingWindow;
+    private DetectedClient[] sharingRoster = [];
+    private readonly Dictionary<int, RoutedTap[]> heldRecipients = [];
 
     private void RefreshSharingIndicator()
     {
@@ -80,42 +82,65 @@ internal sealed partial class TeamBarApplication
         catch (Exception error) when (GroupCommandRunner.ReadFailure(error)) { ReportKey(error.Message); }
     }
 
-    private async Task ForwardKey(ShortcutBinding binding, ShortcutFocus focus)
+    private bool SameSharingSession() =>
+        sharingSession is { Ready: true } session && session == AppInputSession.Current &&
+        !disposed && !exiting && !EqUiInputPause.Active && keyboardShortcutsEnabled && keySharing.Enabled &&
+        GameDataAccess.IsEnabled(MemoryFeature.ScreenDetection) &&
+        sharingWindow == Native.GetForegroundWindow() &&
+        sharingRoster.Length == session.ShortcutClients.Length &&
+        sharingRoster.All(c => session.ShortcutClients.Any(next => Identity.SameCharacterSession(c, next)));
+
+    private void StopSharedKeys()
     {
-        if (AppInputSession.Current is not { Ready: true } current || sharedKeys.Count >= 16) return;
-        sharedKeys.Enqueue((current, Native.GetForegroundWindow(), shortcutGeneration, Environment.TickCount64, binding.Chord, focus));
-        if (processingKeys) return;
-        processingKeys = true;
-        try
+        sharingSession?.SendSharedCommand("share-stop");
+        sharingSession = null;
+        sharingRoster = [];
+        heldRecipients.Clear();
+    }
+
+    private void ReleaseSharedModifiers(int modifiers)
+    {
+        if (heldRecipients.Count > 0 && (!SameSharingSession() ||
+            !sharingSession!.SendSharedCommand("share-modifiers " + modifiers))) StopSharedKeys();
+    }
+
+    private void PulseSharedKeys()
+    {
+        if (heldRecipients.Count > 0 && (!SameSharingSession() || !sharingSession!.SendSharedCommand("share-live")))
+            StopSharedKeys();
+    }
+
+    private void ForwardEdge(ShortcutBinding binding, nint window, bool down)
+    {
+        if (sharingSession != null && !SameSharingSession()) StopSharedKeys();
+        if (sharingSession == null)
         {
-            while (sharedKeys.TryDequeue(out var press))
-            {
-                var session = press.Session;
-                var roster = session.ShortcutClients.ToArray();
-                var sharing = keySharing;
-                bool Valid() => !disposed && !exiting && keyboardShortcutsEnabled && press.Generation == shortcutGeneration &&
-                    Environment.TickCount64 - press.Time < 750 && !EqUiInputPause.Active &&
-                    Native.GetForegroundWindow() == press.Window && session == AppInputSession.Current && session.Ready &&
-                    GameDataAccess.IsEnabled(MemoryFeature.ScreenDetection) &&
-                    roster.Length == session.ShortcutClients.Length &&
-                    roster.All(c => session.ShortcutClients.Any(next => Identity.Same(c, next)));
-                try
-                {
-                    if (!GameDataAccess.IsEnabled(MemoryFeature.ScreenDetection))
-                    { ReportKey("Enable Screen Detection for pass-through chat protection."); continue; }
-                    if (!Valid()) continue;
-                    var plan = await Task.Run(() => sharing.Plan(roster, press.Window.ToInt64(), press.Chord, EqUiChatReader.ReadShortcutFocus, press.Focus));
-                    if (!Valid()) continue;
-                    if (plan.Taps.Length == 0) { ReportKey(plan.Status); continue; }
-                    bool sent = await session.SendGroupStep(null, plan.Taps, Valid);
-                    if (sent && session == AppInputSession.Current && press.Generation == shortcutGeneration)
-                        FlashCharacterIcons(roster, press.Window, plan.Taps);
-                    ReportKey(sent ? plan.Status : "Key skipped · sender busy or focus changed.");
-                }
-                catch (Exception error) when (GroupCommandRunner.ReadFailure(error))
-                { ReportKey("Pass-through paused · " + error.Message); }
-            }
+            if (!down || AppInputSession.Current is not { Ready: true } session) return;
+            sharingWindow = window;
+            sharingSession = session;
+            sharingRoster = session.ShortcutClients.ToArray();
         }
-        finally { processingKeys = false; }
+        if (!SameSharingSession() || window != sharingWindow) { StopSharedKeys(); return; }
+        var key = SpellOverlayKey.Parse(binding.Chord);
+        RoutedTap[] recipients;
+        if (down)
+        {
+            var plan = keySharing.Plan(sharingRoster, window.ToInt64(), binding.Chord);
+            if (plan.Taps.Length == 0) { ReportKey(plan.Status); return; }
+            recipients = plan.Taps;
+            heldRecipients[key.Scan] = recipients;
+        }
+        else if (!heldRecipients.Remove(key.Scan, out recipients!)) return;
+
+        int source = sharingRoster.Single(c => c.Window == window.ToInt64()).ProcessId;
+        string command = FormattableString.Invariant($"share {source} {key.Scan} {key.Modifiers} {(down ? 1 : 0)} ") +
+            string.Join(" ", recipients.Select(t => t.ProcessId));
+        if (!sharingSession.SendSharedCommand(command))
+        {
+            StopSharedKeys();
+            ReportKey("Key pass-through interrupted · check the sender connection.");
+            return;
+        }
+        if (down) FlashCharacterIcons(sharingRoster, window, recipients);
     }
 }

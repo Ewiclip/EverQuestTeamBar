@@ -6,8 +6,9 @@ internal sealed partial class AppInputSession
     internal bool OwnsShortcutWindow(nint window, uint pid) => !IsClosed && workspace.OwnsShortcutWindow(window, pid);
     internal bool UsesWorkspace(FloatingWorkspace value) => !IsClosed && ReferenceEquals(workspace, value);
     internal DetectedClient[] ShortcutClients => IsClosed ? [] : workspace.ShortcutClients;
-    internal Task<bool> SendGroupStep(GroupCommand? command, RoutedTap[] taps, Func<bool> valid) =>
+    internal Task<bool> SendGroupStep(GroupCommand command, RoutedTap[] taps, Func<bool> valid) =>
         Ready ? workspace.SendGroupStep(command, taps, valid) : Task.FromResult(false);
+    internal bool SendSharedCommand(string command) => !IsClosed && workspace.SendSharedCommand(command);
     internal void CancelShortcutRepeats() { if (!IsClosed) workspace.CancelShortcutRepeats(); }
     internal string RunButtonShortcut(string action) =>
         !IsClosed && action.StartsWith(ShortcutProfilePrefix, StringComparison.Ordinal)
@@ -18,6 +19,14 @@ internal sealed partial class FloatingWorkspace
 {
     internal DetectedClient[] ShortcutClients => current;
 
+    internal bool SendSharedCommand(string command)
+    {
+        if (!connected || backend == null || !sharedKeysSupported) return false;
+        if (command != "share-stop" && (!Ready || identityBlocked || identityUnavailable || cancelInFlight)) return false;
+        try { backend.Send(command); return true; }
+        catch (InvalidOperationException) { return false; }
+    }
+
     private bool DispatchGroupButton(string trigger, nint foreground, Func<bool> unchanged)
     {
         if (GroupCommand.FromTrigger(trigger) is not { } command || TeamBarApplication.Current is not { } app ||
@@ -27,15 +36,14 @@ internal sealed partial class FloatingWorkspace
         return true;
     }
 
-    internal Task<bool> SendGroupStep(GroupCommand? command, RoutedTap[] taps, Func<bool> valid)
+    internal Task<bool> SendGroupStep(GroupCommand command, RoutedTap[] taps, Func<bool> valid)
     {
         if (!Ready || cancelInFlight || !CanStartSequence(false) || !CheckIdentities() || !valid())
             return Task.FromResult(false);
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         busy = true;
-        BeginTapSequence(taps, sourceValid: valid, groupCompletion: completion, passThrough: command is null);
-        if (command != null)
-            Write(command == GroupCommand.Assist ? "assist_step" : "follow_step", new { clients = taps.Select(t => t.ProcessId) });
+        BeginTapSequence(taps, sourceValid: valid, groupCompletion: completion);
+        Write(command == GroupCommand.Assist ? "assist_step" : "follow_step", new { clients = taps.Select(t => t.ProcessId) });
         return completion.Task;
     }
     internal bool OwnsShortcutWindow(nint window, uint pid) =>

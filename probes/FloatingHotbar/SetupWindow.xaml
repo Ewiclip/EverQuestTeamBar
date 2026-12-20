@@ -451,7 +451,7 @@
     <Border Style="{StaticResource SharingCard}">
      <StackPanel>
       <CheckBox x:Name="ShareKeys" Content="Enable key pass-through" FontSize="17" FontWeight="SemiBold" Click="ShareKeys_Click"/>
-      <TextBlock Style="{StaticResource Hint}" Text="Share one tap per keypress between included EQ windows. Requires Screen Detection on a supported Live build." Margin="0,5,0,12"/>
+      <TextBlock Style="{StaticResource Hint}" Text="Share key presses, holds and releases between included EQ windows. Requires Screen Detection on a supported Live build." Margin="0,5,0,12"/>
        <WrapPanel>
         <StackPanel x:Name="SharingToggleRow" MinWidth="390" Margin="0,0,16,0"/>
         <CheckBox x:Name="AllowToggleInChat" VerticalAlignment="Center" Margin="0,0,0,6" Click="ShareKeys_Click"
@@ -485,9 +485,7 @@
        </StackPanel>
        <TextBlock Style="{StaticResource FeedbackLine}" Foreground="{DynamicResource Unsaved}" x:Name="SharingWarning" Margin="0,8,0,0"/>
        <Border Height="1" Background="{DynamicResource PanelLine}" Margin="0,16,0,14"/>
-       <CheckBox x:Name="ShareInChat" Content="Share keys between active EQ chats using the selected mode" Click="ShareKeys_Click" Margin="0,4,0,6"
-                 ToolTip="All shares ordinary typing with other included characters who have chat active. White List Only and All Except Blacklist use the same filters as gameplay."/>
-       <TextBlock Style="{StaticResource Hint}" Text="Only characters with chat active receive typing. All mode includes letters, spaces and punctuation." TextWrapping="Wrap"/>
+       <TextBlock Style="{StaticResource Hint}" Text="These keys are shared even in chat. Typing can trigger game actions on characters whose chat is closed." TextWrapping="Wrap"/>
       </StackPanel>
      </Border>
      <StackPanel Grid.Column="2">

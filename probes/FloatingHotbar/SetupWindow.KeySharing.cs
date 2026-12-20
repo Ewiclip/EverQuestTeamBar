@@ -103,7 +103,6 @@ public partial class SetupWindow
         var sharing = settings.Sharing;
         ShareKeys.IsChecked = sharing.Enabled;
         AllowToggleInChat.IsChecked = sharing.AllowToggleInChat;
-        ShareInChat.IsChecked = sharing.ShareInChat;
         ShowSharingBadge.IsChecked = sharing.ShowIndicator;
         ShowCharacterKeyIcons.IsChecked = sharing.ShowCharacterIcons;
         SharingWarning.Text = ShortcutOverlap(settings.KeyboardBindings);
@@ -145,7 +144,7 @@ public partial class SetupWindow
     private void ShareKeys_Click(object sender, W.RoutedEventArgs e) => SaveSharing(settings.Sharing with
         {
             Enabled = ShareKeys.IsChecked == true, ShowIndicator = ShowSharingBadge.IsChecked == true,
-            AllowToggleInChat = AllowToggleInChat.IsChecked == true, ShareInChat = ShareInChat.IsChecked == true,
+            AllowToggleInChat = AllowToggleInChat.IsChecked == true,
             ShowCharacterIcons = ShowCharacterKeyIcons.IsChecked == true
         });
 

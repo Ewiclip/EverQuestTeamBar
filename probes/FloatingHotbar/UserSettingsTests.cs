@@ -71,10 +71,17 @@ internal static class UserSettingsTests
             "A different exact modifier combination may be assigned and survives reopening settings.");
         store.UpdateKeyboardBindings(existing => KeyboardShortcuts.Change(existing, prefix, new(action.Id, ""), shortcutChoices));
         Check(reopened.Load().KeyboardBindings is [{ Action: KeyboardShortcuts.Master }], "Clearing a shortcut only clears its own action.");
-        store.SaveSharing(new() { Enabled = true, Keys = ["Shift+Alt+1"], Excluded = ["Elm"], ShowIndicator = false, ShowCharacterIcons = true, AllowToggleInChat = true, ShareInChat = true });
-        Check(reopened.Load().Sharing is { Enabled: true, Keys: ["Shift+Alt+1"], Excluded: ["Elm"], ShowIndicator: false, ShowCharacterIcons: true, AllowToggleInChat: true, ShareInChat: true } &&
+        store.SaveSharing(new() { Enabled = true, Keys = ["Shift+Alt+1"], Excluded = ["Elm"], ShowIndicator = false, ShowCharacterIcons = true, AllowToggleInChat = true });
+        Check(reopened.Load().Sharing is { Enabled: true, Keys: ["Shift+Alt+1"], Excluded: ["Elm"], ShowIndicator: false, ShowCharacterIcons: true, AllowToggleInChat: true } &&
             reopened.Load().KeyboardBindings.Length == 1, "Pass-through options survive reopening without replacing shortcuts.");
+        var previous = JsonNode.Parse(File.ReadAllText(path))!;
+        previous["sharing"]!["shareInChat"] = false;
+        File.WriteAllText(path, previous.ToJsonString());
+        var updatedSharing = reopened.Load().Sharing;
+        Check(updatedSharing.Enabled && updatedSharing.Shares("Shift+Alt+1") && !updatedSharing.Includes("Elm"),
+            "The retired chat filter does not change the saved key list or participation.");
         store.SaveSharing(new());
+        Check(!File.ReadAllText(path).Contains("shareInChat", StringComparison.OrdinalIgnoreCase), "Retired chat option was saved.");
         reopened.SaveSpellOverlaysLoaded(false);
         Check(!store.Load().SpellOverlaysLoaded && store.Load().Theme == AppearanceTheme.Light
             && store.Load().Extra!["futurePreference"].GetProperty("keep").GetBoolean(),

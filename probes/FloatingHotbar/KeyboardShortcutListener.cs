@@ -6,31 +6,47 @@ namespace TeamBar;
 
 internal sealed partial class KeyboardShortcutListener : IDisposable
 {
-    private sealed record Press(ShortcutBinding Binding, (int Scan, int Modifiers) Key, nint Foreground, Task<ShortcutFocus> AtPress, long Order)
+    private sealed record Press(ShortcutBinding Binding, (int Scan, int Modifiers) Key, nint Foreground, Task<ShortcutFocus>? AtPress, long Order)
     {
         internal Task<ShortcutFocus>? BeforeDispatch;
+        internal bool CancelShortcut;
+        internal ShortcutBinding? Forward;
+        internal bool Shared;
+        internal int VirtualKey;
     }
     private readonly Func<nint, Task<ShortcutFocus>> readFocus;
     private readonly Func<ShortcutBinding, ShortcutFocus, bool> allowed;
     private readonly DispatcherTimer releaseTimer;
     private readonly HookCallback callback;
     private readonly Func<ShortcutBinding, nint, bool> eligible;
-    private readonly Action<ShortcutBinding, ShortcutFocus> execute;
+    private readonly Action<ShortcutBinding> execute;
     private readonly Dictionary<int, Press> pressed = [];
     private Dictionary<(int Scan, int Modifiers), ShortcutBinding[]> bindings = [];
-    private readonly List<(Press Press, long Deadline)> awaitingRelease = [];
+    private readonly List<(Press Press, long Deadline)> pendingKeys = [];
     private long pressOrder;
+    private readonly Queue<(Press Press, bool Down, long Time)> edges = [];
+    private readonly Dictionary<int, Press> shared = [];
+    private readonly Action<ShortcutBinding, nint, bool> sendEdge;
+    private readonly Action stopSharing, pulse;
+    private long nextPulse;
+    private int sharedModifiers;
+    private readonly Action<int> releaseModifiers;
     private nint hook;
 
     internal KeyboardShortcutListener(Dispatcher dispatcher, Func<ShortcutBinding, nint, bool> eligible,
-        Action<ShortcutBinding, ShortcutFocus> execute, Func<nint, Task<ShortcutFocus>> readFocus,
-        Func<ShortcutBinding, ShortcutFocus, bool> allowed)
+        Action<ShortcutBinding> execute, Func<nint, Task<ShortcutFocus>> readFocus,
+        Func<ShortcutBinding, ShortcutFocus, bool> allowed,
+        Action<ShortcutBinding, nint, bool> sendEdge, Action stopSharing, Action pulse, Action<int> releaseModifiers)
     {
+        this.sendEdge = sendEdge;
+        this.stopSharing = stopSharing;
+        this.pulse = pulse;
+        this.releaseModifiers = releaseModifiers;
         this.readFocus = readFocus;
         this.allowed = allowed;
         this.eligible = eligible;
         this.execute = execute;
-        releaseTimer = new(DispatcherPriority.Input, dispatcher) { Interval = TimeSpan.FromMilliseconds(20) };
+        releaseTimer = new(DispatcherPriority.Input, dispatcher) { Interval = TimeSpan.FromMilliseconds(8) };
         releaseTimer.Tick += (_, _) => DispatchReleased(Native.GetForegroundWindow(), Modifiers());
         callback = OnKeyboard;
     }
@@ -50,6 +66,7 @@ internal sealed partial class KeyboardShortcutListener : IDisposable
             hook = SetWindowsHookExW(13, callback, GetModuleHandleW(null), 0);
             if (hook == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Windows could not start keyboard shortcuts.");
         }
+        ResetSharing();
         bindings = next;
         pressed.Clear();
         ClearPending();
@@ -73,72 +90,138 @@ internal sealed partial class KeyboardShortcutListener : IDisposable
         int scan = (int)key.Scan | ((key.Flags & 1) == 0 ? 0 : 0x80);
         if ((key.Flags & 0x80) != 0)
         {
-            if (pressed.Remove(scan, out var press) && press.Foreground == foreground && awaitingRelease.Count < 32)
+            if (pressed.Remove(scan, out var press))
             {
-                // Typing can overlap. The later letter may be released first.
-                int index = awaitingRelease.FindIndex(item => item.Press.Order > press.Order);
-                awaitingRelease.Insert(index < 0 ? awaitingRelease.Count : index, (press, Environment.TickCount64 + 3000));
-                releaseTimer.Start();
+                if (press.Forward != null) QueueEdge(press, false);
+                if (press.AtPress != null && press.Foreground == foreground) Enqueue(press);
             }
             return;
         }
-        // Enter and Escape can dismiss chat before a pending focus read completes.
-        // Never carry an earlier chord across that text-entry boundary.
+        // Enter and Escape may close chat before a shortcut focus check completes.
+        // Cancel shortcut actions only. Previously typed keys still need to arrive in order.
         if (scan is 0x1c or 0x9c or 0x01 && !down((int)key.VirtualKey))
         {
-            pressed.Clear();
-            ClearPending();
+            foreach (var prior in pressed.Values) prior.CancelShortcut = true;
+            foreach (var prior in pendingKeys) prior.Press.CancelShortcut = true;
         }
         if (pressed.ContainsKey(scan) || !bindings.TryGetValue((scan, modifiers), out var matches) ||
             down(0x5b) || down(0x5c) || down((int)key.VirtualKey)) return;
         var selected = KeySharing.Select(matches, candidate => eligible(candidate, foreground));
-        // Start the check on key-down. Never wait for a game read in the keyboard hook.
-        if (selected is not null) pressed.Add(scan, new(selected, (scan, modifiers), foreground, readFocus(foreground), ++pressOrder));
+        if (selected is null) return;
+        // Only commands need chat focus. Physical transitions are dispatched
+        // off the keyboard hook, independently of the ordinary action scheduler.
+        var atPress = KeyboardShortcuts.IsForward(selected.Action) ? null : readFocus(foreground);
+        var next = new Press(selected, (scan, modifiers), foreground, atPress, ++pressOrder)
+        {
+            VirtualKey = (int)key.VirtualKey,
+            Forward = matches.FirstOrDefault(b => KeyboardShortcuts.IsForward(b.Action) && eligible(b, foreground))
+        };
+        pressed.Add(scan, next);
+        if (next.Forward != null) QueueEdge(next, true);
+    }
+
+    private void QueueEdge(Press press, bool down)
+    {
+        if (edges.Count >= 128) { overflow = true; return; }
+        edges.Enqueue((press, down, Environment.TickCount64));
+        releaseTimer.Start();
+    }
+
+    private bool overflow;
+    internal void ResetSharing()
+    {
+        overflow = false;
+        sharedModifiers = 0;
+        edges.Clear();
+        shared.Clear();
+        foreach (var press in pressed.Values) press.Forward = null;
+        stopSharing();
+    }
+
+    private void DispatchEdges(nint foreground, int modifiers)
+    {
+        long now = Environment.TickCount64;
+        if (overflow || shared.Values.Any(p => p.Foreground != foreground || !eligible(p.Forward!, foreground)))
+        { ResetSharing(); return; }
+        while (edges.TryPeek(out var edge))
+        {
+            var press = edge.Press;
+            if (press.Foreground != foreground || now - edge.Time > 350 || !eligible(press.Forward!, foreground))
+            { ResetSharing(); return; }
+            if (edge.Down && shared.Count == 0 && pendingKeys.Count != 0 &&
+                pendingKeys[0].Press.Order < press.Order) return;
+            // An assigned shortcut takes precedence unless it is paused in chat.
+            if (edge.Down && press.AtPress is { } task)
+            {
+                if (!task.IsCompleted) return;
+                if (!task.IsCompletedSuccessfully || task.Result != ShortcutFocus.Chat || allowed(press.Binding, task.Result))
+                { edges.Dequeue(); continue; }
+            }
+            edges.Dequeue();
+            if (edge.Down)
+            {
+                shared.Add(press.Key.Scan, press);
+                press.Shared = true;
+                sharedModifiers |= press.Key.Modifiers;
+            }
+            else if (!press.Shared || !shared.Remove(press.Key.Scan)) continue;
+            sendEdge(press.Forward!, foreground, edge.Down);
+        }
+        if (shared.Count == 0) { sharedModifiers = 0; return; }
+        if ((sharedModifiers & ~modifiers) != 0)
+        {
+            sharedModifiers &= modifiers;
+            releaseModifiers(modifiers);
+        }
+        if (now < nextPulse) return;
+        nextPulse = now + 100;
+        // Recover from a lost key-up without keeping a receiver held.
+        if (shared.Values.Any(p => p.VirtualKey != 0 && !Down(p.VirtualKey))) ResetSharing();
+        else pulse();
+    }
+
+    private void Enqueue(Press press)
+    {
+        if (pendingKeys.Count >= 32) return;
+        int index = pendingKeys.FindIndex(item => item.Press.Order > press.Order);
+        pendingKeys.Insert(index < 0 ? pendingKeys.Count : index, (press, Environment.TickCount64 + 3000));
+        releaseTimer.Start();
     }
 
     private void DispatchReleased(nint foreground, int modifiers)
     {
-        if (awaitingRelease.Count == 0) { ClearPending(); return; }
-        var pending = awaitingRelease[0];
+        DispatchEdges(foreground, modifiers);
+        if (pendingKeys.Count == 0)
+        {
+            if (edges.Count == 0 && shared.Count == 0) ClearPending();
+            return;
+        }
+        var pending = pendingKeys[0];
         var press = pending.Press;
         if (Environment.TickCount64 >= pending.Deadline || press.Foreground != foreground ||
             !bindings.TryGetValue(press.Key, out var current) ||
             !current.Contains(press.Binding))
-        { awaitingRelease.RemoveAt(0); return; }
-        if (!press.AtPress.IsCompleted) return;
-        if (!press.AtPress.IsCompletedSuccessfully) { awaitingRelease.RemoveAt(0); return; }
-        var focus = press.AtPress.Result;
+        { pendingKeys.RemoveAt(0); return; }
         var binding = press.Binding;
-        if (focus == ShortcutFocus.Chat && !allowed(binding, focus))
-        {
-            // A gameplay shortcut such as Shift+F is inactive in chat. Share
-            // the letter if its chord is included, without executing Follow.
-            var forward = current.FirstOrDefault(b => KeyboardShortcuts.IsForward(b.Action));
-            if (forward == null) { awaitingRelease.RemoveAt(0); return; }
-            binding = forward;
-        }
-        if (!eligible(binding, press.Foreground) || !allowed(binding, focus))
-        { awaitingRelease.RemoveAt(0); return; }
-        if (focus == ShortcutFocus.Chat && KeyboardShortcuts.IsForward(binding.Action) &&
-            pressed.Values.Any(earlier => earlier.Order < press.Order && earlier.Foreground == foreground &&
-                (!earlier.AtPress.IsCompleted || earlier.AtPress.IsCompletedSuccessfully && earlier.AtPress.Result == ShortcutFocus.Chat)))
-            return;
-        // The existing game sender needs physically neutral modifiers. Wait for
-        // release so a trigger chord cannot alter the mapped key in the game.
-        if ((KeyboardShortcuts.IsForward(binding.Action) || KeyboardShortcuts.IsButton(binding.Action) || GroupCommand.FromTrigger(binding.Action) != null)
+        var atPress = press.AtPress!;
+        if (!atPress.IsCompleted) return;
+        if (!atPress.IsCompletedSuccessfully || press.CancelShortcut ||
+            !allowed(binding, atPress.Result) || !eligible(binding, press.Foreground))
+        { pendingKeys.RemoveAt(0); return; }
+        if ((KeyboardShortcuts.IsButton(binding.Action) || GroupCommand.FromTrigger(binding.Action) != null)
             && modifiers != 0) { press.BeforeDispatch = null; return; }
         // Chat might also have opened while the chord was held. Recheck after
         // the modifier wait, without blocking the dispatcher or reordering taps.
         press.BeforeDispatch ??= readFocus(foreground);
         if (!press.BeforeDispatch.IsCompleted) return;
-        awaitingRelease.RemoveAt(0);
-        if (press.BeforeDispatch.IsCompletedSuccessfully && press.BeforeDispatch.Result == focus)
-            execute(binding, focus);
+        pendingKeys.RemoveAt(0);
+        if (press.BeforeDispatch.IsCompletedSuccessfully && press.BeforeDispatch.Result == atPress.Result)
+            execute(binding);
     }
 
     private void ClearPending()
     {
-        awaitingRelease.Clear();
+        pendingKeys.Clear();
         releaseTimer.Stop();
         if (bindings.Count == 0 && pressed.Count == 0) Unhook();
     }
@@ -151,6 +234,7 @@ internal sealed partial class KeyboardShortcutListener : IDisposable
 
     public void Dispose()
     {
+        ResetSharing();
         ClearPending();
         pressed.Clear();
         Unhook();

@@ -1,5 +1,10 @@
 # Team Bar release history
 
+## 0.1.0-beta.39
+
+- Key Pass-through shares presses and releases, including overlapping holds. A missed shared key no longer disconnects the sender. Close all EQ clients before installing this update.
+- Your key filter now applies with chat open or closed, including /, R and Enter. The separate chat sharing option is gone. Turn off pass-through before typing privately or to avoid triggering game actions on characters outside chat.
+
 ## 0.1.0-beta.38
 
 - Record shortcuts to activate or repeat saved Action Buttons and switch to a character across personas. The focused game still receives the original keystroke.

@@ -14,7 +14,7 @@ internal static class KeySharingTests
         foreach (var client in roster)
             foreach (string key in sharing.Keys)
             {
-                var result = sharing.Plan(roster, client.Window, key, _ => ShortcutFocus.Game);
+                var result = sharing.Plan(roster, client.Window, key);
                 check(result.Taps.Length == 2 && result.Taps.Select(t => t.ProcessId).Distinct().Count() == 2 &&
                     result.Taps.All(t => t.ProcessId != client.ProcessId && t.Scan == InputKeys.Scan(key) && t.Modifiers == 0),
                     "Exactly one background tap for " + key + " from " + client.Character.Name);
@@ -23,14 +23,14 @@ internal static class KeySharingTests
         var allBindings = all.Bindings().ToArray();
         check(all.HasKeys && allBindings.Length == InputKeys.Names.Length * 8 &&
             allBindings.Select(b => SpellOverlayKey.Parse(b.Chord)).Distinct().Count() == allBindings.Length &&
-            all.Plan(roster, 10, "Ctrl+Shift+Alt+NumpadEnter", _ => ShortcutFocus.Game).Taps is
+            all.Plan(roster, 10, "Ctrl+Shift+Alt+NumpadEnter").Taps is
                 [{ Modifiers: 7, Scan: 0x9c }, { Modifiers: 7, Scan: 0x9c }],
             "All covers every supported scan and modifier combination once, even with an empty white list.");
         var except = all with { Mode = KeySharingMode.AllExceptBlacklist, Blacklist = ["F", "alt + shift + 1"] };
         check(except.Bindings().Count() == allBindings.Length - 2 &&
             !except.Bindings().Any(b => b.Chord is "F" or "Shift+Alt+1") &&
-            except.Plan(roster, 10, "Shift+Alt+1", _ => ShortcutFocus.Game).Taps.Length == 0 &&
-            except.Plan(roster, 10, "Shift+F", _ => ShortcutFocus.Game).Taps.Length == 2,
+            except.Plan(roster, 10, "Shift+Alt+1").Taps.Length == 0 &&
+            except.Plan(roster, 10, "Shift+F").Taps.Length == 2,
             "The blacklist matches exact combinations and normalizes modifier order.");
         check(!(all with { Mode = KeySharingMode.WhiteListOnly }).HasKeys &&
             !(except with { Blacklist = allBindings.Select(b => b.Chord).ToArray() }).HasKeys &&
@@ -39,47 +39,27 @@ internal static class KeySharingTests
         catch (InvalidDataException) { check(true, "Duplicate exclusions are rejected."); }
         var filtered = sharing.WithIncluded("character3", false) with { Keys = ["Shift+Alt+1"] };
         var joined = filtered.WithIncluded("CHARACTER3", true);
-        check(joined.Plan(roster, 30, "Shift+Alt+1", _ => ShortcutFocus.Game).Taps.Length == 2 &&
-            joined.Plan(roster, 10, "Shift+Alt+1", _ => ShortcutFocus.Game).Taps.Any(t => t.ProcessId == 3),
+        check(joined.Plan(roster, 30, "Shift+Alt+1").Taps.Length == 2 &&
+            joined.Plan(roster, 10, "Shift+Alt+1").Taps.Any(t => t.ProcessId == 3),
             "Rejoining restores both sending and receiving without changing the shared key list.");
-        check(filtered.Plan(roster, 10, "Shift+Alt+1", _ => ShortcutFocus.Game).Taps is [{ ProcessId: 2, Modifiers: 5, Scan: 2 }],
+        check(filtered.Plan(roster, 10, "Shift+Alt+1").Taps is [{ ProcessId: 2, Modifiers: 5, Scan: 2 }],
             "Modifier and recipient selection are preserved.");
-        check(filtered.Plan(roster, 30, "1", _ => ShortcutFocus.Game).Taps.Length == 0 &&
-            sharing.Plan(roster, 999, "1", _ => ShortcutFocus.Game).Taps.Length == 0 &&
-            sharing.Plan(roster, 10, "1", c => c.ProcessId == 1 ? ShortcutFocus.Chat : ShortcutFocus.Game).Taps.Length == 0, "Excluded, foreign and typing windows never broadcast.");
-        check(sharing.Plan(roster, 10, "1", c => c.ProcessId == 2 ? ShortcutFocus.Chat : ShortcutFocus.Game).Taps is [{ ProcessId: 3 }] &&
-            sharing.Plan(roster, 10, "1", c => c.ProcessId == 3 ? throw new InvalidDataException() : ShortcutFocus.Game).Taps is [{ ProcessId: 2 }],
-            "Typing and unreadable recipients are skipped.");
-        var chats = sharing with { ShareInChat = true };
-        ShortcutFocus ChatOrGame(DetectedClient c) => c.ProcessId == 3 ? ShortcutFocus.Game : ShortcutFocus.Chat;
-        var broad = chats with { Mode = KeySharingMode.All };
-        var limited = broad with { Mode = KeySharingMode.AllExceptBlacklist, Blacklist = ["1"] };
-        check(broad.Plan(roster, 10, "A", ChatOrGame, ShortcutFocus.Chat).Taps is [{ ProcessId: 2 }] &&
-            broad.Plan(roster, 10, "Shift+F", _ => ShortcutFocus.Chat, ShortcutFocus.Chat).Taps is
-                [{ ProcessId: 2, Modifiers: 1 }, { ProcessId: 3, Modifiers: 1 }] &&
-            broad.Allows(new(KeyboardShortcuts.Forward + "A", "A", true), ShortcutFocus.Chat),
-            "All forwards ordinary and shifted letters to each other active chat.");
-        check(limited.Plan(roster, 10, "1", ChatOrGame, ShortcutFocus.Chat).Taps.Length == 0 &&
-            !limited.Allows(new(KeyboardShortcuts.Forward + "1", "1", true), ShortcutFocus.Chat) &&
-            limited.Plan(roster, 10, "Shift+1", ChatOrGame, ShortcutFocus.Chat).Taps is [{ ProcessId: 2, Modifiers: 1 }] &&
-            limited.Plan(roster, 10, "A", ChatOrGame, ShortcutFocus.Chat).Taps.Length == 1,
-            "All Except Blacklist applies exact exclusions to active chats.");
-        check((broad with { ShareInChat = false }).Plan(roster, 10, "A", ChatOrGame, ShortcutFocus.Chat).Taps.Length == 0 &&
-            broad.WithIncluded("Character2", false).Plan(roster, 10, "A", ChatOrGame, ShortcutFocus.Chat).Taps.Length == 0 &&
-            broad.Plan(roster, 10, "A", c => c.ProcessId == 1 ? ShortcutFocus.Chat : ShortcutFocus.Blocked, ShortcutFocus.Chat).Taps.Length == 0,
-            "All still requires chat opt-in, recipient inclusion and verified chat focus.");
-        var chatPlan = chats.Plan(roster, 10, "1", ChatOrGame, ShortcutFocus.Chat);
-        check(chatPlan.Taps is [{ ProcessId: 2 }] && !chatPlan.Status.Contains('1') &&
-            chats.Plan(roster, 30, "1", ChatOrGame).Taps.Length == 0,
-            "Chat sends only to chat, game taps skip chat and chat diagnostics omit the key.");
-        check(chats.Plan(roster, 10, "F", ChatOrGame, ShortcutFocus.Chat).Taps.Length == 0 &&
-            chats.WithIncluded("Character2", false).Plan(roster, 10, "1", ChatOrGame, ShortcutFocus.Chat).Taps.Length == 0 &&
-            chats.Plan(roster, 10, "1", c => c.ProcessId == 1 ? ShortcutFocus.Chat : ShortcutFocus.Blocked, ShortcutFocus.Chat).Taps.Length == 0,
-            "Chat sharing requires configured keys and respects exclusions and other text inputs.");
-        check((sharing with { AllowToggleInChat = true }).Plan(roster, 10, "1", ChatOrGame, ShortcutFocus.Chat).Taps.Length == 0 &&
-            chats.Plan(roster, 10, "1", ChatOrGame).Taps.Length == 0 &&
-            chats.Plan(roster, 30, "1", ChatOrGame, ShortcutFocus.Chat).Taps.Length == 0,
-            "Toggle permission cannot share chat keys, and queued taps cannot cross a chat boundary.");
+        check(filtered.Plan(roster, 30, "Shift+Alt+1").Taps.Length == 0 &&
+            sharing.Plan(roster, 999, "1").Taps.Length == 0 &&
+            (all with { Enabled = false }).Plan(roster, 10, "/").Taps.Length == 0 &&
+            all.Plan([roster[0] with { UserAssigned = true }, roster[1]], 10, "R").Taps.Length == 0,
+            "Disabled, excluded, foreign and unverified senders never broadcast.");
+        var mixed = new[] { roster[0], roster[1], roster[1], roster[2] with { UserAssigned = true } };
+        var white = sharing with { Keys = ["/", "R", "Enter"] };
+        var blocked = except with { Blacklist = ["/", "R", "Enter"] };
+        foreach (string key in white.Keys)
+        {
+            check(white.Plan(roster, 10, key).Taps.Length == 2 && all.Plan(mixed, 10, key).Taps is [{ ProcessId: 2 }] &&
+                blocked.Plan(roster, 10, key).Taps.Length == 0 && all.Plan(roster, 10, key).Status == "Pass-through · Character2, Character3",
+                "Only the key filter and verified membership determine recipients for " + key);
+        }
+        check(blocked.Plan(roster, 10, "Shift+R").Taps.Length == 2 && white.Plan(roster, 10, "Shift+R").Taps.Length == 0,
+            "Exact modifier filtering also applies to keys that can open chat.");
         var trigger = new ShortcutBinding("button:run:example", "1");
         var forward = sharing.Bindings().First();
         check(KeySharing.Select([forward, trigger], _ => true) == trigger && KeySharing.Select([trigger, forward], _ => true) == trigger &&
@@ -99,12 +79,20 @@ internal sealed partial class KeyboardShortcutListener
     internal static void TestGestures(Action<bool, string> check)
     {
         List<string> fired = [];
+        List<string> transitions = [];
+        int resets = 0;
         var follow = new ShortcutBinding("follow-sender", "Shift+F");
         var swap = new ShortcutBinding(KeyboardShortcuts.SwitchTo("Elm"), "Shift+Alt+1");
         var sharing = new KeySharing { Enabled = true };
         Func<Task<ShortcutFocus>> permits = () => Task.FromResult(ShortcutFocus.Game);
         using var listener = new KeyboardShortcutListener(System.Windows.Threading.Dispatcher.CurrentDispatcher,
-            (_, window) => window == 7, (b, _) => fired.Add(b.Action), _ => permits(), (b, focus) => sharing.Allows(b, focus))
+            (binding, window) => window == 7 && (!KeyboardShortcuts.IsForward(binding.Action) || sharing.Enabled),
+            b => fired.Add(b.Action), _ => permits(), (b, focus) => sharing.AllowsShortcut(b, focus),
+            (binding, _, down) =>
+            {
+                transitions.Add(binding.Chord + (down ? "+" : "-"));
+                if (down) fired.Add(binding.Action);
+            }, () => resets++, () => { }, mask => transitions.Add("mods" + mask))
             { bindings = Index([follow, swap, new(KeyboardShortcuts.Forward + "1", "1")]) };
         void Key(string key, int modifiers, uint flags, int foreground = 7) =>
             listener.Observe(new KeyEvent { Scan = (uint)InputKeys.Scan(key), Flags = flags }, foreground, modifiers, _ => false);
@@ -155,7 +143,8 @@ internal sealed partial class KeyboardShortcutListener
             var key = KeyboardShortcuts.KeysByScan[scan];
             Key(key, mods, 0); Key(key, mods, 0x80); listener.DispatchReleased(7, 0);
         }
-        check(fired.Count == 0, "Chat suppresses group commands, switches, saved buttons, pass-through and global toggles.");
+        check(fired.SequenceEqual([KeyboardShortcuts.Forward + "1"]), "Chat pauses commands but still forwards allowed keys.");
+        fired.Clear();
         void Tap(string name)
         {
             Key(name, 0, 0); Key(name, 0, 0x80); listener.DispatchReleased(7, 0);
@@ -164,20 +153,13 @@ internal sealed partial class KeyboardShortcutListener
         Tap("S"); Tap("1"); Tap("M");
         check(fired.SequenceEqual([KeyboardShortcuts.Sharing]), "Only the opted-in toggle can enable pass-through during chat.");
         fired.Clear();
-        sharing = sharing with { AllowToggleInChat = false, ShareInChat = true, Enabled = true };
+        sharing = sharing with { AllowToggleInChat = false, Enabled = true };
         Tap("S"); Tap("1"); Tap("A");
-        check(fired.SequenceEqual([KeyboardShortcuts.Forward + "1"]), "Chat sharing does not authorize toggles or Assist.");
+        check(fired.SequenceEqual([KeyboardShortcuts.Forward + "1"]), "Pass-through does not authorize toggles or Assist.");
         fired.Clear();
-        sharing = sharing with { AllowToggleInChat = true };
-        Key("1", 0, 0); Key("1", 0, 0x80);
-        permits = () => Task.FromResult(ShortcutFocus.Game);
-        listener.DispatchReleased(7, 0);
-        Key("1", 0, 0); Key("1", 0, 0x80);
-        permits = () => Task.FromResult(ShortcutFocus.Chat);
-        listener.DispatchReleased(7, 0);
         permits = () => Task.FromResult(ShortcutFocus.Blocked);
-        Tap("S"); Tap("1");
-        check(fired.Count == 0, "Both options reject non-chat text, uncertain focus and changes while a key is held.");
+        Tap("S"); Tap("A");
+        check(fired.Count == 0, "Unknown focus cannot authorize commands.");
         permits = () => Task.FromCanceled<ShortcutFocus>(new CancellationToken(true));
         Key("F", 1, 0); Key("F", 1, 0x80); listener.DispatchReleased(7, 0);
         check(fired.Count == 0, "A cancelled focus check cannot authorize a shortcut.");
@@ -195,12 +177,13 @@ internal sealed partial class KeyboardShortcutListener
         check(fired.SequenceEqual([follow.Action]), "A fresh Shift+F works normally after chat closes.");
 
         fired.Clear();
-        sharing = sharing with { Mode = KeySharingMode.All, ShareInChat = true, AllowToggleInChat = false };
+        sharing = sharing with { Mode = KeySharingMode.All, AllowToggleInChat = false };
         listener.bindings = Index([follow, new(KeyboardShortcuts.Sharing, "S"), .. sharing.Bindings()]);
         permits = () => Task.FromResult(ShortcutFocus.Chat);
         Key("F", 1, 0); Key("A", 0, 0); Key("A", 0, 0x80);
         listener.DispatchReleased(7, 0);
-        check(fired.Count == 0, "An overlapping chat letter waits for the earlier letter to be released.");
+        check(fired.SequenceEqual([KeyboardShortcuts.Forward + "Shift+F", KeyboardShortcuts.Forward + "A"]),
+            "Overlapping chat letters start in order without waiting for the earlier release.");
         Key("F", 1, 0x80);
         listener.DispatchReleased(7, 0); listener.DispatchReleased(7, 0);
         Tap("S"); Tap("T"); Tap("Space"); Tap("1"); Tap("1"); Tap("Backspace");
@@ -213,9 +196,46 @@ internal sealed partial class KeyboardShortcutListener
         Tap("S");
         check(fired.SequenceEqual([KeyboardShortcuts.Sharing]), "An enabled chat toggle wins over forwarding its own key.");
         fired.Clear();
-        sharing = sharing with { ShareInChat = false };
-        Tap("A"); Key("F", 1, 0); Key("F", 1, 0x80); listener.DispatchReleased(7, 0);
-        check(fired.Count == 0, "All mode cannot share ordinary typing when chat sharing is disabled.");
+        permits = () => throw new InvalidOperationException("A shared tap must never consult chat focus.");
+        foreach (string key in new[] { "1", "R", "/", "Enter", "Escape" })
+        {
+            transitions.Clear();
+            Key(key, 0, 0); listener.DispatchReleased(7, 0);
+            Key(key, 0, 0); listener.DispatchReleased(7, 0);
+            check(transitions.SequenceEqual([key + "+"]), "Physical hold sends one down without auto-repeat for " + key);
+            Key(key, 0, 0x80); listener.DispatchReleased(7, 0);
+            check(transitions.SequenceEqual([key + "+", key + "-"]), "Physical release sends one up for " + key);
+        }
+        transitions.Clear();
+        Key("1", 0, 0); Key("1", 0, 0x80); Key("1", 0, 0); Key("1", 0, 0x80);
+        listener.DispatchReleased(7, 0);
+        check(transitions.SequenceEqual(["1+", "1-", "1+", "1-"]), "Two quick taps between ticks stay distinct.");
+        transitions.Clear();
+        Key("1", 1, 0); listener.DispatchReleased(7, 1);
+        listener.DispatchReleased(7, 0);
+        Key("1", 0, 0x80); listener.DispatchReleased(7, 0);
+        check(transitions.SequenceEqual(["Shift+1+", "mods0", "Shift+1-"]),
+            "Releasing a modifier first does not release or duplicate the held main key.");
+        transitions.Clear();
+        Key("W", 0, 0); listener.DispatchReleased(7, 0);
+        Key("A", 0, 0); Tap("1"); Key("W", 0, 0x80); Key("A", 0, 0x80);
+        listener.DispatchReleased(7, 0);
+        check(transitions.SequenceEqual(["W+", "A+", "1+", "1-", "W-", "A-"]),
+            "Independent movement holds and an intervening tap preserve physical order.");
+        transitions.Clear();
+        Key("/", 0, 0); Key("R", 0, 0); Key("R", 0, 0x80); Key("/", 0, 0x80);
+        Tap("Enter"); Tap("Escape");
+        check(transitions.SequenceEqual(["/+", "R+", "R-", "/-", "Enter+", "Enter-", "Escape+", "Escape-"]),
+            "Chat boundaries retain transitions without querying chat focus.");
+        transitions.Clear();
+        Key("R", 0, 0); listener.DispatchReleased(7, 0); listener.DispatchReleased(8, 0);
+        Key("R", 0, 0x80, 8); listener.DispatchReleased(7, 0);
+        check(resets == 1 && transitions.SequenceEqual(["R+"]), "Focus change clears all shared holds without replay.");
+        transitions.Clear();
+        Key("T", 0, 0); listener.DispatchReleased(7, 0); listener.ResetSharing();
+        Key("T", 0, 0x80); listener.DispatchReleased(7, 0);
+        check(resets == 2 && transitions.SequenceEqual(["T+"]), "Reconfiguration releases holds without forwarding an orphan up.");
+        fired.Clear();
         permits = () => Task.FromResult(ShortcutFocus.Game);
         Key("F", 1, 0); Key("F", 1, 0x80); listener.DispatchReleased(7, 0);
         check(fired.SequenceEqual([follow.Action]), "Outside chat the same key still runs Follow exactly once.");

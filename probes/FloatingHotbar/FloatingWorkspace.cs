@@ -27,6 +27,7 @@ internal sealed partial class FloatingWorkspace : Form
     private LiveSetup live;
     private readonly StreamWriter log;
     private Backend? backend;
+    private bool sharedKeysSupported;
     private MouseShield? shield;
     private NotifyIcon? tray;
     private ContextMenuStrip? trayMenu;
@@ -164,6 +165,7 @@ internal sealed partial class FloatingWorkspace : Form
         switch (data.GetProperty("type").GetString())
         {
             case "ready":
+                sharedKeysSupported = data.TryGetProperty("sharedKeys", out var stream) && stream.GetBoolean();
                 spellMouseSupported = data.TryGetProperty("spellOverlays", out var feature) && feature.GetBoolean();
                 if (!data.TryGetProperty("alwaysEnabled", out var enabled) || !enabled.GetBoolean() ||
                     !data.TryGetProperty("paused", out var pausedState) || pausedState.GetBoolean())
