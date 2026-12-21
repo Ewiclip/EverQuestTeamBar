@@ -6,7 +6,7 @@ An action dock holds saved character columns and shared button groups. Each colu
 2. Open **Action Docks** and select a saved column or choose **+ New column**. In **Bar settings**, select its character and class. Give the column a name if you like.
 3. Choose **+ Add action**. Search for a saved action or create a new one. **Choose spell or AA** opens **Spells & AAs**, where you can search the installed catalog, the current target, memorized spells or alternate abilities.
 4. Choose **Always visible** to keep a button on the dock even without a target. For target-based spells, select the target type, whose effects count and which triggered effects to track. In **Action settings**, use **Show cooldown when available** to control the reuse timer separately. A green checkmark means the reuse timer has expired. EQ still checks mana, range and other casting requirements.
-5. Memorized spells and AAs start with automatic shortcut detection. Check the active hotbar page in EQ. Use **Record** for a manual shortcut or social. **Clear** makes a button display only. A short click sends once. Hold to repeat, then click again to stop. Set **Repeat every** to a range of 1–600 seconds or use equal values for a fixed delay.
+5. Memorized spells and AAs start with automatic shortcut detection. Check the active hotbar page in EQ. Use **Record** for a manual shortcut or social, or expand **Choose a key**, select the key and modifiers, and click **Use**. **Clear** makes a button display only. A short click sends once. Hold to repeat, then click again to stop. Set **Repeat every** to a range of 1–600 seconds or use equal values for a fixed delay.
 6. Choose **+ New dock**, then **+ Add column**. Give the dock a name and choose its placement. Use **Team strip & side groups** to put shared button groups above, below or beside the columns.
 
 When a watched effect is missing and **Show cooldown when available** is enabled, a known running timer turns the button gray. List and Compact show **On cooldown** with the remaining time. Narrow Compact buttons shorten the label to **CD**. Icon view shows a gray frame and a short countdown. Hover over the icon for the full time. If the effect is still missing after the cooldown, the button turns red again. Active effects keep their duration.
@@ -21,7 +21,7 @@ To show an effect that comes from a social or a key sequence, edit the sequence 
 
 In **Dock preview**, switch **Target type** between **NPC** and **Player** to check the column layout. Always visible actions, shared spells and inline buttons appear in both views. The preview uses placeholders for timers and sends no game input.
 
-Click an action to edit it. Drag it to an insertion line or use Alt with the arrow keys to reorder it. Actions hidden by the filter keep their positions. Moving a shared action can change both layouts. You can also drag actions in pencil mode. Choose **List**, **Compact** or **Icon** for the selected placement below the preview. A button without artwork or a symbol keeps its text. Removing an action from a column preserves the saved action.
+Click an action to edit it. Drag it to an insertion line or use Alt with the arrow keys to reorder it. Actions hidden by the filter keep their positions. Moving a shared action can change both layouts. You can also drag actions in pencil mode. Choose **List**, **Compact** or **Icon** for the selected placement in the right-hand settings panel. A button without artwork or a symbol keeps its text. Removing an action from a column preserves the saved action.
 
 ![A sample spell overlay for the fictional character Alder with action groups docked beside and above its current target](images/overlay-editing.png)
 
@@ -41,7 +41,7 @@ In **Bar appearance**, turn off **Show HP, mana and endurance on nameplates** to
 
 The wider class badge also switches to that character's game window. Click it while the bar is locked to bring a stacked EQ window to the front. This does not require a selected target, spell shortcut, or hotkey-sender connection. The character and game session are checked again before switching. The badge does not switch windows while you are editing the bar; hover over it for feedback if a window cannot be activated.
 
-Select a spell in **Dock preview** and choose its view below the preview. The preview shows a sample green check for each action with cooldown display enabled. On the live dock, the check appears only when the reuse timer has expired.
+Select a spell in **Dock preview** and choose its view in the right-hand settings panel. The preview shows a sample green check for each action with cooldown display enabled. On the live dock, the check appears only when the reuse timer has expired.
 
 - **Spell list** uses the full width of the column.
 - **Compact** fits three spells per row. The alias or spell name appears beside the icon, below any timer or status. Long labels end in an ellipsis. The green ready check stays in the upper-right corner of the icon. To hide the label for just that placement, open **Action settings** and clear **Show spell name or alias** below **Spell alias**. The full name or alias is still available on hover.

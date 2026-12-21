@@ -5,7 +5,7 @@ namespace TeamBar;
 
 public partial class SetupWindow
 {
-    private bool NeedsKeyboardSession => settings.Sharing.Enabled || settings.Sharing.ShowCharacterIcons ||
+    private bool NeedsKeyboardSession => settings.MouseSharing.Enabled || settings.Sharing.Enabled || settings.Sharing.ShowCharacterIcons ||
         settings.KeyboardBindings.Any(b => KeyboardShortcuts.IsSwitch(b.Action) ||
             b.Action == KeyboardShortcuts.Sharing || GroupCommand.FromTrigger(b.Action) != null ||
             b.Action.StartsWith(KeyboardShortcuts.ProfilePrefix(profilePath), StringComparison.Ordinal));

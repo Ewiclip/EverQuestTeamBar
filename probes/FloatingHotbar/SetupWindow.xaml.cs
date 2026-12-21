@@ -155,7 +155,8 @@ public partial class SetupWindow : W.Window
             }
             if (ScreensView.IsVisible) RefreshScreenWindowedWarning();
             if (KeySharingView.IsVisible) ShowSharingCharacters();
-            if (ShortcutPreferencePanel.IsVisible && !IsRecordingKeyboardShortcut) { ShowSwitchRows(); ShowGroupRows(); }
+            if (MouseSharingView.IsVisible) ShowMouseSharingCharacters();
+            if (ShortcutPreferencePanel.IsVisible && !IsRecordingKeyboardShortcut) { ShowSwitchRows(); RefreshGroupRows(); }
             NoClients.Visibility = clients.Count == 0 ? W.Visibility.Visible : W.Visibility.Collapsed;
             Status(scan.Errors.Length > 0 ? string.Join(" ", scan.Errors.Distinct())
                 : scan.Clients.Any(c => c.UserAssigned) ? "Using your assignments. Assign again before clicking after character or persona switches."

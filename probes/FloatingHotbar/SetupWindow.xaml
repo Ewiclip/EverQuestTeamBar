@@ -248,7 +248,22 @@
   <Style x:Key="StepAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Setter Property="MinHeight" Value="30"/><Setter Property="Padding" Value="9,4"/><Setter Property="Margin" Value="0,2,5,2"/>
   </Style>
-  </ResourceDictionary>
+
+    <Style x:Key="SharingCard" TargetType="Border">
+     <Setter Property="Background" Value="{DynamicResource Surface}"/>
+     <Setter Property="BorderBrush" Value="{DynamicResource PanelLine}"/>
+     <Setter Property="BorderThickness" Value="1"/>
+     <Setter Property="CornerRadius" Value="12"/>
+     <Setter Property="Padding" Value="20,16"/>
+    </Style>
+    <Style x:Key="SharingHeading" TargetType="TextBlock">
+     <Setter Property="FontSize" Value="17"/>
+     <Setter Property="FontWeight" Value="SemiBold"/>
+     <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+     <Setter Property="Margin" Value="0,0,0,8"/>
+    </Style>
+
+</ResourceDictionary>
  </Window.Resources>
  <DockPanel Background="{DynamicResource AppBackground}">
   <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource HeaderLine}" BorderThickness="0,0,0,1" Padding="26,16,26,12">
@@ -269,6 +284,7 @@
       <RadioButton.ContextMenu><ContextMenu><MenuItem Header="Action library…" Click="ActionLibrary_Click"/></ContextMenu></RadioButton.ContextMenu>
      </RadioButton>
      <RadioButton x:Name="KeySharingTab" Content="Key Pass-through" GroupName="SettingsSection" Style="{StaticResource Mode}" Checked="SettingsTab_Changed" Margin="0,0,8,0"/>
+     <RadioButton x:Name="MouseSharingTab" Content="Mouse Sharing" GroupName="SettingsSection" Style="{StaticResource Mode}" Checked="SettingsTab_Changed" Margin="0,0,8,0"/>
      <RadioButton x:Name="DataCollectionTab" Content="Data Collection" GroupName="SettingsSection" Style="{StaticResource Mode}" Checked="SettingsTab_Changed" Margin="0,0,8,0" ToolTipService.ShowOnDisabled="True" Visibility="Collapsed"/>
      <RadioButton x:Name="ScreensTab" Content="Screens" GroupName="SettingsSection" Style="{StaticResource Mode}" Checked="SettingsTab_Changed">
       <RadioButton.ContextMenu><ContextMenu>
@@ -431,22 +447,29 @@
     <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
    </Style>
   </Grid.Resources>
+  <ScrollViewer x:Name="MouseSharingView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+   <StackPanel Margin="26,14,26,16">
+    <Border Style="{StaticResource SharingCard}"><StackPanel>
+     <CheckBox x:Name="ShareMouse" Content="Enable mouse sharing" Click="ShareMouse_Click"/>
+     <TextBlock Style="{StaticResource Hint}" Text="Mirror left/right clicks and dragging from the active EQ window to the included characters. Your desktop cursor and focus stay on the source." Margin="0,10,0,12"/>
+     <CheckBox x:Name="ShowMouseCursors" Content="Show a cursor in receiving windows" Click="ShareMouse_Click"/>
+     <TextBlock Text="Ctrl+Alt+F11 stops mouse sharing" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" Margin="0,16,0,0"/>
+    </StackPanel></Border>
+    <Border Style="{StaticResource SharingCard}" Margin="0,14,0,0"><StackPanel>
+     <TextBlock Text="Included characters" Style="{StaticResource SharingHeading}"/>
+     <TextBlock Style="{StaticResource Hint}" Text="Checked characters can send and receive mouse input, across personas. Select at least two." Margin="0,0,0,12"/>
+     <WrapPanel x:Name="MouseSharingCharacters"/>
+     <TextBlock x:Name="MouseSharingEmpty" Style="{StaticResource Hint}" Text="Characters appear here when detected. Enable Screen Detection in Settings to connect them."/>
+    </StackPanel></Border>
+    <Border Style="{StaticResource SharingCard}" Margin="0,14,0,0"><StackPanel>
+     <TextBlock Style="{StaticResource Hint}" Text="Positions scale to each game's client area. Arrange matching UI layouts yourself. Right dragging uses relative mouse movement; matching sensitivity settings gives the closest result."/>
+     <TextBlock Style="{StaticResource Hint}" Text="Moving, resizing, minimizing or switching windows ends the current drag. Release the mouse buttons before starting again. Mouse wheel and middle/side buttons are not shared." Margin="0,10,0,0"/>
+    </StackPanel></Border>
+    <TextBlock x:Name="MouseSharingFeedback" Style="{StaticResource Hint}" Margin="0,4,0,12" AutomationProperties.LiveSetting="Polite"/>
+   </StackPanel>
+  </ScrollViewer>
   <ScrollViewer x:Name="KeySharingView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-   <ScrollViewer.Resources>
-    <Style x:Key="SharingCard" TargetType="Border">
-     <Setter Property="Background" Value="{DynamicResource Surface}"/>
-     <Setter Property="BorderBrush" Value="{DynamicResource PanelLine}"/>
-     <Setter Property="BorderThickness" Value="1"/>
-     <Setter Property="CornerRadius" Value="12"/>
-     <Setter Property="Padding" Value="20,16"/>
-    </Style>
-    <Style x:Key="SharingHeading" TargetType="TextBlock">
-     <Setter Property="FontSize" Value="17"/>
-     <Setter Property="FontWeight" Value="SemiBold"/>
-     <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
-     <Setter Property="Margin" Value="0,0,0,8"/>
-    </Style>
-   </ScrollViewer.Resources>
+
    <StackPanel Margin="26,14,26,16">
     <Border Style="{StaticResource SharingCard}">
      <StackPanel>
@@ -677,7 +700,7 @@
        <CheckBox x:Name="StopSequenceOnTargetChange" Content="Stop when target changes or dies" Style="{StaticResource FloatingToggle}" Margin="0,10,0,0"
                  Checked="StopSequenceOnTargetChange_Changed" Unchecked="StopSequenceOnTargetChange_Changed" AutomationProperties.Name="Stop when target changes or dies"
                  ToolTip="Requires Enable Spell Bar Data. Cancels remaining keypresses for this recipient; a spell already casting continues."/>
-       <TextBlock Text="Uses each recipient's own target. Nonmatching targets are skipped. Stop cancels that recipient's remaining keypresses if its target changes, is lost or dies." Style="{StaticResource Hint}" Margin="0,6,0,0"/>
+       <TextBlock Text="Uses each recipient's own target. Nonmatching targets are skipped. Stop cancels that recipient's remaining keypresses if its target changes, is lost or dies. When off, a repeat waits for the next matching target." Style="{StaticResource Hint}" Margin="0,6,0,0"/>
        </StackPanel>
        </StackPanel></Border>
       </StackPanel>

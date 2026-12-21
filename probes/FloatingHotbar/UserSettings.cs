@@ -14,6 +14,7 @@ internal sealed record UserSettings
     public bool RestoreAfterFollow { get; init; }
     public bool UnpinOverlaysWhenInactive { get; init; }
     public KeySharing Sharing { get; init; } = new();
+    public MouseSharing MouseSharing { get; init; } = new();
     public ShortcutBinding[] KeyboardBindings { get; init; } = [];
     public bool EnableScreenDetection { get; init; }
     public bool EnableSpellBarData { get; init; }
@@ -48,6 +49,7 @@ internal interface IUserSettingsStore
     void SaveRestoreAfterFollow(bool enabled);
     void SaveUnpinOverlaysWhenInactive(bool enabled);
     void SaveSharing(KeySharing sharing);
+    void SaveMouseSharing(MouseSharing sharing);
     ShortcutBinding[] UpdateKeyboardBindings(Func<ShortcutBinding[], ShortcutBinding[]> update);
     void SaveScreenDetection(bool enabled);
     void SaveSpellBarData(bool enabled);
@@ -72,6 +74,7 @@ internal sealed class LocalUserSettingsStore(string path) : IUserSettingsStore
         FloatingThemes.Validate(settings.Floating);
         KeyboardShortcuts.Validate(settings.KeyboardBindings);
         KeySharing.Validate(settings.Sharing);
+        MouseSharing.Validate(settings.MouseSharing);
     }
     public UserSettings Load()
     {
@@ -116,6 +119,7 @@ internal sealed class LocalUserSettingsStore(string path) : IUserSettingsStore
         return result;
     }
     public void SaveSharing(KeySharing sharing) => Update(latest => latest with { Sharing = sharing });
+    public void SaveMouseSharing(MouseSharing sharing) => Update(latest => latest with { MouseSharing = sharing });
     public void SaveScreenDetection(bool enabled) => Update(latest => latest with { EnableScreenDetection = enabled });
     public void SaveSpellBarData(bool enabled) => Update(latest => latest with { EnableSpellBarData = enabled });
     public void SaveDataCollection(bool enabled) => Update(latest => latest with { EnableDataCollection = enabled });
@@ -155,6 +159,7 @@ internal sealed class MemoryUserSettingsStore(UserSettings? initial = null) : IU
 {
     private UserSettings value = initial ?? new();
     public UserSettings Load() => value;
+    public void SaveMouseSharing(MouseSharing sharing) {MouseSharing.Validate(sharing);value=value with {MouseSharing=sharing};}
     public void Save(UserSettings settings) { LocalUserSettingsStore.Validate(settings); value = value with { Theme = settings.Theme }; }
     public void SaveSpellOverlaysLoaded(bool loaded) => value = value with { SpellOverlaysLoaded = loaded };
     public void SaveRestoreAfterFollow(bool enabled) => value = value with { RestoreAfterFollow = enabled };

@@ -154,7 +154,7 @@ internal sealed partial class Backend : IDisposable
         }
     }
 
-    private sealed class NativeHost : IDisposable
+    private sealed partial class NativeHost : IDisposable
     {
         [StructLayout(LayoutKind.Sequential)]
         private struct HostConfig
@@ -206,6 +206,7 @@ internal sealed partial class Backend : IDisposable
                 var start = Marshal.GetDelegateForFunctionPointer<NativeStart>(NativeLibrary.GetExport(module, "TeamControllerStart"));
                 send = Marshal.GetDelegateForFunctionPointer<NativeSend>(NativeLibrary.GetExport(module, "TeamControllerSend"));
                 stop = Marshal.GetDelegateForFunctionPointer<NativeStop>(NativeLibrary.GetExport(module, "TeamControllerStop"));
+                LoadMouseExports();
                 var pinnedPids = GCHandle.Alloc(pids, GCHandleType.Pinned);
                 nint bridgePath = 0;
                 try

@@ -91,14 +91,29 @@ internal sealed partial class SpellOverlayWindow
         AbilityAction Map(AbilityAction source, string[] character, params string[] keys) =>
             new AbilityKeys(new(character, ["[KeyMaps]", .. keys])).Bind(source);
         var auto = Map(gem, []);
-        check(auto.Key == "Alt+5" && Map(gem with { Gem = 12 }, []).Key is null &&
+        check(auto.Key == "Alt+5" && Map(gem with { Gem = 15 }, []).Key is null &&
             Map(gem, ["[KeyMaps]", "KEYMAPPING_CAST5_1=0"], "KEYMAPPING_CAST5_1=30").Key is null &&
             Map(gem, [], "KEYMAPPING_HOT1_2_1=268435462").Key is null &&
             Map(gem, ["[KeyMaps]", "KEYMAPPING_CAST5_1=30"], "KEYMAPPING_CAST5_1=31").Key == "A" &&
             Map(gem, [], "KEYMAPPING_CAST5_1=0","KEYMAPPING_CAST5_2=31").Key == "S",
             "Saved persona, alternate, unbound, inferred and conflicting gem shortcuts resolve safely.");
+        string[] defaults = ["1","2","3","4","5","6","7","8","9","0","-","=","[","]"];
+        for (int i = 0; i < defaults.Length; i++)
+            check(Map(gem with { Gem = i + 1 }, []).Key == "Alt+" + defaults[i],
+                $"Unsaved default for gem {i + 1} resolves, including punctuation keys.");
+        var lastGem = gem with { Gem = 14 };
+        check(Map(lastGem, [], "KEYMAPPING_CAST14_1=268435483").Key == "Alt+]" &&
+            Map(lastGem, [], "KEYMAPPING_CAST14_1=0", "KEYMAPPING_CAST14_2=268435483").Key == "Alt+]" &&
+            Map(lastGem, ["[KeyMaps]", "KEYMAPPING_CAST14_1=30"], "KEYMAPPING_CAST14_1=268435483").Key == "A" &&
+            Map(lastGem, [], "KEYMAPPING_CAST14_1=0").Key is null &&
+            Map(lastGem, [], "KEYMAPPING_HOT1_1_1=268435483").Key is null &&
+            Map(lastGem, [], "KEYMAPPING_CAST14_1=268435483", "KEYMAPPING_HOT1_1_1=268435483").Key is null,
+            "Alt+] supports primary and alternate saves while respecting persona overrides, unbinding and conflicts.");
         string[] slots = ["[HotButtons3]","Page1Button8=E606,@-1,0,0,,"];
         const string binding = "KEYMAPPING_HOT3_8_1=30";
+        check(Map(ability, slots, "KEYMAPPING_HOT3_8_1=268435483").Key is null &&
+            Map(ability, slots, "KEYMAPPING_HOT3_8_1=268435483", "KEYMAPPING_CAST14_1=0").Key == "Alt+]",
+            "AA bindings cannot silently shadow the implicit Alt+] gem shortcut; explicitly clearing it allows reuse.");
         var aa = Map(ability, slots,binding);
         check(aa.Key == "A" && Map(ability, [.. slots,"Page2Button8=E122,@-1,0,0,,"],binding).Key is null &&
             Map(ability, slots,binding,"KEYMAPPING_HOT4_8_1=30").Key is null &&

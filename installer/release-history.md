@@ -1,5 +1,18 @@
 # Team Bar release history
 
+## 0.1.0-beta.40
+
+- Close all EverQuest clients before installing this update.
+- New Mouse Sharing tab mirrors left/right clicks and dragging between selected characters without moving your desktop cursor or changing focus. Optional receiving cursors show the shared position. Ctrl+Alt+F11 stops sharing.
+- Mouse positions scale to each game window. Arrange matching UI layouts yourself; wheel and middle/side buttons are not shared. Mouse sharing is off by default and independent of Key Pass-through.
+- Local input diagnostics now track background mouse delivery and cancellation to help investigate missed input.
+- Action Dock configuration keeps the selected button's size selector with its settings in the right-hand panel.
+- Automatic spell shortcut detection now includes default bindings for gems 11–14, including Alt+], while respecting saved overrides and conflicting keys.
+- Action Docks and their attached controls now stay behind other apps when overlays unpin, including during screen layouts. Existing tray-menu safeguards remain in place.
+- Choose keys by name as an alternative to recording for action sequences, spells, and Follow/Assist overrides, including keys missing from your keyboard.
+- Repeating action sequences with Stop when target changes or dies off wait for the next matching target instead of ending after a kill. Other recipients keep running; invalid connections or persistent reading failures still stop the affected recipient.
+- Thanks to @fadwen for the overlay stacking, key picker, and repeat waiting improvements in PRs #20, #21, and #22.
+
 ## 0.1.0-beta.39
 
 - Key Pass-through shares presses and releases, including overlapping holds. A missed shared key no longer disconnects the sender. Close all EQ clients before installing this update.

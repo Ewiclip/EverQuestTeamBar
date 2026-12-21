@@ -34,6 +34,9 @@ internal sealed record AbilitySnapshot(AbilityAction[] Sources, string? Problem 
 
 internal sealed class AbilityKeys
 {
+    // EQ omits unchanged defaults from its saved key maps, including gems 11–14.
+    private static readonly string[] DefaultGemKeys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "[", "]"];
+    private static readonly int[] DefaultGemCodes = DefaultGemKeys.Select(k => 0x10000000 | InputKeys.Scan(k)).ToArray();
     private readonly (string Name, int Code)[] keys;
     private readonly string? problem;
     private readonly List<(int Bar, int Page, int Slot, int? Activation)> slots = [];
@@ -71,8 +74,9 @@ internal sealed class AbilityKeys
             int code = found[0].Code;
             if (keys.Count(k => k.Code == code) != 1 || GroupHotbutton.Decode(code) is not string chord) continue;
             // A saved hotkey may shadow an implicit gem shortcut.
-            if (code is >= 0x10000002 and <= 0x1000000b && prefix != $"KEYMAPPING_CAST{code - 0x10000001}_" &&
-                !keys.Any(k => k.Name == $"KEYMAPPING_CAST{code - 0x10000001}_1")) continue;
+            int defaultGem = Array.IndexOf(DefaultGemCodes, code) + 1;
+            if (defaultGem > 0 && prefix != $"KEYMAPPING_CAST{defaultGem}_" &&
+                !keys.Any(k => k.Name == $"KEYMAPPING_CAST{defaultGem}_1")) continue;
             return chord;
         }
         return null;
@@ -97,8 +101,8 @@ internal sealed class AbilityKeys
         int gem = action.Gem;
         string prefix = $"KEYMAPPING_CAST{gem}_";
         if (Explicit(prefix) is { } saved) return action with { Key = saved, Binding = $"Gem {gem} · saved" };
-        if (gem is >= 1 and <= 10 && !keys.Any(k => k.Name == prefix + "1" || k.Code == 0x10000001 + gem))
-            return action with { Key = $"Alt+{gem % 10}", Binding = $"Gem {gem} · inferred default" };
+        if (gem >= 1 && gem <= DefaultGemKeys.Length && !keys.Any(k => k.Name == prefix + "1" || k.Code == DefaultGemCodes[gem - 1]))
+            return action with { Key = $"Alt+{DefaultGemKeys[gem - 1]}", Binding = $"Gem {gem} · inferred default" };
         return action with { Binding = $"Gem {gem} · no unique saved shortcut" };
     }
 }

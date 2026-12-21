@@ -22,6 +22,13 @@ internal static class UserSettingsTests
         Check(new LocalUserSettingsStore(path).Load().Sharing is
             { Mode: KeySharingMode.AllExceptBlacklist, Keys: ["Ctrl+G", "1"], Blacklist: ["Shift+F"] },
             "The selected mode and both key lists survive restart.");
+        Check(!store.Load().MouseSharing.Enabled && store.Load().MouseSharing.ShowCursors,"Older profiles default mouse sharing off.");
+        store.SaveMouseSharing(new MouseSharing {Enabled=true,ShowCursors=false,Excluded=["Fellwort"]});
+        store.SaveSharing(store.Load().Sharing with {Enabled=false});
+        store.Save(new() {Theme=AppearanceTheme.Dark});
+        var restoredMouse=new LocalUserSettingsStore(path).Load();
+        Check(restoredMouse.MouseSharing is {Enabled:true,ShowCursors:false} && !restoredMouse.MouseSharing.Includes("fellwort") &&
+            !restoredMouse.Sharing.Enabled,"Mouse settings survive restart and unrelated preference updates independently.");
         const string legacyPreferences = "{\"Version\":1,\"theme\":\"light\",\"AllowGameMemoryReading\":true,\"EnableDataCollection\":true,\"stopLoopsOnEscape\":true,\"StopLoopsOnEscape\":false,\"pauseLoopsOnEscape\":true,\"PauseLoopsOnEscape\":false,\"futurePreference\":{\"keep\":true}}";
         File.WriteAllText(path, legacyPreferences);
         var legacy = store.Load();
@@ -159,6 +166,7 @@ internal static class UserSettingsTests
         public void SaveRestoreAfterFollow(bool enabled) => throw new IOException("Simulated settings write failure.");
         public void SaveUnpinOverlaysWhenInactive(bool enabled) => throw new IOException("Simulated settings write failure.");
         public void SaveSharing(KeySharing sharing) => throw new IOException();
+        public void SaveMouseSharing(MouseSharing sharing) => throw new IOException();
         public ShortcutBinding[] UpdateKeyboardBindings(Func<ShortcutBinding[], ShortcutBinding[]> update) => throw new IOException("Simulated settings write failure.");
         public void SaveScreenDetection(bool enabled) => throw new IOException("Simulated settings write failure.");
         public void SaveSpellBarData(bool enabled) => throw new IOException("Simulated settings write failure.");

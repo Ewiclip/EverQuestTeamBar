@@ -64,17 +64,20 @@ public partial class SetupWindow
         if (settingsOpen) ShowGeneralSettings(false);
         bool spells = SpellOverlaysTab.IsChecked == true;
         bool sharing = KeySharingTab.IsChecked == true;
+        bool mouse = MouseSharingTab.IsChecked == true;
         bool data = DataCollectionTab.IsChecked == true;
         bool screens = ScreensTab.IsChecked == true;
-        ReviewRoot.Visibility = spells || sharing || data || screens ? W.Visibility.Collapsed : W.Visibility.Visible;
+        ReviewRoot.Visibility = spells || sharing || mouse || data || screens ? W.Visibility.Collapsed : W.Visibility.Visible;
+        MouseSharingView.Visibility = mouse ? W.Visibility.Visible : W.Visibility.Collapsed;
         KeySharingView.Visibility = sharing ? W.Visibility.Visible : W.Visibility.Collapsed;
         ScreensView.Visibility = screens ? W.Visibility.Visible : W.Visibility.Collapsed;
         SpellSettingsHost.Visibility = spells ? W.Visibility.Visible : W.Visibility.Collapsed;
         DataSettingsHost.Visibility = data ? W.Visibility.Visible : W.Visibility.Collapsed;
-        if (screens || spells || sharing) FlushAutoSave();
+        if (screens || spells || sharing || mouse) FlushAutoSave();
         if (spells) spellEditor?.SetSettingsTheme(settings.Theme);
         else spellEditor?.FlushAutoSave();
         if (sharing) ShowKeySharingPage();
+        if (mouse) ShowMouseSharingPage();
     }
     internal void CloseForExit() { closingApplication = true; Close(); closingApplication = false; }
 }

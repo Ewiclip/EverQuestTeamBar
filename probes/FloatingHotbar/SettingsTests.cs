@@ -196,6 +196,23 @@ public partial class SetupWindow
             !SharingWarning.Text.Split(" · ")[0].Split(", ").Contains("Shift+Alt+1") && SharingKeys.Children.Count == 1,
             "The blacklist recorder excludes an exact combination and removes its overlap warning.");
         RenderSettings(Path.Combine(directory, "key-mode-blacklist.png"));
+        MouseSharingTab.IsChecked=true;Settle();
+        check(MouseSharingView.IsVisible && !KeySharingView.IsVisible && !GeneralSettingsView.IsVisible && !ReviewRoot.IsVisible,
+            "Mouse Sharing has its own tab without other editor content.");
+        check(ShareMouse.IsChecked==false && ShowMouseCursors.IsChecked==true && MouseSharingCharacters.Children.Count>0,
+            "Mouse sharing defaults off with receiving cursors and detected characters available.");
+        var mouseMember=MouseSharingCharacters.Children.OfType<C.CheckBox>().Single();mouseMember.IsChecked=false;Click(mouseMember);
+        check(!settingsStore.Load().MouseSharing.Includes("fellwort") && !settingsStore.Load().Sharing.Includes("Fellwort"),
+            "Mouse membership saves independently of the existing key pass-through membership.");
+        ShowMouseCursors.IsChecked=false;Click(ShowMouseCursors);
+        check(settingsStore.Load().MouseSharing is {Enabled:false,ShowCursors:false},"Hiding receiving cursors does not enable mouse input.");
+        RenderSettings(Path.Combine(directory,"mouse-sharing.png"));
+        ShowGeneralSettings(true);Settle();
+        check(!MouseSharingView.IsVisible && MouseSharingTab.IsChecked==false,"Settings hides and deselects Mouse Sharing.");
+        MouseSharingTab.IsChecked=true;Settle();
+        check(ShowMouseCursors.IsChecked==false && MouseSharingCharacters.Children.OfType<C.CheckBox>().Single().IsChecked==false,
+            "Mouse options persist after switching tabs.");
+
         Click(AddSharedKey); KeyRecorder.Complete("Alt+Shift+1");
         check(SharingKeys.Children.Count == 1 && SharingWarning.Text.Contains("already"), "Duplicate exclusions are rejected.");
         Click(ShareWhiteList);
@@ -406,6 +423,27 @@ public partial class SetupWindow
             new("Fellwort", 10, 130)) == "Alt+9" && AssistPanel.Detections.Items.OfType<GroupDisplay>()
             .Any(r => r.Character == "Fellwort" && r.Key == "Alt+9" && r.Source == "Manual override"),
             "Recording an Assist persona key leaves the same persona's Follow key intact.");
+        PersonaKeyAccordion AssistRow() => AssistPanel.KeyRows.Children.OfType<PersonaKeyAccordion>().Single(c => c.Character == "Fellwort");
+        KeyChoice Picker(PersonaKeyAccordion row, string label) => SettingsDescendants(row).OfType<KeyChoice>()
+            .Single(p => W.Automation.AutomationProperties.GetName(p.Expand) == "Choose a key for Fellwort · " + label);
+        string? AssistKey(int id) => GroupCommand.Assist.Key(settingsStore.Load().KeyboardBindings, new("Fellwort", id, 130));
+        Picker(AssistRow(), "Any class").TestChoose("Home"); Settle();
+        Picker(AssistRow(), "Cleric").TestChoose("Insert", alt: true); Settle();
+        check(AssistKey(8) == "Home" && AssistKey(2) == "Alt+Insert" && AssistKey(10) == "Alt+9" && Key(8) == "Ctrl+Shift+T" && Key(2) == "Alt+2",
+            "Choosing Assist keys by name saves them for Any class and the persona and leaves Follow keys intact.");
+        var choosing = Picker(Row(), "Any class"); choosing.IsOpen = true;
+        check(choosing.Selection == "Ctrl+Shift+T", "Choose a key opens on the saved Follow key.");
+        choosing.Key.SelectedItem = "PageUp"; RefreshGroupRows(); Settle();
+        check(choosing.IsOpen && choosing.Selection == "Ctrl+Shift+PageUp" && SettingsDescendants(Row()).Contains(choosing),
+            "A background refresh keeps an open picker and its unsaved choice.");
+        choosing.IsOpen = false; Settle();
+        check(!SettingsDescendants(FollowPanel.KeyRows).Contains(choosing) && Key(8) == "Ctrl+Shift+T",
+            "Closing the picker without Use applies the deferred refresh and saves nothing.");
+        choosing = Picker(Row(), "Any class"); choosing.IsOpen = true;
+        check(choosing.Selection == "Ctrl+Shift+T", "Reopening shows the saved key, not an abandoned choice.");
+        choosing.IsOpen = false;
+        SaveKeyboardShortcut(new(GroupCommand.Assist.KeyId("Fellwort", null), "Fellwort"), "");
+        SaveKeyboardShortcut(new(GroupCommand.Assist.KeyId("Fellwort", "Cleric"), "Fellwort"), "");
         SaveKeyboardShortcut(new(GroupCommand.Assist.KeyId("Fellwort", "Shaman"), "Fellwort"), "");
         AssistPanel.Overrides.IsExpanded = false;
         var scroll = (C.ScrollViewer)ShortcutPreferencePanel.Child;

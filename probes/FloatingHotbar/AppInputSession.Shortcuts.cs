@@ -6,6 +6,8 @@ internal sealed partial class AppInputSession
     internal bool OwnsShortcutWindow(nint window, uint pid) => !IsClosed && workspace.OwnsShortcutWindow(window, pid);
     internal bool UsesWorkspace(FloatingWorkspace value) => !IsClosed && ReferenceEquals(workspace, value);
     internal DetectedClient[] ShortcutClients => IsClosed ? [] : workspace.ShortcutClients;
+    internal Backend? MouseBackend => IsClosed ? null : workspace.MouseBackend;
+    internal bool MouseReady => Ready && workspace.MouseReady;
     internal Task<bool> SendGroupStep(GroupCommand command, RoutedTap[] taps, Func<bool> valid) =>
         Ready ? workspace.SendGroupStep(command, taps, valid) : Task.FromResult(false);
     internal bool SendSharedCommand(string command) => !IsClosed && workspace.SendSharedCommand(command);
@@ -18,6 +20,8 @@ internal sealed partial class AppInputSession
 internal sealed partial class FloatingWorkspace
 {
     internal DetectedClient[] ShortcutClients => current;
+    internal Backend? MouseBackend => backend;
+    internal bool MouseReady => Ready && !identityBlocked && !identityUnavailable && !cancelInFlight;
 
     internal bool SendSharedCommand(string command)
     {
