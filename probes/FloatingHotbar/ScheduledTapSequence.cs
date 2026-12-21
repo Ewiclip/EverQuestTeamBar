@@ -122,7 +122,7 @@ internal sealed class ScheduledTapSequence
             foreach (var recipient in survivors) { recipient.Next = 0; recipient.ReadyAt = ready; }
         }
     }
-    private static int ChooseDelay(RepeatInterval interval) => Random.Shared.Next(interval.MinimumMilliseconds, interval.MaximumMilliseconds + 1);
+    internal static int ChooseDelay(RepeatInterval interval) => Random.Shared.Next(interval.MinimumMilliseconds, interval.MaximumMilliseconds + 1);
     internal void Stop(int processId, long now = 0)
     {
         foreach (var recipient in recipients.Where(r => r.Steps[0].ProcessId == processId)) recipient.Stopped = true;

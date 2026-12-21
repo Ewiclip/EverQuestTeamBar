@@ -56,6 +56,7 @@ public partial class SetupWindow
     }
     private void ShowGeneralSettings(bool show)
     {
+        if (show) CloseConnectionPanel();
         FlushFloatingBehavior();
         if (show)
         {
@@ -138,6 +139,7 @@ public partial class SetupWindow
             : detect ? "Live windows detected. Enter the world to see your characters here, or choose Assign characters."
             : "Live windows detected. Choose Assign characters to match a window to a name and class.";
         if ((!spells && SpellOverlaysTab.IsChecked == true) || (!collect && DataCollectionTab.IsChecked == true)) ShowHotKeys();
+        RefreshConnectionStatus();
     }
 
     internal async Task RefreshMemoryPreference(MemoryFeature feature)

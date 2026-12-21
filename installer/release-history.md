@@ -1,5 +1,20 @@
 # Team Bar release history
 
+## 0.1.0-beta.41
+
+- Start an empty Action Dock with Add character column or Add shared controls. See the whole Action Dock in a fitted or actual-size preview and select a nameplate, action or shared control to edit it. Save confirmations fade, while failures stay visible.
+- Move a saved column or duplicate it with linked actions. Choose which personas see each column and whether to inherit the dock’s nameplate settings. Offline and hidden columns remain editable.
+- Use the mouse or keyboard to reorder actions and columns, resize columns and remove placements. Undo restores a removed column or the previous action order after a move or removal.
+- Edit spells, AAs, sequences, Follow and Assist beside the preview. Action Buttons and the live pencil share the relevant controls. See detected shortcuts and their sources, set repeat timing and target checks, and find saved-button shortcuts under Advanced.
+- Search spells, AAs and saved actions together. Add a linked action or make an independent copy. See where edits apply and choose Make independent here to separate one placement. Removing it from a dock keeps the saved action.
+- Preview NPC, Player and Always visible actions. Use Sample to see no target, offline, hidden persona, cooldown and unavailable input states without changing settings or sending game input.
+- Expand Reading and Sending in the header to check each character separately. Select an action or check its dock tooltip to see what’s blocking it and what to do next. A green check only confirms the cooldown has expired.
+- Sender connection messages separate temporary delays from Windows access and input component failures. Temporary sender startup failures retry with a bounded delay.
+- Use Settings → Diagnostics to compare a manual Inventory keypress with a single background send to one character. Check the detected key, confirm what happened in EQ and copy the results without character names or file paths.
+- Keyboard shortcuts take priority over repeats. Assist and Follow finish their group targeting and command before repeating keys resume.
+- Repeated Assist keeps the original leader when you switch between connected EQ windows. Choose who joins the repeat. It skips characters already on target and can run alongside one other repeat. Manual Assist still includes the whole eligible group.
+- Toggle Keys and Mouse Sharing separately or together while a connected EQ window zones. Sharing waits for the sender to reconnect. Mouse Sharing uses your configured shortcut and on-screen switch, with no fixed Ctrl+Alt+F11 shortcut.
+
 ## 0.1.0-beta.40.1
 
 - Keys and Mouse Sharing now share a Pass-throughs tab with separate subtabs.

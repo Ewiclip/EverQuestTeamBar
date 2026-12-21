@@ -39,6 +39,7 @@ internal sealed partial class Backend : IDisposable
         if (string.Equals(name, "TeamController.exe", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(name, "TeamControllerHost.dll", StringComparison.OrdinalIgnoreCase))
         {
+            TeamBar.InputConnectionProblems.VerifyProcessAccess(setup);
             string directory = Path.GetDirectoryName(controller)!;
             controllerLibrary = string.Equals(name, "TeamControllerHost.dll", StringComparison.OrdinalIgnoreCase)
                 ? controller : Path.Combine(directory, "TeamControllerHost.dll");

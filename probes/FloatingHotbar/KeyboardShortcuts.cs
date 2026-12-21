@@ -18,7 +18,9 @@ internal sealed record GroupCommand(string Name, string Trigger, string KeyPrefi
 
     internal string ButtonLabel => Name + " me";
     internal string ButtonIcon => this == Follow ? "follow" : "target";
-    internal string ButtonHint => $"{Title} · Click once from the active EQ window. Uses Settings → Keyboard Shortcuts.";
+    internal string ButtonHint => this == Assist
+        ? "Click to assist the active character · Hold to keep assisting that character across EQ windows."
+        : $"{Title} · Click once from the active EQ window. Uses Settings → Keyboard Shortcuts.";
     internal string Slash => "/" + Name.ToLowerInvariant();
     internal string Title => "All " + Name.ToLowerInvariant() + " sender";
     internal bool OwnsKey(string action) => action.StartsWith(KeyPrefix, StringComparison.Ordinal);
@@ -69,7 +71,7 @@ internal static class KeyboardShortcuts
         string prefix = ProfilePrefix(profile);
         var choices = new List<ShortcutChoice>(PageChoices);
         foreach (var (id, name) in team.Buttons.Select(b => (RepeatActionKeys.Team(b.Id), string.IsNullOrWhiteSpace(b.Label) ? b.Id : b.Label))
-            .Concat(buttons.Where(b => b.Value.GroupAction is null).Select(b => (RepeatActionKeys.Saved(b.Value.Id), b.Value.ManagementName))))
+            .Concat(buttons.Where(b => b.Value.CanRepeat).Select(b => (RepeatActionKeys.Saved(b.Value.Id), b.Value.ManagementName))))
         {
             choices.Add(new(prefix + "run:" + id, "Run " + name, true));
             choices.Add(new(prefix + "repeat:" + id, "Toggle repeat for " + name, true));
@@ -83,8 +85,6 @@ internal static class KeyboardShortcuts
         var next = existing.Where(b => b.Action != choice.Action).ToList();
         if (choice.Chord.Length == 0) return next.ToArray();
         var chord = SpellOverlayKey.Parse(choice.Chord);
-        if (IsSharingToggle(choice.Action) && chord == SpellOverlayKey.Parse("Ctrl+Alt+F11"))
-            throw new InvalidDataException("Ctrl+Alt+F11 is reserved for stopping mouse sharing. Choose a different toggle key.");
         string canonical = SpellOverlayKey.Format(chord.Key, chord.Modifiers);
         string Label(string id) => choices.FirstOrDefault(c => c.Id == id)?.Label ?? "a saved shortcut";
         // Global controls must not shadow a shortcut in any profile.

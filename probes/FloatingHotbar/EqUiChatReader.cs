@@ -2,7 +2,7 @@ using System.Text;
 
 namespace TeamBar;
 
-internal enum ShortcutFocus { Blocked, Game, Chat }
+internal enum ShortcutFocus { Blocked, Game, Chat, Loading }
 
 // Read-only evidence for the reviewed Live image. A future image is rejected
 // until its chat focus, edit storage and rectangle code have been revalidated.
@@ -18,10 +18,13 @@ internal sealed class EqUiChatReader : IDisposable
     internal sealed record Snapshot(DetectedClient Client, ulong Focus, bool OtherTextInputFocused,
         bool HasDraft, EqUiLayoutCommand.ChatInput Input);
 
-    internal EqUiChatReader(DetectedClient client)
+    internal EqUiChatReader(DetectedClient client) : this(client, toggleOnly: false) { }
+
+    private EqUiChatReader(DetectedClient client, bool toggleOnly)
     {
         expected = client;
-        session = new(client.ProcessId, client.StartedUtcTicks, MemoryFeature.ScreenDetection);
+        session = toggleOnly ? IdentityResolver.Session.ForWindowFocus(client.ProcessId, client.StartedUtcTicks)
+            : new(client.ProcessId, client.StartedUtcTicks, MemoryFeature.ScreenDetection);
         try
         {
             if (session.Resolved.Hash != SupportedHash)
@@ -80,11 +83,19 @@ internal sealed class EqUiChatReader : IDisposable
         && BitConverter.ToInt32(fields, 0x44) == clientX && BitConverter.ToInt32(fields, 0x48) == clientY;
 
     // Check only the focused control. Keyboard shortcuts never need to read a chat draft.
-    internal static ShortcutFocus ReadShortcutFocus(DetectedClient client)
+    internal static ShortcutFocus ReadShortcutFocus(DetectedClient client, bool toggleOnly = false)
     {
-        using var reader = new EqUiChatReader(client);
+        using var reader = new EqUiChatReader(client, toggleOnly);
         var memory = reader.session.Memory;
-        ulong windows = Pointer(memory.U64(memory.Base + WindowManagerRoot));
+        ulong root = memory.U64(memory.Base + WindowManagerRoot);
+        if (toggleOnly && root == 0)
+        {
+            // No text control can be active when the window manager is absent.
+            // Require a stable loading state, never a generic focus-read failure.
+            reader.session.Verify();
+            return memory.U64(memory.Base + WindowManagerRoot) == 0 ? ShortcutFocus.Loading : ShortcutFocus.Blocked;
+        }
+        ulong windows = Pointer(root);
         ulong focus = memory.U64(windows + 0x98);
         var result = ShortcutFocus.Game;
         if (focus != 0 && memory.U64(Pointer(focus)) == memory.Base + EditVtable)

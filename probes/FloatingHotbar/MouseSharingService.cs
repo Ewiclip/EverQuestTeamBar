@@ -46,7 +46,7 @@ internal sealed class MouseSharingService : F.Form
     {
         if(!settings.Enabled)return;
         var session=AppInputSession.Current;
-        if(session is not {MouseReady:true} || EqUiInputPause.Active || !GameDataAccess.IsEnabled(MemoryFeature.ScreenDetection))
+        if(session is not {SharingReady:true} || EqUiInputPause.Active || !GameDataAccess.IsEnabled(MemoryFeature.ScreenDetection))
         {Reset();Report("Waiting for the character sender connection.");return;}
         var selected=session.ShortcutClients.Where(c=>settings.Includes(c.Character.Name))
             .GroupBy(c=>c.Character.Name,StringComparer.OrdinalIgnoreCase).Where(g=>g.Count()==1)
@@ -61,7 +61,7 @@ internal sealed class MouseSharingService : F.Form
         }
         int active=backend!.TickMouse();
         if(active<0) {Reset();Report("Mouse sharing paused while the sender reconnects.");return;}
-        Report(active==1 ? "Mouse sharing is active · Ctrl+Alt+F11 to stop." : "Mouse sharing is on · waiting for an included EQ window.");
+        Report(active==1 ? "Mouse sharing is active." : "Mouse sharing is on · waiting for an included EQ window.");
         foreach(var client in roster)
         {
             if(!settings.ShowCursors || !backend.ReadMouse(client.ProcessId,out var s) || s.Active==0 || s.Width<2 || s.Height<2 || s.Epoch<=0)
@@ -76,8 +76,6 @@ internal sealed class MouseSharingService : F.Form
     }
     protected override void WndProc(ref F.Message message)
     {
-        if(message.Msg==0x312 && message.WParam==InputRegistration.StopId)
-            StopWithMessage("Mouse sharing stopped with Ctrl+Alt+F11.");
         if(message.Msg==0xFF && settings.Enabled)
         {
             uint size=48;

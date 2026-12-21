@@ -133,10 +133,39 @@ internal sealed partial class SpellOverlayWindow
             && new AbilitySnapshot([auto,auto with { Gem = 6 }]).Find(new(102,"Effect"),catalog) is null &&
             new AbilitySnapshot([auto with { Id = 101 }]).Find(new(102,"Effect"),catalog)?.Id == 101,
             "Cast source follows ranks and guaranteed effects, excluding chance effects and ambiguous sources.");
+        var watch = new SpellWatch(102,"Effect", Alias: "Custom label") { AutoKey = true };
+        var gemHint = snapshot.EditorHint(watch, catalog);
+        check(gemHint.Contains("Automatic · Spell gem 5 · Alt + 5") && gemHint.Contains("inferred default")
+            && gemHint.Contains("Triggered by " + auto.Name) && watch.ClickKey is null,
+            "Automatic feedback identifies the spell gem and source of a tracked secondary effect without storing the inferred key.");
+        var rankHint = new AbilitySnapshot([auto with { Id = 101, Name = "Effect" }]).EditorHint(watch, catalog);
+        check(rankHint.Contains("Memorized rank · Effect") && !rankHint.Contains("Triggered by"),
+            "The editor distinguishes other memorized ranks from secondary effects.");
+        var manualHint = snapshot.EditorHint(watch with { AutoKey = false, ClickKey = "Ctrl+K" }, catalog);
+        var displayHint = snapshot.EditorHint(watch with { AutoKey = false }, catalog);
+        check(manualHint.StartsWith("Manual · Ctrl + K") && !manualHint.Contains("Alt + 5")
+            && displayHint.StartsWith("Display only") && !displayHint.Contains("Alt + 5"),
+            "A matching gem cannot override a manual or display-only selection in the editor.");
+        var ambiguousHint = new AbilitySnapshot([auto,auto with { Gem = 6 }]).EditorHint(watch, catalog);
+        var noCast = snapshot.EditorHint(watch with { SpellId = 103 }, catalog);
+        var unavailable = new AbilitySnapshot([], "Ability data unavailable.").EditorHint(watch, catalog);
+        check(ambiguousHint.Contains("Multiple spell gems") && noCast.Contains("No matching memorized spell")
+            && unavailable.Contains("Ability data unavailable") && new[] { ambiguousHint, noCast, unavailable }
+                .All(s => s.Contains("Record") && s.Contains("Choose a key") && !s.Contains("Alt + 5")),
+            "Ambiguous, unmatched and unavailable automatic sources explain the problem and offer both manual paths.");
+        var aaWatch = new SpellWatch(486, "Sample AA", SpellTargetKind.AlternateAbility) { AutoKey = true };
+        var partialRead = new AbilitySnapshot([auto], "AA list unavailable.");
+        check(partialRead.EditorHint(aaWatch, catalog).Contains("AA list unavailable")
+            && partialRead.EditorHint(watch with { SpellId = 103 }, catalog) == noCast,
+            "A failed AA read does not hide the reason an unrelated spell could not be detected.");
+        var aaUnavailable = new AbilitySnapshot([Map(ability, slots, binding, "KEYMAPPING_HOT4_8_1=30")]).EditorHint(aaWatch, catalog);
+        check(snapshot.EditorHint(aaWatch, catalog).Contains("Hotbar 3 · page 1 · button 8 · A")
+            && aaUnavailable.Contains("No unique saved AA shortcut") && aaUnavailable.Contains("Choose a key"),
+            "The editor shows AA location and shortcut when available, and a reason for unbound or conflicting keys.");
 
         var (definition,capture) = SpellOverlayTests.Fixture();
         capture = capture with { Target = null, Buffs = null };
-        var rule = new SpellWatch(486,"Sample AA",SpellTargetKind.AlternateAbility) { AutoKey = true };
+        var rule = aaWatch;
         definition = definition with { Spells = [rule,new(100,"Spell",SpellTargetKind.Cooldown),new(102,"Effect")] };
         var state = SpellOverlayRules.Evaluate(definition,capture);
         check(state.Rows.Length == 2 && state.Rows.All(r => r.Rule.TimerOnly) && definition.HasClickMappings,

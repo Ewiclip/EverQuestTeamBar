@@ -33,7 +33,11 @@ internal static class SpellOverlayClickRules
             switch (CheckSend(rule, action, request))
             {
                 case SpellSendCheck.Changed:
-                    throw new InvalidDataException("Ability or shortcut changed. Wait for the overlay to refresh.");
+                    throw new InvalidDataException(action is null
+                        ? "Click cancelled · automatic ability could not be verified. Check sender diagnostics."
+                        : action.Key is null ? "Click cancelled · no unambiguous shortcut was found for this ability. Check its EQ key binding."
+                        : action.Key != request.Key ? "Click cancelled · the detected shortcut changed. Wait for the dock to refresh."
+                        : "Click cancelled · the detected ability or hotbutton location changed. Wait for the dock to refresh.");
                 case SpellSendCheck.Cooling:
                     throw new InvalidDataException("Ability is on cooldown.");
             }

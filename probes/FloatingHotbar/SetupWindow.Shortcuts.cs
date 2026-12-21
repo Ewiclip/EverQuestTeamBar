@@ -172,16 +172,23 @@ public partial class SetupWindow
 
     private void AddKeyRow(C.StackPanel panel, ShortcutChoice choice)
     {
-        var binding = settings.KeyboardBindings.SingleOrDefault(b => b.Action == choice.Id);
+        AddShortcutRow(panel, choice, settings.KeyboardBindings, button => RecordShortcut(choice, button),
+            () => SaveKeyboardShortcut(choice, ""));
+    }
+
+    internal static void AddShortcutRow(C.StackPanel panel, ShortcutChoice choice, ShortcutBinding[] bindings,
+        Action<C.Button> record, Action clearShortcut)
+    {
+        var binding = bindings.SingleOrDefault(b => b.Action == choice.Id);
         var row = new C.DockPanel { Margin = new(0, 0, 0, 6) };
         var clear = new C.Button { Content = "Clear", IsEnabled = binding is not null, Margin = new(8, 0, 0, 0),
             MinHeight = 32, Padding = new(15, 5, 15, 5) };
         C.DockPanel.SetDock(clear, C.Dock.Right);
-        clear.Click += (_, _) => SaveKeyboardShortcut(choice, "");
+        clear.Click += (_, _) => clearShortcut();
         row.Children.Add(clear);
         var key = new C.Button { Content = binding?.Chord ?? "Record", MinWidth = 125, MinHeight = 32, Padding = new(15, 5, 15, 5) };
         C.DockPanel.SetDock(key, C.Dock.Right);
-        key.Click += (_, _) => RecordShortcut(choice, key);
+        key.Click += (_, _) => record(key);
         W.Automation.AutomationProperties.SetName(key, "Record " + choice.Label);
         W.Automation.AutomationProperties.SetName(clear, "Clear " + choice.Label);
         row.Children.Add(key);
@@ -196,6 +203,13 @@ public partial class SetupWindow
         description.Children.Add(label);
         row.Children.Add(description);
         panel.Children.Add(row);
+    }
+
+    internal void ReloadActionShortcuts()
+    {
+        settings = settingsStore.Load();
+        ShowButtonShortcuts();
+        ApplyShortcuts();
     }
 
     private void RecordShortcut(ShortcutChoice choice, C.Button button, Action? restore = null)

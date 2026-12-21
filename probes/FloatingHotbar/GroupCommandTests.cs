@@ -91,11 +91,17 @@ internal static class GroupCommandTests
         }
         var preset = new StandaloneButton(1, "group", "Follow me", [], [], [], []) { GroupAction = GroupCommand.Follow.Trigger };
         StandaloneButtons.Validate(preset);
+        var auto = preset with { GroupAction = GroupCommand.Assist.Trigger };
+        DetectedClient[] members = [leader, first, second];
+        check(TeamBarApplication.AssistRecipients(members, leader, auto).SequenceEqual(members) &&
+            TeamBarApplication.AssistRecipients(members, leader, auto with { RepeatAssistCharacters = [first.Character.Name.ToUpperInvariant()] }).SequenceEqual([leader, first]) &&
+            TeamBarApplication.AssistRecipients(members, leader, auto with { RepeatAssistCharacters = [] }).SequenceEqual([leader]),
+            "Assist repeats default to all, keep the leader for target observation and exclude unchecked characters.");
         var savedPreset = new SavedButton("", preset, [1,2]);
         check(SpellDockRules.Describe("group", [savedPreset], [leader,first]).SingleClick &&
             !FloatingPainter.ActionHint(StandaloneButtons.Display(preset,[leader,first])).Contains("repeat") &&
             StandaloneButtons.Resolve(preset,[leader,first]).All(t=>t.GroupAction == GroupCommand.Follow.Trigger && t.Scan==0),
-            "Group presets describe the roster without fabricating a physical key or advertising a repeat.");
+            "Follow describes the roster without fabricating a physical key or advertising a repeat.");
         var step = new RoutedTap(2,"elm","Elm","Target Oak",0) { TargetMember = "Oak" };
         var select = MemberTarget.Evaluate(step,left,null,0,slot=>SlotKey(first,slot));
         check(select.Select?.Key=="F3" && MemberTarget.Evaluate(step,right,null,0,slot=>SlotKey(second,slot)).Select?.Key=="F2",
@@ -191,6 +197,89 @@ internal static class GroupCommandTests
             c => c == leader ? source : c == first ? left with { Members = [] } : right with { Zone = zone with { Id = 6 } },
             SlotKey, Send, () => true, default);
         check(sent.Count == 0, "Assist skips characters outside the group or zone without changing their targets.");
+
+        var wolf = new ObservedTarget(90, "Wolf", 120, 1, "NPC");
+        var hunting = source with { Target = wolf };
+        var aligned = right with { Target = wolf with { Level = 121, IsPlayerPet = false } };
+        var selected = auto with { RepeatAssistCharacters = [first.Character.Name] };
+        var receivers = TeamBarApplication.AssistRecipients(members, leader, selected);
+        long focused = first.Window;
+        bool ActiveRepeat() => TeamBarApplication.GroupFocusAllowed(focused, leader, members, true);
+        check(ActiveRepeat() && !TeamBarApplication.GroupFocusAllowed(focused, leader, members, false) &&
+            !TeamBarApplication.GroupFocusAllowed(0, leader, members, true) &&
+            !TeamBarApplication.GroupFocusAllowed(focused, leader, [leader, first with { UserAssigned = true }], true) &&
+            !TeamBarApplication.GroupFocusAllowed(focused, leader, [leader, first with { ClientChannel = "Beta" }], true),
+            "Only a repeat accepts focus on another verified Live client. Manual Assist and Follow remain tied to the foreground.");
+        await GroupCommandRunner.Run(assist, leader, receivers, assistKeys,
+            c => c == leader ? hunting : sent.Count == 0 ? left : left with { Target = target },
+            SlotKey, (taps, observed) =>
+            {
+                focused = second.Window;
+                return Send(taps, observed);
+            }, ActiveRepeat, default, repeatAssist: true);
+        check(sent.Count == 2 && sent[0] is [{ ProcessId: 2, Key: "F3" }] && sent[1] is [{ ProcessId: 2, Key: "Alt+5" }],
+            "Switching to an excluded healer between selection and Assist keeps the original leader and recipient.");
+        sent.Clear();
+        int settling = 0;
+        result = await GroupCommandRunner.Run(assist, leader, [leader, first], assistKeys,
+            c => c == leader ? hunting : left with { Target = sent.Count > 0 && ++settling == 2 ? wolf : target },
+            SlotKey, Send, () => true, default, repeatAssist: true, waitForAssist: true);
+        check(sent.Count == 1 && settling == 2 && !result.Contains("unconfirmed"),
+            "During another repeat, Assist waits for the temporary leader selection to clear without replaying its command.");
+        sent.Clear();
+        result = await GroupCommandRunner.Run(assist, leader, [leader, first, second], assistKeys,
+            c => c == leader ? hunting : c == second ? aligned : left with
+            { Target = sent.Count == 0 ? wolf with { SpawnId = 91 } : target },
+            SlotKey, Send, () => true, default, repeatAssist: true);
+        check(sent.Count == 2 && sent[0] is [{ ProcessId: 2, Key: "F3" }] && sent[1] is [{ ProcessId: 2, Key: "Alt+5" }] &&
+            result.Contains("1 already on target"),
+            "Repeat Assist skips a matching spawn and changes targets for a different NPC with the same name.");
+        sent.Clear();
+        result = await GroupCommandRunner.Run(assist, leader, [leader, first, second], [],
+            c => c == leader ? hunting : c == first ? left with { Target = wolf } : aligned,
+            (_, _) => throw new Exception("Already aligned"), Send, () => true, default, repeatAssist: true);
+        check(sent.Count == 0 && result.Contains("2 already on target"),
+            "Aligned recipients need neither an EQ binding lookup nor a target key on the next cycle.");
+        await GroupCommandRunner.Run(assist, leader, [leader, first], assistKeys,
+            c => c == leader ? hunting : left with { Target = sent.Count == 0 ? wolf : target },
+            SlotKey, Send, () => true, default);
+        check(sent.Count == 2 && sent[0][0].Key == "F3" && sent[1][0].Key == "Alt+5",
+            "A manual Assist still runs on an already aligned recipient.");
+        sent.Clear();
+        foreach (var missing in new ObservedTarget?[] { null, wolf with { RawType = 2 }, wolf with { RawType = 7 },
+                     wolf with { SpawnId = 0 }, wolf with { Name = "" } })
+        {
+            result = await GroupCommandRunner.Run(assist, leader, [leader, first], assistKeys,
+                c => c == leader ? source with { Target = missing } : throw new Exception("No live target"),
+                SlotKey, Send, () => true, default, repeatAssist: true);
+            check(sent.Count == 0 && result.Contains("Waiting for the leader"),
+                "Repeat Assist waits for a verified player or NPC before targeting anyone.");
+        }
+        foreach (var changed in new ObservedTarget?[] { null, wolf with { RawType = 2 }, wolf with { SpawnId = 91 }, wolf with { Name = "Bear" } })
+        {
+            sent.Clear();
+            result = await GroupCommandRunner.Run(assist, leader, [leader, first], assistKeys,
+                c => c == leader ? source with { Target = sent.Count == 0 ? wolf : changed }
+                    : left with { Target = sent.Count == 0 ? null : target },
+                SlotKey, Send, () => true, default, repeatAssist: true);
+            check(sent.Count == 1 && sent[0][0].Key == "F3" && result.Contains("target changed"),
+                "A lost, dead or changed leader target cancels the second step of repeated Assist.");
+        }
+        sent.Clear();
+        result = await GroupCommandRunner.Run(assist, leader, [leader, first], assistKeys,
+            c => c == leader ? hunting : left with { Target = sent.Count == 0 ? null : wolf },
+            SlotKey, Send, () => true, default, repeatAssist: true);
+        check(sent.Count == 1 && sent[0][0].Key == "F3" && result.Contains("1 already on target"),
+            "A recipient catching up during selection needs no Assist command.");
+        sent.Clear();
+        await GroupCommandRunner.Run(assist, leader, [leader, first, second], assistKeys,
+            c => c == leader ? source with { Target = target with { SpawnId = ash.SpawnId, Name = ash.Name } }
+                : c == first ? left with { Target = target }
+                : right with { Target = new(ash.SpawnId, ash.Name, 130, 2, "Corpse") },
+            SlotKey, Send, () => true, default, repeatAssist: true);
+        check(sent.Count == 1 && sent[0] is [{ ProcessId: 2, Key: "Alt+5" }],
+            "Repeat Assist can follow a player target directly from the leader, skipping a conflicting corpse reading.");
+        sent.Clear();
 
         string folder = Directory.CreateTempSubdirectory("group-commands-").FullName;
         try

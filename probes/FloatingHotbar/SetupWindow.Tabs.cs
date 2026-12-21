@@ -43,6 +43,7 @@ public partial class SetupWindow
     private void SettingsTab_Changed(object sender, W.RoutedEventArgs e)
     {
         if (!initialized) return;
+        CloseConnectionPanel();
         if (DataCollectionTab.IsChecked == true && !FeatureEnabled(MemoryFeature.DataCollection) ||
             SpellOverlaysTab.IsChecked == true && !FeatureEnabled(MemoryFeature.SpellBarData))
         { OpenMemorySettings(); return; }
@@ -78,6 +79,7 @@ public partial class SetupWindow
         if (screens || spells || sharing || mouse) FlushAutoSave();
         if (spells) spellEditor?.SetSettingsTheme(settings.Theme);
         else spellEditor?.FlushAutoSave();
+        if (ReviewRoot.Visibility == W.Visibility.Visible) ShowButtonReferences();
         if (sharing) ShowKeySharingPage();
         if (mouse) ShowMouseSharingPage();
         if (passThroughs) ShowPassThroughLink();

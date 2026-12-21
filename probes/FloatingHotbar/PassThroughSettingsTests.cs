@@ -45,11 +45,10 @@ internal static class PassThroughSettingsTests
                 check(!store.Load().LinkPassThroughs && store.Load().Sharing.Keys.SequenceEqual(["1"]) &&
                     !store.Load().Sharing.Includes("Oak") && !store.Load().MouseSharing.Includes("Elm") && !store.Load().MouseSharing.ShowCursors,
                     "Unlinking preserves filters, character selections and receiving cursor preferences.");
+                var custom=KeyboardShortcuts.Change(store.Load().KeyboardBindings,"fixture",new(KeyboardShortcuts.MouseSharing,"Ctrl+Alt+F11"),choices);
+                check(custom.Any(b=>b.Action==KeyboardShortcuts.MouseSharing && b.Chord=="Ctrl+Alt+F11"),
+                    "The former fixed stop chord is available as an explicitly configured toggle.");
                 bool rejected=false;
-                try {KeyboardShortcuts.Change(store.Load().KeyboardBindings,"fixture",new(KeyboardShortcuts.MouseSharing,"Ctrl+Alt+F11"),choices);}
-                catch(InvalidDataException){rejected=true;}
-                check(rejected,"The dedicated mouse emergency stop cannot be recorded as a toggle.");
-                rejected=false;
                 try {KeyboardShortcuts.Change(store.Load().KeyboardBindings,"fixture",new(KeyboardShortcuts.Overlays,"Ctrl+F8"),choices);}
                 catch(InvalidDataException){rejected=true;}
                 check(rejected,"Shared toggle support does not allow unrelated shortcut conflicts.");

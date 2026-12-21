@@ -24,6 +24,7 @@ internal static class ActionSequenceRuntimeTests
         Check(plan.TakeReady(5010).Single().ProcessId == 2, "Stopping one recipient preserves another recipient's sequence.");
         plan.Clear(); Check(plan.Count == 0 && plan.TakeReady(long.MaxValue).Length == 0, "Cancellation discards every future action permanently.");
 
+        TeamBar.InputConnectionProblemsTests.Run(Check);
         var now = DateTimeOffset.UtcNow;
         var client = new DetectedClient(1, 100, 1, 0, new("Fixture", 10, 130));
         var npc = new ObservedTarget(25, "Target", 130, 1, "NPC") { IsPlayerPet = false };

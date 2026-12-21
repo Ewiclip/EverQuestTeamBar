@@ -15,6 +15,7 @@ internal static class SettingsTests
         void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); checks.Add(message); }
         var app = new W.Application { ShutdownMode = W.ShutdownMode.OnExplicitShutdown };
         TeamBarApplication.TestLinkedMouseStop(Check);
+        InventoryKeyTests.Run(Check);
         SynchronizationContext.SetSynchronizationContext(new W.Threading.DispatcherSynchronizationContext(app.Dispatcher));
         var team = new TeamDefinition(1, [new("fellwort", "Fellwort")], [new("shaman", "fellwort", "Shaman")], []);
         string profile = Path.Combine(directory, "team.json"); TeamEditing.Save(profile, team, []);
@@ -295,6 +296,7 @@ public partial class SetupWindow
             "Assist has an independent trigger beside Follow.");
         TestFollowGrid(directory, check);
         TestPersonaOverrides(directory, check);
+        TestInventoryGuide(directory, check, Wait);
         SaveKeyboardShortcut(assist, "");
         SaveKeyboardShortcut(shortcut, "");
         ShowGeneralSettings(true); ShowFloatingPreferences(true);
@@ -314,8 +316,8 @@ public partial class SetupWindow
         RenderSettings(Path.Combine(directory, "hot-keys-dark.png"));
         ShowSpellSettings(spells); Settle(); RenderSettings(Path.Combine(directory, "spell-overlays-dark.png"));
         spells.ExpandBarSettingsForReview(true); Settle(); RenderSettings(Path.Combine(directory, "spell-overlays-expanded-dark.png"));
-        check(SettingsDescendants(SpellSettingsHost).OfType<C.Button>().Any(b => b.Content as string == "⌄  Bar settings"
-            && W.Automation.AutomationProperties.GetName(b) == "Collapse bar settings"), "The embedded bar-settings icon updates to collapse in the unified window.");
+        check(SettingsDescendants(SpellSettingsHost).OfType<C.Button>().Any(b => b.Content as string == "⌄  Column settings"
+            && W.Automation.AutomationProperties.GetName(b) == "Collapse column settings"), "The embedded column settings button updates to collapse in the unified window.");
         spells.ExpandBarSettingsForReview(false); Settle();
         LightThemeChoice.IsChecked = true; Settle(); RenderSettings(Path.Combine(directory, "spell-overlays-light.png"));
         check(((M.SolidColorBrush)spells.Resources["AppBackground"]).Color == ((M.SolidColorBrush)Resources["AppBackground"]).Color, "Theme changes reach both editors.");
@@ -516,6 +518,11 @@ public partial class SpellOverlayManagerWindow
         render("dock-preview-player");
         check(ReferenceEquals(selected, before) && previewTiles.Select(t => ((DockAction)t.Tag).Ability!.SpellId)
             .SequenceEqual(new[]{103,104,105,107}), "Player preview shows player and always-visible spells without editing the bar.");
+        PreviewAlways.IsChecked = true;
+        render("dock-preview-always");
+        check(ReferenceEquals(selected, before) && previewTiles.Select(t => ((DockAction)t.Tag).Ability!.SpellId)
+            .SequenceEqual(new[]{104,105}) && AddTargetChoice.SelectedIndex == 2,
+            "Always visible isolates cooldown spells and AAs and defaults a new catalog action to that section.");
         PreviewNpc.IsChecked = true;
         MovePreviewAction(((DockAction)previewTiles[2].Tag).Key, 0);
         check(((DockAction)previewTiles[0].Tag).Ability!.SpellId == 102 && selected!.ActionOrder![3] == before.ActionOrder![3]
@@ -533,7 +540,7 @@ public partial class SpellOverlayManagerWindow
     }
     internal void TestSettingsAutoSave(SetupWindow host, Action<bool, string> check)
     {
-        WatchList.SelectedIndex = 0;
+        SelectRule(0);
         PressRecordSpellKey();
         check(host.IsRecordingKeyboardShortcut && host.KeyRecorder.Current?.Button == RecordSpellKey,
             "The spell tab records on the host window and blocks application shortcuts.");
@@ -565,17 +572,26 @@ public partial class SpellOverlayManagerWindow
         check(FlushAutoSave() && SpellRepeatError.Visibility == W.Visibility.Visible &&
             SpellOverlayStore.Load(path).Library.Overlays.Single().Spells[0].RepeatInterval == new RepeatInterval(4000,5500),
             "Invalid edits cannot overwrite saved spell timing.");
-        WatchList.SelectedIndex = 1;
+        SelectRule(1);
         check(SpellRepeatMinimum.Text == "1" && SpellRepeatMaximum.Text == "2" && SpellRepeatError.Visibility == W.Visibility.Collapsed,
             "Selecting another spell loads independent timing without carrying over a validation error.");
-        WatchList.SelectedIndex = 0;
+        SelectRule(0);
         check(SpellRepeatMinimum.Text == "4" && SpellRepeatMaximum.Text == ActionSequenceSettings.FormatPauseSeconds(5500),
             "Reselecting the first spell restores its saved range.");
-        PlacementChoice.SelectedIndex = 1; FlushAutoSave();
-        var free = SpellOverlayStore.Load(path).Library.Overlays.Single();
-        check(!free.FollowCharacterWindow && free.FreePosition is not null && free.Locked == saved.Locked,
-            "Placement mode autosaves its own desktop position while preserving the movement lock.");
-        PlacementChoice.SelectedIndex = 0; FlushAutoSave();
+        var dock = containers.Single();
+        OpenContainerSettings(dock);
+        var placement = containerBody.Children.OfType<C.ComboBox>().Single();
+        placement.SelectedIndex = 0;
+        FlushAutoSave();
+        var free = SpellOverlayStore.Load(path).Library.Containers!.Single();
+        check(!free.FollowCharacterWindow && free.FreePosition == dock.FreePosition && free.Locked == dock.Locked,
+            "Dock placement autosaves while preserving its desktop position and movement lock.");
+        placement.SelectedIndex = 1;
+        FlushAutoSave();
+        check(SpellOverlayStore.Load(path).Library.Containers!.Single().FollowCharacterWindow,
+            "The dock can be switched back to following the character window.");
+        SelectPreviewColumn("fixture", settings: false);
+        SelectRule(0);
         var window = floating["fixture"];
         SpellAlias.Text = "Breath"; FlushAutoSave();
         check(ReferenceEquals(window, floating["fixture"]), "Autosave preserves the floating window and input registration instead of recreating it.");
@@ -591,9 +607,9 @@ public partial class SpellOverlayManagerWindow
         check(FlushAutoSave() && SpellOverlayStore.Load(path).Library.Overlays.Single() is { Name: "", Id: "fixture", Spells.Length: 2 }
             && !string.IsNullOrWhiteSpace(selected!.EditorName), "Clearing a spell bar name saves its original ID and spells and leaves it selectable.");
         byte[] baseline = File.ReadAllBytes(path);
-        ClassChoice.SelectedIndex = -1;
+        Replace(selected! with { PersonaClass = null });
         check(!FlushAutoSave() && baseline.SequenceEqual(File.ReadAllBytes(path)), "Incomplete overlay settings preserve the last saved library.");
-        ClassChoice.SelectedItem = "Shaman";
+        SetColumnPersonas(["Shaman"]);
         OverlayName.Text = "Shaman Bar"; FlushAutoSave();
         Hide_Click(this, new()); SpellAlias.Text = "Breath of Pustim"; FlushAutoSave();
         check(applied.Length == 0 && overlaysHidden && !preferences.Load().SpellOverlaysLoaded, "Editing hidden overlays saves without reopening them.");

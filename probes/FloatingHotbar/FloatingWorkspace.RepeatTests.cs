@@ -31,7 +31,98 @@ internal sealed partial class FloatingWorkspace
         }
         void Click(int duration) { Down(); now += duration; Up(); }
         string key = ActionKey(surface, 0);
-        if (scenario == "gesture")
+        if (scenario == "group-priority")
+        {
+            Click(600);
+            using (var hold = ReserveGroupInput())
+            {
+                Check(hold.Draining, "A group shortcut waits for the in-flight repeat release.");
+                EditionWait(() => !hold.Draining);
+                now += 2500; CheckDelivery();
+                Check(sequence == 1 && repeatingActionKey == key, "A due repeat waits for the group shortcut.");
+                Task<bool> Step(string name) => SendGroupStep(GroupCommand.Assist,
+                    [first with { Key = name, Scan = InputKeys.Scan(name), Modifiers = 0, RepeatInterval = null }], () => hold.Valid);
+                var target = Step("F2");
+                EditionWait(() => target.IsCompleted);
+                now += 150; CheckDelivery();
+                Check(target.Result && sequence == 2 && !tapInFlight, "Nothing interrupts target confirmation.");
+                BeginTapSequence([surface.Taps[1][0]], keyboardShortcut: true);
+                Check(sequence == 2, "A second shortcut waits for both steps of Assist.");
+                var assist = Step("H");
+                EditionWait(() => assist.IsCompleted);
+                Check(assist.Result && sequence == 3 && !tapInFlight, "Assist follows group selection with no intervening key.");
+            }
+            Check(sequence == 4 && activeRun.KeyboardShortcut && tapInFlight, "The queued keyboard shortcut precedes the overdue repeat.");
+            EditionWait(() => sequence == 5 && !tapInFlight);
+            Check(repeatingActionKey == key && !Failed, "A shortcut resumes the original repeat after release.");
+            StopRepeating(key);
+        }
+        else if (scenario == "assist-independent")
+        {
+            Click(600); EditionWait(() => !tapInFlight);
+            int passes = 0;
+            var cycle = new TaskCompletionSource<bool>();
+            string assistKey = RepeatActionKeys.Saved("assist");
+            bool source = true;
+            ReadInputForeground = () => current[0].Window;
+            AssistRepeat MakeRun() => new(assistKey, new(1000, 1000), 0, true, current[0], () => source,
+                (_, valid) => { Check(valid(), "The repeat validates its own source."); passes++; return cycle.Task; });
+            assistRepeat = MakeRun(); CheckDelivery();
+            now += 2000; CheckDelivery(); EditionWait(() => !tapInFlight);
+            Check(passes == 1 && sequence == 2 && IsRepeatKey(key) && IsRepeatKey(assistKey),
+                "Assist cycles cannot overlap and do not replace the original repeat.");
+            cycle.SetResult(true); CheckDelivery(); now += 999; CheckDelivery();
+            Check(passes == 1, "Assist waits its own full interval after completion.");
+            StopRepeating(key); EditionWait(() => !busy && !cancelInFlight);
+            now++; CheckDelivery();
+            Check(passes == 2 && IsRepeatKey(assistKey), "Stopping a regular repeat leaves Assist running.");
+            CancelShortcutRepeats();
+            Check(!IsRepeatKey(assistKey), "Pausing shortcuts stops a keyboard-started Assist repeat.");
+            Click(600); EditionWait(() => !tapInFlight);
+            assistRepeat = MakeRun();
+            Check(StopRepeating(assistKey) && IsRepeatKey(key), "Stopping Assist leaves the other repeat running.");
+            assistRepeat = MakeRun(); source = false; CheckDelivery();
+            Check(!IsRepeatKey(assistKey) && IsRepeatKey(key) && passes == 2, "Losing the leader stops only Assist before another request.");
+            StopRepeating(key);
+        }
+        else if (scenario == "assist-focus")
+        {
+            var leader = current[0];
+            long focused = leader.Window;
+            ReadInputForeground = () => focused;
+            string assistKey = RepeatActionKeys.Saved("assist");
+            var sent = new List<int>();
+            Func<bool>? inProgress = null;
+            AssistRepeat MakeRun() => new(assistKey, new(1000, 1000), 0, true, leader, () => true,
+                (sender, valid) =>
+                {
+                    inProgress = valid;
+                    Check(valid(), "A cycle can only begin with a connected EQ window active.");
+                    sent.Add(sender.ProcessId);
+                    return Task.CompletedTask;
+                });
+            assistRepeat = MakeRun();
+            CheckDelivery(); CheckDelivery();
+            focused = current[1].Window;
+            Check(focused != leader.Window && inProgress!(), "A direct switch to the receiver keeps the current command valid.");
+            now += 1000; CheckDelivery(); CheckDelivery();
+            Check(sent.SequenceEqual([leader.ProcessId, leader.ProcessId]), "A later cycle still uses the original character.");
+            focused = 0;
+            now += 1000; CheckDelivery();
+            Check(!inProgress!() && sent.Count == 2 && IsRepeatKey(assistKey), "An Alt+Tab transition pauses delivery.");
+            focused = current[1].Window;
+            now += 100; CheckDelivery();
+            Check(sent.Count == 3 && sent[^1] == leader.ProcessId, "Returning to EQ resumes with the pinned leader.");
+            Check(StopRepeating(assistKey) && !inProgress!(), "The new foreground can stop the original repeat.");
+            assistRepeat = MakeRun(); focused = 999;
+            CheckDelivery(); now += 1000; CheckDelivery();
+            Check(sent.Count == 3 && !IsRepeatKey(assistKey), "Remaining outside EQ stops Assist without sending.");
+            assistRepeat = MakeRun(); focused = current[1].Window;
+            current = [leader with { StartedUtcTicks = leader.StartedUtcTicks + 1 }, current[1]];
+            CheckDelivery();
+            Check(sent.Count == 3 && !IsRepeatKey(assistKey), "Window reuse cannot transfer an Assist repeat to a new session.");
+        }
+        else if (scenario == "gesture")
         {
             var measured = System.Diagnostics.Stopwatch.StartNew();
             Click(599); EditionWait(() => !busy);

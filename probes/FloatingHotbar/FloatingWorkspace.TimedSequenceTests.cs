@@ -11,10 +11,23 @@ internal sealed partial class FloatingWorkspace
         TeamBar.GroupSnapshot group = new(new(5,"forest","Forest"),new("Runa",1),[new("Other",3),new("Oak",2)],null);
         if (scenario == "missing") group = group with { Members = [] };
         if (scenario == "targeted") group = group with { Target = target };
-        ReadActionGroup = _ => group;
         ReadPartyKey = (_,slot) => slot == 2 ? "F3" : throw new InvalidDataException("Wrong slot");
         busy = true;
+        using var reading = new ManualResetEventSlim(scenario != "preempted");
+        ReadActionGroup = _ =>
+        {
+            if (!reading.Wait(TimeSpan.FromSeconds(3))) throw new InvalidDataException("Member read stalled.");
+            return group;
+        };
         BeginTapSequence([select, key]);
+        if (scenario == "preempted")
+        {
+            using var hold = ReserveGroupInput();
+            reading.Set();
+            EditionWait(() => !hold.Draining);
+            StandaloneTests.Check(sequence == 0 && activeRun.Selecting.Count == 0,
+                "A shortcut during member lookup cannot mark an unsent selection as pending.");
+        }
         void Wait() => EditionWait(() => !sequenceReadPending && !tapInFlight);
         Wait();
         int initial = scenario is "targeted" or "missing" ? 0 : 1;
@@ -26,7 +39,7 @@ internal sealed partial class FloatingWorkspace
         if (scenario == "select") StandaloneTests.Check(sequence == 1, "Named target pause starts on confirmation.");
         now += 1000; CheckDelivery(); Wait();
         now += 250; CheckDelivery(); EditionWait(() => !busy);
-        int expected = initial + (scenario is "select" or "targeted" ? 1 : 0);
+        int expected = initial + (scenario is "select" or "targeted" or "preempted" ? 1 : 0);
         StandaloneTests.Check(!Failed && sequence == expected, "Unexpected follow-up after member targeting: " + scenario);
         Write("member_step_test_pass", new { scenario, gameInput = false });
         Close();

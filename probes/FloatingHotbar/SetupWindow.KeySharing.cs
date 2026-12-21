@@ -37,7 +37,7 @@ public partial class SetupWindow
     {
         ButtonShortcutRows.Children.Clear();
         if (refreshFeedback) ButtonShortcutFeedback.Text = "";
-        if (!IsStandalone || selected is null || selected.Document?.GroupAction is not null) return;
+        if (!IsStandalone || selected is null || selected.Document?.CanRepeat == false) return;
         var choices = KeyboardShortcuts.ButtonChoices(KeyboardShortcuts.ProfilePrefix(profilePath), selected.Id, selected.ManagementName);
         foreach (var choice in choices) AddKeyRow(ButtonShortcutRows, choice);
         if (refreshFeedback) ButtonShortcutFeedback.Text = ShortcutOverlap(settings.KeyboardBindings, choices.Select(c => c.Id).ToArray());

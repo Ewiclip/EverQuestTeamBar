@@ -87,7 +87,7 @@ internal sealed partial class KeyboardShortcutListener
         Func<Task<ShortcutFocus>> permits = () => Task.FromResult(ShortcutFocus.Game);
         using var listener = new KeyboardShortcutListener(System.Windows.Threading.Dispatcher.CurrentDispatcher,
             (binding, window) => window == 7 && (!KeyboardShortcuts.IsForward(binding.Action) || sharing.Enabled),
-            b => fired.Add(b.Action), _ => permits(), (b, focus) => sharing.AllowsShortcut(b, focus),
+            b => fired.Add(b.Action), (_, _) => permits(), (b, focus) => sharing.AllowsShortcut(b, focus),
             (binding, _, down) =>
             {
                 transitions.Add(binding.Chord + (down ? "+" : "-"));
@@ -173,6 +173,30 @@ internal sealed partial class KeyboardShortcutListener
         permits = () => Task.FromResult(ShortcutFocus.Blocked);
         Tap("S"); Tap("A");
         check(fired.Count == 0, "Unknown focus cannot authorize commands.");
+        permits = () => Task.FromResult(ShortcutFocus.Loading);
+        Tap("A"); Tap("R"); Tap("T"); Tap("O"); Tap("M"); Tap("S");
+        check(fired.SequenceEqual([KeyboardShortcuts.Sharing]), "Loading allows local sharing switches but no game commands.");
+        fired.Clear();
+        listener.bindings = Index([new(KeyboardShortcuts.MouseSharing, "S"), new(KeyboardShortcuts.Forward + "S", "S")]);
+        Tap("S");
+        check(fired.SequenceEqual([KeyboardShortcuts.MouseSharing]), "Mouse toggling during zoning never forwards its chord.");
+        fired.Clear();
+        listener.bindings = Index(PassThroughSettings.Triggers([
+            new(KeyboardShortcuts.MouseSharing, "S"), new(KeyboardShortcuts.Sharing, "S")]));
+        Key("S", 0, 0); Key("S", 0, 0x80);
+        permits = () => Task.FromResult(ShortcutFocus.Game);
+        listener.DispatchReleased(7, 0);
+        Key("S", 0, 0); Key("S", 0, 0x80);
+        permits = () => Task.FromResult(ShortcutFocus.Loading);
+        listener.DispatchReleased(7, 0);
+        check(fired.SequenceEqual([KeyboardShortcuts.Sharing, KeyboardShortcuts.Sharing]),
+            "A linked pass-through chord toggles once across each zone transition.");
+        fired.Clear();
+        Key("S", 0, 0); Key("S", 0, 0x80);
+        permits = () => Task.FromResult(ShortcutFocus.Chat);
+        listener.DispatchReleased(7, 0);
+        check(fired.Count == 0, "Zoning into a chat edit cannot bypass the chat toggle preference.");
+        listener.bindings = priorBindings;
         permits = () => Task.FromCanceled<ShortcutFocus>(new CancellationToken(true));
         Key("F", 1, 0); Key("F", 1, 0x80); listener.DispatchReleased(7, 0);
         check(fired.Count == 0, "A cancelled focus check cannot authorize a shortcut.");

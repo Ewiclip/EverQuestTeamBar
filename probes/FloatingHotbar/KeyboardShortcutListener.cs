@@ -14,7 +14,7 @@ internal sealed partial class KeyboardShortcutListener : IDisposable
         internal bool Shared;
         internal int VirtualKey;
     }
-    private readonly Func<nint, Task<ShortcutFocus>> readFocus;
+    private readonly Func<ShortcutBinding, nint, Task<ShortcutFocus>> readFocus;
     private readonly Func<ShortcutBinding, ShortcutFocus, bool> allowed;
     private readonly DispatcherTimer releaseTimer;
     private readonly HookCallback callback;
@@ -34,7 +34,7 @@ internal sealed partial class KeyboardShortcutListener : IDisposable
     private nint hook;
 
     internal KeyboardShortcutListener(Dispatcher dispatcher, Func<ShortcutBinding, nint, bool> eligible,
-        Action<ShortcutBinding> execute, Func<nint, Task<ShortcutFocus>> readFocus,
+        Action<ShortcutBinding> execute, Func<ShortcutBinding, nint, Task<ShortcutFocus>> readFocus,
         Func<ShortcutBinding, ShortcutFocus, bool> allowed,
         Action<ShortcutBinding, nint, bool> sendEdge, Action stopSharing, Action pulse, Action<int> releaseModifiers)
     {
@@ -110,7 +110,7 @@ internal sealed partial class KeyboardShortcutListener : IDisposable
         if (selected is null) return;
         // Only commands need chat focus. Physical transitions are dispatched
         // off the keyboard hook, independently of the ordinary action scheduler.
-        var atPress = KeyboardShortcuts.IsForward(selected.Action) ? null : readFocus(foreground);
+        var atPress = KeyboardShortcuts.IsForward(selected.Action) ? null : readFocus(selected, foreground);
         var next = new Press(selected, (scan, modifiers), foreground, atPress, ++pressOrder)
         {
             VirtualKey = (int)key.VirtualKey,
@@ -212,10 +212,14 @@ internal sealed partial class KeyboardShortcutListener : IDisposable
             && modifiers != 0) { press.BeforeDispatch = null; return; }
         // Chat might also have opened while the chord was held. Recheck after
         // the modifier wait, without blocking the dispatcher or reordering taps.
-        press.BeforeDispatch ??= readFocus(foreground);
+        press.BeforeDispatch ??= readFocus(binding, foreground);
         if (!press.BeforeDispatch.IsCompleted) return;
         pendingKeys.RemoveAt(0);
-        if (press.BeforeDispatch.IsCompletedSuccessfully && press.BeforeDispatch.Result == atPress.Result)
+        if (!press.BeforeDispatch.IsCompletedSuccessfully) return;
+        var after = press.BeforeDispatch.Result;
+        if (after == atPress.Result || KeyboardShortcuts.IsSharingToggle(binding.Action) &&
+            (atPress.Result is ShortcutFocus.Loading or ShortcutFocus.Game) &&
+            (after is ShortcutFocus.Loading or ShortcutFocus.Game) && allowed(binding, after))
             execute(binding);
     }
 

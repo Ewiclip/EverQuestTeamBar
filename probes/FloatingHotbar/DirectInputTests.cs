@@ -62,7 +62,7 @@ internal static class DirectInputTests
             [new("tap", "Direct tap", [new(new(CharacterId: "runa"), "1")])]);
         if (repeatsOnly)
         {
-            recipients = [client, client with { ProcessId = otherProcess!.Id,
+            recipients = [client, client with { ProcessId = otherProcess!.Id, Window = 2,
                 StartedUtcTicks = otherProcess.StartTime.ToUniversalTime().Ticks, Character = new("Other", 10, 130) }];
             team = team with { Characters = [.. team.Characters, new("other", "Other")],
                 Personas = [.. team.Personas, new("other-shm", "other", "Shaman")],
@@ -88,14 +88,14 @@ internal static class DirectInputTests
         }
         if (repeatsOnly)
         {
-            foreach (string scenario in new[] { "gesture", "held-cancel", "stop-in-flight", "configuration", "target-change", "target-unavailable", "target-wait", "source-change",
+            foreach (string scenario in new[] { "group-priority", "assist-independent", "assist-focus", "gesture", "held-cancel", "stop-in-flight", "configuration", "target-change", "target-unavailable", "target-wait", "source-change",
                 "manual-pause", "manual-in-flight", "manual-stop", "manual-target-change", "manual-cancel", "source-pending", "source-read-error",
                 "delivery-partial", "delivery-modifier", "delivery-stop", "delivery-exhausted", "delivery-target", "delivery-manual", "target-read-count" })
                 RunCase("repeat-" + scenario, workspace => workspace.RepeatSelfTest(scenario));
             journal.Dispose();
             var fixtureTiming = VerifyRepeatDiagnostics(output + ".runtime.jsonl");
-            CollectorFormat.WriteNew(output, new { passed = true, gameplayInput = false, scenarios = 22,
-                tests = "hold activation before release, no release replay, fresh intervals, manual other-character input during repeats, serialized releases, independent target guards, bounded stop reasons, stop and cancellation cleanup", fixtureTiming });
+            CollectorFormat.WriteNew(output, new { passed = true, gameplayInput = false, scenarios = 25,
+                tests = "reserved group targeting, shortcut priority, independent Assist cycles, retained leader during EQ switches, hold activation before release, no release replay, fresh intervals, manual other-character input during repeats, serialized releases, independent target guards, bounded stop reasons, stop and cancellation cleanup", fixtureTiming });
             return;
         }
         if (!sequencesOnly)
@@ -108,7 +108,7 @@ internal static class DirectInputTests
         }
         foreach (string scenario in new[] { "bar", "dock", "cancel", "persona", "failure", "timeout", "reject-key", "reject-modifiers", "reject-loading" })
             RunCase("sequence-" + scenario, workspace => workspace.SequenceSelfTest(scenario));
-        foreach (string scenario in new[] { "select", "targeted", "timeout", "changed", "missing" })
+        foreach (string scenario in new[] { "select", "targeted", "timeout", "changed", "missing", "preempted" })
             RunCase("member-" + scenario, workspace => workspace.MemberSequenceTest(scenario));
         foreach (string scenario in new[] { "first", "later" })
             RunCase("member-repeat-" + scenario, workspace => workspace.MemberRepeatTest(scenario));
@@ -118,7 +118,7 @@ internal static class DirectInputTests
             RunCase("timed-cancellation-" + scenario, workspace => workspace.TimedCancellationSelfTest(scenario));
         if (sequencesOnly)
         {
-            CollectorFormat.WriteNew(output, new { passed = true, gameplayInput = false, scenarios = 26,
+            CollectorFormat.WriteNew(output, new { passed = true, gameplayInput = false, scenarios = 27,
                 tests = "ordered delivery, pause deadlines, independent target gating, target change/death, cancellation reply ordering, missing releases, stale target reads and no automatic replay" });
             return;
         }

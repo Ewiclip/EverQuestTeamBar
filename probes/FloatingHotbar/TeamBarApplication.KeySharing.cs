@@ -13,6 +13,7 @@ internal sealed partial class TeamBarApplication
     private nint sharingWindow;
     private DetectedClient[] sharingRoster = [];
     private readonly Dictionary<int, RoutedTap[]> heldRecipients = [];
+    internal bool HasHeldSharedKeys => heldRecipients.Count != 0;
 
     private void RefreshSharingIndicator()
     {
@@ -83,7 +84,7 @@ internal sealed partial class TeamBarApplication
     }
 
     private bool SameSharingSession() =>
-        sharingSession is { Ready: true } session && session == AppInputSession.Current &&
+        sharingSession is { SharingReady: true } session && session == AppInputSession.Current &&
         !disposed && !exiting && !EqUiInputPause.Active && keyboardShortcutsEnabled && keySharing.Enabled &&
         GameDataAccess.IsEnabled(MemoryFeature.ScreenDetection) &&
         sharingWindow == Native.GetForegroundWindow() &&
@@ -115,7 +116,7 @@ internal sealed partial class TeamBarApplication
         if (sharingSession != null && !SameSharingSession()) StopSharedKeys();
         if (sharingSession == null)
         {
-            if (!down || AppInputSession.Current is not { Ready: true } session) return;
+            if (!down || AppInputSession.Current is not { SharingReady: true } session) return;
             sharingWindow = window;
             sharingSession = session;
             sharingRoster = session.ShortcutClients.ToArray();

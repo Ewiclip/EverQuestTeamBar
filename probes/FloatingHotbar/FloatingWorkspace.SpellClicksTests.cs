@@ -81,7 +81,7 @@ internal sealed partial class FloatingWorkspace
         check(Complete(workspace.HandleSpellRequest(FreshClick(), self.Id)).Ok && workspace.sequence == 6,
             "a new spell click works immediately after cancellation settles");
         EditionWait(() => !workspace.busy);
-        var originalForeground = workspace.ReadSpellForeground;
+        var originalForeground = workspace.ReadInputForeground;
         string LastLogRecord()
         {
             using var reader = new StreamReader(new FileStream(output + ".spell-session.jsonl", FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
@@ -93,7 +93,7 @@ internal sealed partial class FloatingWorkspace
                 (Expected: window, Actual: window, Reason: "overlay_foreground"),
                 (Expected: 123L, Actual: 456L, Reason: "foreground_changed") })
             {
-                workspace.ReadSpellForeground = () => scenario.Actual;
+                workspace.ReadInputForeground = () => scenario.Actual;
                 var rejected = Complete(workspace.HandleSpellRequest(request with { Foreground = scenario.Expected }, self.Id));
                 check(!rejected.Ok && workspace.sequence == 6 && !workspace.busy,
                     "focus diagnostic rejects without input: " + scenario.Reason);
@@ -104,14 +104,14 @@ internal sealed partial class FloatingWorkspace
                     "focus rejection records its specific cause: " + scenario.Reason);
             }
             int reads = 0;
-            workspace.ReadSpellForeground = () => ++reads == 1 ? 123 : 456;
+            workspace.ReadInputForeground = () => ++reads == 1 ? 123 : 456;
             var resolvedRejection = Complete(workspace.HandleSpellRequest(request with { Foreground = 123 }, self.Id));
             check(!resolvedRejection.Ok && resolvedRejection.Message.Contains("checking the ability") && workspace.sequence == 6,
                 "focus change during validation rejects before creating a sequence");
             check(LastLogRecord().Contains("\"stage\":\"resolved\""),
                 "focus diagnostic identifies post-validation cancellation");
         }
-        finally { workspace.ReadSpellForeground = originalForeground; }
+        finally { workspace.ReadInputForeground = originalForeground; }
         check(!Complete(workspace.HandleSpellRequest(request with { Foreground = -1 }, self.Id)).Ok && workspace.sequence == 6,
             "focus change cancels shared spell delivery");
         check(!Complete(workspace.HandleSpellRequest(request, self.Id + 1)).Ok && workspace.sequence == 6,

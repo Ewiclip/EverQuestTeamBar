@@ -124,6 +124,9 @@ public partial class SpellOverlayManagerWindow
         try
         {
             await Loaded(first);
+            check(first.SelectedContainer is not null && first.DockInspector.Visibility == W.Visibility.Visible &&
+                first.DockStarter.Visibility == W.Visibility.Collapsed, "Returning users open their migrated dock directly.");
+            first.SelectPreviewColumn(definition.Id);
             first.nextClickCheck = DateTime.MinValue; await first.RefreshClickSession();
             check(first.clickRegistrations.Keys.SequenceEqual([definition.Id]), "only the visible persona bar registers for spell clicks");
             requests.Clear(); registrations.Clear();
@@ -135,7 +138,13 @@ public partial class SpellOverlayManagerWindow
             check(requests.Any(r => r.Kind == "status" && r.Window != 0 && r.OverlayId == definition.Id)
                 && requests.All(r => r.Kind != "register"), "healthy window registration is verified without repeatedly registering it");
             long handle = first.clickRegistrations[definition.Id];
+            var sender = first.ConnectionFor(definition.Character) with
+            { Sending = ConnectionState.Send(ActionSender.Connected, "Connected", "Fixture sender") };
+            check(first.WithRegistration(sender, definition).Sending.Ready,
+                "A healthy column registration keeps the bound character's connected status.");
             first.clickRegistrations[definition.Id] = -1; requests.Clear();
+            check(!first.WithRegistration(sender, definition).Sending.Ready && requests.Count == 0,
+                "A replacement overlay cannot inherit a stale registration. Checking it requests no input or refresh.");
             first.nextClickCheck = DateTime.MinValue; await first.RefreshClickSession();
             check(first.clickRegistrations[definition.Id] == handle && requests.Any(r => r.Kind == "register" && r.Window == handle),
                 "a cached old window handle cannot authorize its replacement");

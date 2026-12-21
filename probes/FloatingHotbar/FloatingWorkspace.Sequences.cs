@@ -7,8 +7,11 @@ internal sealed partial class FloatingWorkspace
         internal readonly bool SpellChannel = spellChannel, SpellRequest = spellRequest;
         internal readonly Func<bool>? SourceValid = sourceValid;
         internal Func<TeamBar.SpellSendCheck>? BeforeSend;
-        internal TaskCompletionSource<bool>? GroupCompletion;
-        internal bool KeyboardRepeat;
+        // Single-step callers (group commands and the inventory test) wait
+        // for release acknowledgement, not just acceptance by the controller.
+        internal TaskCompletionSource<bool>? StepCompletion;
+        internal string? Rejection;
+        internal bool KeyboardRepeat, KeyboardShortcut;
         internal readonly Dictionary<int, TargetCapture> Targets = [];
         internal readonly Dictionary<int, TeamBar.MemberTarget> Selecting = [];
         internal readonly Dictionary<int, TeamBar.MemberTarget> Confirmed = [];
@@ -27,6 +30,8 @@ internal sealed partial class FloatingWorkspace
     // Native cancellation acceptance is separate from confirmation that keys
     // have been released. This survives clearing the remaining managed steps.
     private bool tapInFlight;
+    private int groupReservations;
+    private long priorityRevision, inputRevision;
     private bool sequenceReadPending;
     private long nextSequenceCheck;
     private Dictionary<int, TargetCapture> originalSequenceTargets => activeRun.Targets;
@@ -38,12 +43,13 @@ internal sealed partial class FloatingWorkspace
     private long repeatSourceWindow;
     private Func<bool>? repeatSourceValid;
     private bool CanStartSequence(bool repeat) => !TeamBar.EqUiInputPause.Active &&
-        (!busy || repeatingActionKey is not null && !repeat && sequenceRuns.Count < 9);
+        (!busy || sequenceRuns.Count < 9 && (repeat ? repeatRun == null && groupReservations > 0
+            : repeatingActionKey != null || groupReservations > 0 || assistRepeat != null));
     private void ClearSequences()
     {
         foreach (var run in sequenceRuns)
         {
-            run.GroupCompletion?.TrySetResult(false);
+            run.StepCompletion?.TrySetResult(false);
             run.Plan.Clear();
         }
         activeRun.Plan.Clear(); sequenceRuns.Clear(); repeatRun = null;
@@ -56,14 +62,16 @@ internal sealed partial class FloatingWorkspace
 
     private void BeginTapSequence(RoutedTap[] taps, bool spellChannel = false, string? actionKey = null, bool repeat = false,
         long sourceWindow = 0, Func<bool>? sourceValid = null, TargetCapture? initialTarget = null,
-        TaskCompletionSource<bool>? groupCompletion = null, Func<TeamBar.SpellSendCheck>? beforeSend = null, bool keyboardRepeat = false)
+        TaskCompletionSource<bool>? stepCompletion = null, Func<TeamBar.SpellSendCheck>? beforeSend = null, bool keyboardRepeat = false,
+        bool keyboardShortcut = false)
     {
         // Saving an interval never starts repetition. Only this explicit long
         // click opts in, including for old buttons with no saved interval.
         var interval = repeat ? taps[0].RepeatInterval ?? ActionSequenceSettings.DefaultRepeatInterval : null;
         if (repeat && actionKey is null) throw new InvalidOperationException("A repeating button needs an action identity.");
         var run = new SequenceRun(new(taps.Select(t => t with { RepeatInterval = interval }).ToArray(), ChooseRepeatDelay),
-            spellChannel, sourceWindow != 0, sourceValid) { GroupCompletion = groupCompletion, BeforeSend = beforeSend, KeyboardRepeat = keyboardRepeat };
+            spellChannel, sourceWindow != 0, sourceValid) { StepCompletion = stepCompletion, BeforeSend = beforeSend, KeyboardRepeat = keyboardRepeat, KeyboardShortcut = keyboardShortcut };
+        if (keyboardShortcut || stepCompletion != null) priorityRevision++;
         if (sequenceRuns.Count == 0)
         { activeRun = run; sequenceRecipientsSkipped = false; lastSequenceStopStatus = lastRepeatCancellationStatus = null; }
         sequenceRuns.Add(run);
@@ -84,9 +92,11 @@ internal sealed partial class FloatingWorkspace
     private string SequenceStatus => repeatingActionKey is not null ? RepeatStatus : "Sequence paused…";
     private static string ActionKey(Surface surface, int action) => surface.Condition is not null || surface.Group is not null
         ? RepeatActionKeys.Saved(surface.Actions[action].Id) : RepeatActionKeys.Team(surface.Actions[action].Id);
-    private bool IsRepeating(Surface surface, int action) => repeatingActionKey == ActionKey(surface, action);
+    private bool IsRepeating(Surface surface, int action) => IsRepeatKey(ActionKey(surface, action));
+    private bool IsRepeatKey(string key) => repeatingActionKey == key || assistRepeat?.Key == key;
     private bool StopRepeating(string actionKey, string reasonCode = "user_stop")
     {
+        if (assistRepeat?.Key == actionKey) { StopAssistRepeat(reasonCode); return true; }
         if (repeatingActionKey != actionKey) return false;
         Write("repeat_stopped", new { id = sequence, actionKey, reasonCode, pendingNativeRelease = tapInFlight });
         if (repeatRun is { } run)
@@ -104,6 +114,7 @@ internal sealed partial class FloatingWorkspace
     }
     internal void StopRepeatForReconfiguration()
     {
+        StopAssistRepeat("configuration_changed");
         if (repeatingActionKey is not null) CancelPendingInput("Button configuration or connected characters changed", "configuration_changed");
     }
 
@@ -115,12 +126,20 @@ internal sealed partial class FloatingWorkspace
     private async Task AdvanceSequence()
     {
         if (sequenceReadPending || !busy || !connected || cancelInFlight || IsDisposed || Disposing) return;
-        var runs = sequenceRuns.ToArray();
+        // A group reservation covers the whole select / confirm / command
+        // operation, including the gaps between native acknowledgements.
+        long revision = priorityRevision;
+        var runs = groupReservations > 0
+            ? sequenceRuns.Where(r => r.StepCompletion != null).ToArray()
+            : sequenceRuns.ToArray();
+        if (runs.Length == 0 && groupReservations > 0) return;
+        if (!tapInFlight && runs.Any(r => r.KeyboardShortcut && r.Plan.NextReadyAt <= TapClock()))
+            runs = runs.Where(r => r.KeyboardShortcut).ToArray();
         bool readingBeforeRelease = tapInFlight;
         sequenceReadPending = true;
         try
         {
-            if (repeatingActionKey is not null && repeatSourceValid is not null && !repeatSourceValid())
+            if (groupReservations == 0 && repeatingActionKey is not null && repeatSourceValid is not null && !repeatSourceValid())
             { CancelPendingInput("Repeating button configuration changed", "settings_changed"); return; }
             var guarded = runs.SelectMany(run => run.Plan.ActiveRecipients.Where(a => ActionSequenceTargetGuard.Required(a) &&
                 (!run.Plan.Selecting(a.ProcessId) ||
@@ -159,7 +178,7 @@ internal sealed partial class FloatingWorkspace
                     return (recipient.Run, recipient.Action, recipient.Client, Capture: capture, ReadError: readError,
                         ReadMilliseconds: Math.Min(60000, System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds));
                 }).ToArray());
-                if (!busy || !connected || cancelInFlight || IsDisposed || Disposing) return;
+                if (revision != priorityRevision || !busy || !connected || cancelInFlight || IsDisposed || Disposing) return;
                 foreach (var reading in readings)
                 {
                     if (!sequenceRuns.Contains(reading.Run)) continue;
@@ -210,11 +229,11 @@ internal sealed partial class FloatingWorkspace
             // Manual clicks have priority after the current native key release.
             // Paused runs keep their own deadlines and target baseline.
             var ready = runs.Where(sequenceRuns.Contains).Where(r => r.Plan.NextReadyAt <= TapClock())
-                .OrderBy(r => r == repeatRun ? 1 : 0).FirstOrDefault();
+                .OrderBy(r => r.StepCompletion != null ? 0 : r.KeyboardShortcut ? 1 : r == repeatRun ? 3 : 2).FirstOrDefault();
             if (ready is null) { status = SequenceStatus; return; }
             if (ready.SourceValid is not null && !ready.SourceValid())
             {
-                if (ready.GroupCompletion is { } completion)
+                if (ready.StepCompletion is { } completion)
                 {
                     sequenceRuns.Remove(ready);
                     completion.TrySetResult(false);
@@ -237,8 +256,8 @@ internal sealed partial class FloatingWorkspace
             Dictionary<int,RoutedTap>? selections = null;
             if (targets.Length > 0)
             {
-                selections = await PrepareMemberTargets(ready, targets, due);
-                if (!sequenceRuns.Contains(ready) || !busy || !connected || cancelInFlight || IsDisposed || Disposing) return;
+                selections = await PrepareMemberTargets(ready, targets, due, revision);
+                if (revision != priorityRevision || !sequenceRuns.Contains(ready) || !busy || !connected || cancelInFlight || IsDisposed || Disposing) return;
                 if (ready.SourceValid?.Invoke() == false)
                 { CancelPendingInput("Group targeting unavailable or settings changed", "settings_changed"); return; }
             }
@@ -289,7 +308,13 @@ internal sealed partial class FloatingWorkspace
         {
             if (!IsDisposed && !Disposing) FailSession("Sequence delivery failed · " + error.Message);
         }
-        finally { sequenceReadPending = false; }
+        finally
+        {
+            sequenceReadPending = false;
+            // A higher priority request arrived while a target read was pending.
+            // Its run was not part of that snapshot. Re-select before dispatch.
+            if (revision != priorityRevision && !tapInFlight && busy && connected) SendNextTap();
+        }
     }
 
     private void FinishTapSequence()
