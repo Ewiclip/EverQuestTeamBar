@@ -30,7 +30,7 @@ internal sealed record KeySharing
 
     internal bool AllowsShortcut(ShortcutBinding binding, ShortcutFocus focus) =>
         focus == ShortcutFocus.Game || focus == ShortcutFocus.Chat &&
-            binding.Action == KeyboardShortcuts.Sharing && AllowToggleInChat;
+            KeyboardShortcuts.IsSharingToggle(binding.Action) && AllowToggleInChat;
 
     internal bool Includes(string name) => !Excluded.Contains(name, StringComparer.OrdinalIgnoreCase);
 

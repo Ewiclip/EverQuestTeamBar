@@ -111,8 +111,7 @@ internal sealed partial class TeamBarApplication : IDisposable
                 {
                     var preferences = new LocalUserSettingsStore(LocalUserSettingsStore.DefaultPath).Load();
                     host.RestoreAfterFollow = preferences.RestoreAfterFollow;
-                    host.SetKeyboardBindings(preferences.KeyboardBindings, preferences.Sharing);
-                    host.SetMouseSharing(preferences.MouseSharing);
+                    host.ApplyPassThroughSettings(preferences);
                 }
                 catch (Exception e) when (GroupCommandRunner.ReadFailure(e) || e is System.Text.Json.JsonException)
                 { host.GameViewStatus = "Could not load group button settings."; }

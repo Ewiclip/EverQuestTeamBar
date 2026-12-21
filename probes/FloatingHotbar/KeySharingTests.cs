@@ -152,6 +152,19 @@ internal sealed partial class KeyboardShortcutListener
         sharing = sharing with { AllowToggleInChat = true, Enabled = false };
         Tap("S"); Tap("1"); Tap("M");
         check(fired.SequenceEqual([KeyboardShortcuts.Sharing]), "Only the opted-in toggle can enable pass-through during chat.");
+        var priorBindings=listener.bindings;
+        fired.Clear();
+        listener.bindings=Index(PassThroughSettings.Triggers([
+            new(KeyboardShortcuts.MouseSharing,"S"),new(KeyboardShortcuts.Sharing,"S")]));
+        Key("S",0,0);Key("S",0,0);Key("S",0,0x80);listener.DispatchReleased(7,0);
+        check(fired.SequenceEqual([KeyboardShortcuts.Sharing]),"A held shared toggle produces one command, not two competing toggles.");
+        Tap("S");
+        check(fired.SequenceEqual([KeyboardShortcuts.Sharing,KeyboardShortcuts.Sharing]),"The next shared-key press produces one new toggle.");
+        fired.Clear();
+        listener.bindings=Index([new(KeyboardShortcuts.MouseSharing,"S")]);
+        Tap("S");
+        check(fired.SequenceEqual([KeyboardShortcuts.MouseSharing]),"A mouse-only shortcut works with the common chat permission.");
+        listener.bindings=priorBindings;
         fired.Clear();
         sharing = sharing with { AllowToggleInChat = false, Enabled = true };
         Tap("S"); Tap("1"); Tap("A");

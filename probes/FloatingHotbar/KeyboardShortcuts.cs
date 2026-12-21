@@ -33,6 +33,8 @@ internal sealed record GroupCommand(string Name, string Trigger, string KeyPrefi
 internal static class KeyboardShortcuts
 {
     internal const string Master = "keyboard-control", Buttons = "button-shortcuts", Overlays = "spell-overlays";
+    internal const string MouseSharing = "toggle-mouse-sharing";
+    internal static bool IsSharingToggle(string action) => action is Sharing or MouseSharing;
     internal const string Sharing = "toggle-key-sharing", Forward = "share-key:", Switch = "switch-character:";
     internal static string SwitchTo(string name) => Switch + name.ToUpperInvariant();
     internal static ShortcutChoice[] ButtonChoices(string prefix, string id, string name) =>
@@ -49,7 +51,7 @@ internal static class KeyboardShortcuts
     internal static bool IsButton(string action) => action.StartsWith(ButtonPrefix, StringComparison.Ordinal);
 
     internal static bool Applies(string action, string prefix) =>
-        action is Master or Buttons or Overlays or Sharing || IsSwitch(action) || GroupCommand.FromTrigger(action) != null || action.StartsWith(prefix, StringComparison.Ordinal);
+        action is Master or Buttons or Overlays or Sharing or MouseSharing || IsSwitch(action) || GroupCommand.FromTrigger(action) != null || action.StartsWith(prefix, StringComparison.Ordinal);
 
     internal static readonly ShortcutChoice[] PageChoices =
     [
@@ -57,6 +59,7 @@ internal static class KeyboardShortcuts
         new(Buttons, "Toggle saved-button shortcuts"),
         new(Overlays, "Toggle action docks"),
         new(Sharing, "Toggle key pass-through"),
+        new(MouseSharing, "Toggle mouse sharing"),
         new(GroupCommand.Follow.Trigger, GroupCommand.Follow.Title),
         new(GroupCommand.Assist.Trigger, GroupCommand.Assist.Title)
     ];
@@ -80,6 +83,8 @@ internal static class KeyboardShortcuts
         var next = existing.Where(b => b.Action != choice.Action).ToList();
         if (choice.Chord.Length == 0) return next.ToArray();
         var chord = SpellOverlayKey.Parse(choice.Chord);
+        if (IsSharingToggle(choice.Action) && chord == SpellOverlayKey.Parse("Ctrl+Alt+F11"))
+            throw new InvalidDataException("Ctrl+Alt+F11 is reserved for stopping mouse sharing. Choose a different toggle key.");
         string canonical = SpellOverlayKey.Format(chord.Key, chord.Modifiers);
         string Label(string id) => choices.FirstOrDefault(c => c.Id == id)?.Label ?? "a saved shortcut";
         // Global controls must not shadow a shortcut in any profile.
@@ -88,6 +93,7 @@ internal static class KeyboardShortcuts
         if (GroupCommand.IsOverride(choice.Action) && chord.Modifiers == 0 && chord.Scan is >= 0x3b and <= 0x40)
             throw new InvalidDataException("Use a different EQ hotbutton key. F1–F6 are reserved for targeting.");
         var clash = next.FirstOrDefault(b => !GroupCommand.IsOverride(choice.Action) && !GroupCommand.IsOverride(b.Action) &&
+            !(IsSharingToggle(choice.Action) && IsSharingToggle(b.Action)) &&
             (global || Applies(b.Action, prefix)) &&
             SpellOverlayKey.Parse(b.Chord) == chord);
         if (clash is not null)

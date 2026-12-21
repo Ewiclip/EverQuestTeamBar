@@ -283,8 +283,7 @@
      <RadioButton x:Name="SpellOverlaysTab" Content="Action Docks" GroupName="SettingsSection" Style="{StaticResource Mode}" Checked="SettingsTab_Changed" Margin="0,0,8,0" ToolTipService.ShowOnDisabled="True">
       <RadioButton.ContextMenu><ContextMenu><MenuItem Header="Action library…" Click="ActionLibrary_Click"/></ContextMenu></RadioButton.ContextMenu>
      </RadioButton>
-     <RadioButton x:Name="KeySharingTab" Content="Key Pass-through" GroupName="SettingsSection" Style="{StaticResource Mode}" Checked="SettingsTab_Changed" Margin="0,0,8,0"/>
-     <RadioButton x:Name="MouseSharingTab" Content="Mouse Sharing" GroupName="SettingsSection" Style="{StaticResource Mode}" Checked="SettingsTab_Changed" Margin="0,0,8,0"/>
+     <RadioButton x:Name="KeySharingTab" Content="Pass-throughs" GroupName="SettingsSection" Style="{StaticResource Mode}" Checked="SettingsTab_Changed" Margin="0,0,8,0"/>
      <RadioButton x:Name="DataCollectionTab" Content="Data Collection" GroupName="SettingsSection" Style="{StaticResource Mode}" Checked="SettingsTab_Changed" Margin="0,0,8,0" ToolTipService.ShowOnDisabled="True" Visibility="Collapsed"/>
      <RadioButton x:Name="ScreensTab" Content="Screens" GroupName="SettingsSection" Style="{StaticResource Mode}" Checked="SettingsTab_Changed">
       <RadioButton.ContextMenu><ContextMenu>
@@ -447,11 +446,26 @@
     <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
    </Style>
   </Grid.Resources>
-  <ScrollViewer x:Name="MouseSharingView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+  <Grid x:Name="PassThroughView" Visibility="Collapsed">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+   <StackPanel Margin="26,14,26,0">
+    <WrapPanel Margin="0,0,0,10">
+     <RadioButton x:Name="SharingKeysTab" Content="Keys" IsChecked="True" GroupName="PassThroughSection" Style="{StaticResource Mode}" Checked="PassThroughTab_Changed" Margin="0,0,8,0"/>
+     <RadioButton x:Name="MouseSharingTab" Content="Mouse Sharing" GroupName="PassThroughSection" Style="{StaticResource Mode}" Checked="PassThroughTab_Changed"/>
+    </WrapPanel>
+    <CheckBox x:Name="LinkPassThroughs" Content="Link Keys and Mouse Sharing" Click="LinkPassThroughs_Click"/>
+    <TextBlock x:Name="PassThroughLinkHint" Style="{StaticResource Hint}" Margin="0,5,0,0"/>
+   </StackPanel>
+  <ScrollViewer Grid.Row="1" x:Name="MouseSharingView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
    <StackPanel Margin="26,14,26,16">
     <Border Style="{StaticResource SharingCard}"><StackPanel>
      <CheckBox x:Name="ShareMouse" Content="Enable mouse sharing" Click="ShareMouse_Click"/>
      <TextBlock Style="{StaticResource Hint}" Text="Mirror left/right clicks and dragging from the active EQ window to the included characters. Your desktop cursor and focus stay on the source." Margin="0,10,0,12"/>
+     <WrapPanel>
+      <StackPanel x:Name="MouseToggleRow" MinWidth="390" Margin="0,0,16,0"/>
+      <CheckBox x:Name="AllowMouseToggleInChat" Content="Allow toggle even when chat is active" Click="AllowMouseToggleInChat_Click" VerticalAlignment="Center"/>
+     </WrapPanel>
+     <TextBlock x:Name="MouseShortcutFeedback" Style="{StaticResource FeedbackLine}" Foreground="{DynamicResource Unsaved}"/>
      <CheckBox x:Name="ShowMouseCursors" Content="Show a cursor in receiving windows" Click="ShareMouse_Click"/>
      <TextBlock Text="Ctrl+Alt+F11 stops mouse sharing" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" Margin="0,16,0,0"/>
     </StackPanel></Border>
@@ -468,7 +482,7 @@
     <TextBlock x:Name="MouseSharingFeedback" Style="{StaticResource Hint}" Margin="0,4,0,12" AutomationProperties.LiveSetting="Polite"/>
    </StackPanel>
   </ScrollViewer>
-  <ScrollViewer x:Name="KeySharingView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+  <ScrollViewer Grid.Row="1" x:Name="KeySharingView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
 
    <StackPanel Margin="26,14,26,16">
     <Border Style="{StaticResource SharingCard}">
@@ -532,6 +546,7 @@
     </Grid>
    </StackPanel>
   </ScrollViewer>
+  </Grid>
  <Grid x:Name="ReviewRoot" Background="{DynamicResource AppBackground}">
   <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <Grid x:Name="EditorBody" Margin="26,14,26,14">

@@ -10,7 +10,7 @@ public partial class SetupWindow
         if(!review)settings=settingsStore.Load();
         ShareMouse.IsChecked=settings.MouseSharing.Enabled;
         ShowMouseCursors.IsChecked=settings.MouseSharing.ShowCursors;
-        ShowMouseSharingCharacters();RefreshMouseSharingStatus();
+        ShowMouseSharingCharacters();RefreshMouseSharingStatus();ShowMouseSharingToggle();
     }
     private void ShowMouseSharingCharacters()
     {
@@ -29,9 +29,11 @@ public partial class SetupWindow
     {
         try
         {
-            if(!review)settingsStore.SaveMouseSharing(value);
-            settings=settings with {MouseSharing=value};
-            if(!review)TeamBarApplication.Current?.SetMouseSharing(value);
+            if(review)settings=PassThroughSettings.Mouse(settings,value);
+            else {settingsStore.SaveMouseSharing(value);settings=settingsStore.Load();}
+            if(!review)TeamBarApplication.Current?.ApplyPassThroughSettings(settings);
+            ShareKeys.IsChecked=settings.Sharing.Enabled;
+            ShowPassThroughLink();
             if(NeedsKeyboardSession && !review){restoreFloatingPending=true;TryConnectFloating();}
             ShareMouse.IsChecked=settings.MouseSharing.Enabled;
             ShowMouseCursors.IsChecked=settings.MouseSharing.ShowCursors;

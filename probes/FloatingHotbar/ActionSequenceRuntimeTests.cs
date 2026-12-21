@@ -80,6 +80,7 @@ internal static class ActionSequenceRuntimeTests
         Check(waits.All(f => ActionSequenceTargetGuard.CanWait(waiting, f, 10) && ActionSequenceTargetGuard.CanWait(waiting, f, 11) != ActionSequenceTargetGuard.Unreadable(f)),
             "A reader that stays broken still stops the repeat, but a missing target never does.");
         TeamBar.KeySharingTests.Run(Check);
+        TeamBar.PassThroughSettingsTests.Run(Check);
         ActionTargetReaderTests.Run(Check);
         Task.Run(() => GroupCommandTests.Run(Check)).GetAwaiter().GetResult();
         CollectorFormat.WriteNew(output, new { passed = true, checks, gameInput = false, processMemoryRead = false });

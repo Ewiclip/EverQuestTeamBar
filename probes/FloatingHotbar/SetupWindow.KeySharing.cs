@@ -7,7 +7,7 @@ public partial class SetupWindow
 {
     private bool NeedsKeyboardSession => settings.MouseSharing.Enabled || settings.Sharing.Enabled || settings.Sharing.ShowCharacterIcons ||
         settings.KeyboardBindings.Any(b => KeyboardShortcuts.IsSwitch(b.Action) ||
-            b.Action == KeyboardShortcuts.Sharing || GroupCommand.FromTrigger(b.Action) != null ||
+            KeyboardShortcuts.IsSharingToggle(b.Action) || GroupCommand.FromTrigger(b.Action) != null ||
             b.Action.StartsWith(KeyboardShortcuts.ProfilePrefix(profilePath), StringComparison.Ordinal));
 
     private string[] ShortcutNames() => clients.Select(c => c.Client.Character.Name)
@@ -29,7 +29,7 @@ public partial class SetupWindow
     private void ApplyShortcuts()
     {
         if (review) return;
-        TeamBarApplication.Current?.SetKeyboardBindings(settings.KeyboardBindings, settings.Sharing);
+        TeamBarApplication.Current?.ApplyPassThroughSettings(settings);
         if (NeedsKeyboardSession) { restoreFloatingPending = true; TryConnectFloating(); }
     }
 
@@ -50,7 +50,8 @@ public partial class SetupWindow
         if (!settings.KeyboardBindings.Any(b => ids.Contains(b.Action))) return;
         var bindings = settingsStore.UpdateKeyboardBindings(existing => existing.Where(b => !ids.Contains(b.Action)).ToArray());
         settings = settings with { KeyboardBindings = bindings };
-        if (!review) TeamBarApplication.Current?.SetKeyboardBindings(bindings, settings.Sharing);
+        settings = settingsStore.Load();
+        if (!review) TeamBarApplication.Current?.ApplyPassThroughSettings(settings);
     }
 
     private string ShortcutOverlap(ShortcutBinding[] bindings, params string[] actions)
@@ -171,10 +172,12 @@ public partial class SetupWindow
     {
         try
         {
-            if (!review) settingsStore.SaveSharing(sharing);
-            settings = settings with { Sharing = sharing };
+            if (review) settings = PassThroughSettings.Keys(settings, sharing);
+            else { settingsStore.SaveSharing(sharing); settings = settingsStore.Load(); }
             ApplyShortcuts();
             ShowSharingRows();
+            ShowPassThroughLink();
+            ShareMouse.IsChecked = settings.MouseSharing.Enabled;
             ShowButtonShortcuts();
             ShowKeyboardShortcutStatus(TeamBarApplication.Current?.KeyboardShortcutStatus ?? "");
         }

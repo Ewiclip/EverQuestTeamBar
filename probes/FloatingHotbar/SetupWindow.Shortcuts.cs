@@ -47,7 +47,7 @@ public partial class SetupWindow
         };
         if (!review && TeamBarApplication.Current is { } app) app.RestoreAfterFollow = settings.RestoreAfterFollow;
         AssistPanel.Configure(GroupCommand.Assist, RefreshBindings_Click);
-        try { if (!review) TeamBarApplication.Current?.SetKeyboardBindings(settings.KeyboardBindings, settings.Sharing); }
+        try { if (!review) TeamBarApplication.Current?.ApplyPassThroughSettings(settings); }
         catch (System.ComponentModel.Win32Exception error) { ShortcutStatus.Text = error.Message; }
     }
 
@@ -90,7 +90,7 @@ public partial class SetupWindow
         ShowSwitchRows();
         FollowPanel.TriggerRows.Children.Clear();
         AssistPanel.TriggerRows.Children.Clear();
-        foreach (var choice in KeyboardShortcuts.PageChoices.Where(c => c.Id != KeyboardShortcuts.Sharing))
+        foreach (var choice in KeyboardShortcuts.PageChoices.Where(c => !KeyboardShortcuts.IsSharingToggle(c.Id)))
             AddKeyRow(GroupCommand.FromTrigger(choice.Id) is { } command ? PanelFor(command).TriggerRows : ShortcutRows, choice);
         ShowGroupRows();
     }
@@ -208,10 +208,10 @@ public partial class SetupWindow
             string prefix = KeyboardShortcuts.ProfilePrefix(profilePath);
             var bindings = settingsStore.UpdateKeyboardBindings(existing => KeyboardShortcuts.Change(
                 existing, prefix, new(choice.Id, chord), CurrentShortcutChoices()));
-            settings = settings with { KeyboardBindings = bindings };
+            settings = settingsStore.Load();
             ApplyShortcuts();
             if (choice.IsButton) ButtonShortcutFeedback.Text = ShortcutOverlap(bindings, choice.Id);
-            if (choice.Id == KeyboardShortcuts.Sharing) SharingShortcutFeedback.Text = "";
+            if (KeyboardShortcuts.IsSharingToggle(choice.Id)) SharingShortcutFeedback.Text = MouseShortcutFeedback.Text = "";
             SettingsState.Text = "";
             SettingsState.SetResourceReference(C.TextBlock.ForegroundProperty, "Success");
             SettingsFeedback.Text = "";
@@ -220,7 +220,7 @@ public partial class SetupWindow
             System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
         {
             if (choice.IsButton) ButtonShortcutFeedback.Text = error.Message;
-            if (choice.Id == KeyboardShortcuts.Sharing) SharingShortcutFeedback.Text = error.Message;
+            if (KeyboardShortcuts.IsSharingToggle(choice.Id)) SharingShortcutFeedback.Text = MouseShortcutFeedback.Text = error.Message;
             else
             {
                 SettingsState.Text = "Check the shortcut";
@@ -229,9 +229,10 @@ public partial class SetupWindow
             }
         }
         if (choice.IsButton) ShowButtonShortcuts(false);
-        else if (choice.Id == KeyboardShortcuts.Sharing)
+        else if (KeyboardShortcuts.IsSharingToggle(choice.Id))
         {
-            ShowSharingToggle();
+            ShowSharingToggle(); ShowMouseSharingToggle(); ShowPassThroughLink();
+            ShareKeys.IsChecked = settings.Sharing.Enabled; ShareMouse.IsChecked = settings.MouseSharing.Enabled;
             SharingWarning.Text = ShortcutOverlap(settings.KeyboardBindings);
         }
         else { ShowShortcutRows(); ShowButtonShortcuts(); }

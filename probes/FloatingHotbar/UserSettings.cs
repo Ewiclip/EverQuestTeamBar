@@ -15,6 +15,7 @@ internal sealed record UserSettings
     public bool UnpinOverlaysWhenInactive { get; init; }
     public KeySharing Sharing { get; init; } = new();
     public MouseSharing MouseSharing { get; init; } = new();
+    public bool LinkPassThroughs { get; init; }
     public ShortcutBinding[] KeyboardBindings { get; init; } = [];
     public bool EnableScreenDetection { get; init; }
     public bool EnableSpellBarData { get; init; }
@@ -50,6 +51,7 @@ internal interface IUserSettingsStore
     void SaveUnpinOverlaysWhenInactive(bool enabled);
     void SaveSharing(KeySharing sharing);
     void SaveMouseSharing(MouseSharing sharing);
+    void SavePassThroughLink(bool linked);
     ShortcutBinding[] UpdateKeyboardBindings(Func<ShortcutBinding[], ShortcutBinding[]> update);
     void SaveScreenDetection(bool enabled);
     void SaveSpellBarData(bool enabled);
@@ -106,7 +108,7 @@ internal sealed class LocalUserSettingsStore(string path) : IUserSettingsStore
         json.Remove("hideOverlaysWhenInactive");
         var settings = json.Deserialize<UserSettings>(Options)!;
         Validate(settings);
-        return settings;
+        return PassThroughSettings.Normalize(settings);
     }
     public void Save(UserSettings settings) => Update(latest => latest with { Theme = settings.Theme });
     public void SaveSpellOverlaysLoaded(bool loaded) => Update(latest => latest with { SpellOverlaysLoaded = loaded });
@@ -118,8 +120,9 @@ internal sealed class LocalUserSettingsStore(string path) : IUserSettingsStore
         Update(latest => latest with { KeyboardBindings = result = update(latest.KeyboardBindings) });
         return result;
     }
-    public void SaveSharing(KeySharing sharing) => Update(latest => latest with { Sharing = sharing });
-    public void SaveMouseSharing(MouseSharing sharing) => Update(latest => latest with { MouseSharing = sharing });
+    public void SaveSharing(KeySharing sharing) => Update(latest => PassThroughSettings.Keys(latest, sharing));
+    public void SaveMouseSharing(MouseSharing sharing) => Update(latest => PassThroughSettings.Mouse(latest, sharing));
+    public void SavePassThroughLink(bool linked) => Update(latest => latest with { LinkPassThroughs = linked });
     public void SaveScreenDetection(bool enabled) => Update(latest => latest with { EnableScreenDetection = enabled });
     public void SaveSpellBarData(bool enabled) => Update(latest => latest with { EnableSpellBarData = enabled });
     public void SaveDataCollection(bool enabled) => Update(latest => latest with { EnableDataCollection = enabled });
@@ -143,7 +146,8 @@ internal sealed class LocalUserSettingsStore(string path) : IUserSettingsStore
         string destination = Path.GetFullPath(path); Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         using var fileLock = new FileStream(destination + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         // Preserve fields a future version may add, including changes saved by another open window.
-        var settings = update(Load()); Validate(settings);
+        var updated = update(Load()); Validate(updated);
+        var settings = PassThroughSettings.Normalize(updated);
         string temp = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -157,9 +161,10 @@ internal sealed class LocalUserSettingsStore(string path) : IUserSettingsStore
 
 internal sealed class MemoryUserSettingsStore(UserSettings? initial = null) : IUserSettingsStore
 {
-    private UserSettings value = initial ?? new();
+    private UserSettings value = PassThroughSettings.Normalize(initial ?? new());
     public UserSettings Load() => value;
-    public void SaveMouseSharing(MouseSharing sharing) {MouseSharing.Validate(sharing);value=value with {MouseSharing=sharing};}
+    public void SavePassThroughLink(bool linked) => value = PassThroughSettings.Normalize(value with { LinkPassThroughs = linked });
+    public void SaveMouseSharing(MouseSharing sharing) {MouseSharing.Validate(sharing);value=PassThroughSettings.Mouse(value,sharing);}
     public void Save(UserSettings settings) { LocalUserSettingsStore.Validate(settings); value = value with { Theme = settings.Theme }; }
     public void SaveSpellOverlaysLoaded(bool loaded) => value = value with { SpellOverlaysLoaded = loaded };
     public void SaveRestoreAfterFollow(bool enabled) => value = value with { RestoreAfterFollow = enabled };
@@ -168,10 +173,10 @@ internal sealed class MemoryUserSettingsStore(UserSettings? initial = null) : IU
     {
         var result = update(value.KeyboardBindings);
         KeyboardShortcuts.Validate(result);
-        value = value with { KeyboardBindings = result };
+        value = PassThroughSettings.Normalize(value with { KeyboardBindings = result });
         return result;
     }
-    public void SaveSharing(KeySharing sharing) { KeySharing.Validate(sharing); value = value with { Sharing = sharing }; }
+    public void SaveSharing(KeySharing sharing) { KeySharing.Validate(sharing); value = PassThroughSettings.Keys(value, sharing); }
     public void SaveScreenDetection(bool enabled) => value = value with { EnableScreenDetection = enabled };
     public void SaveSpellBarData(bool enabled) => value = value with { EnableSpellBarData = enabled };
     public void SaveDataCollection(bool enabled) => value = value with { EnableDataCollection = enabled };

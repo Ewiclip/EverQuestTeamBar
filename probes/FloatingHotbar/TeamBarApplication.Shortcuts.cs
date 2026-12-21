@@ -15,7 +15,7 @@ internal sealed partial class TeamBarApplication
         keySharing = sharing;
         RefreshSharingIndicator();
         groupKeys = bindings.Where(b => GroupCommand.IsOverride(b.Action)).ToArray();
-        bindings = bindings.Where(b => !GroupCommand.IsOverride(b.Action) && !KeyboardShortcuts.IsForward(b.Action)).Concat(sharing.Bindings()).ToArray();
+        bindings = PassThroughSettings.Triggers(bindings).Where(b => !GroupCommand.IsOverride(b.Action) && !KeyboardShortcuts.IsForward(b.Action)).Concat(sharing.Bindings()).ToArray();
         if (shortcutListener is null && bindings.Length == 0) return;
         shortcutListener ??= new(application.Dispatcher, CanUseShortcut, RunShortcut, CheckShortcutFocus,
             (binding, focus) => keySharing.AllowsShortcut(binding, focus), ForwardEdge, StopSharedKeys, PulseSharedKeys, ReleaseSharedModifiers);
@@ -60,7 +60,7 @@ internal sealed partial class TeamBarApplication
             application.Windows.OfType<OverlayButtonEditor>().Any(w => w.IsActive))) return false;
         if (binding.Action == KeyboardShortcuts.Master) return true;
         if (!keyboardShortcutsEnabled) return false;
-        if (binding.Action is KeyboardShortcuts.Buttons or KeyboardShortcuts.Sharing) return true;
+        if (binding.Action is KeyboardShortcuts.Buttons or KeyboardShortcuts.Sharing or KeyboardShortcuts.MouseSharing) return true;
         if (KeyboardShortcuts.IsSwitch(binding.Action)) return session is { Ready: true };
         if (KeyboardShortcuts.IsForward(binding.Action))
             return !teamBarActive && keySharing.Enabled && session is { Ready: true };
@@ -89,14 +89,13 @@ internal sealed partial class TeamBarApplication
                 }
                 ShowShortcutStatus();
             }
-            else if (binding.Action == KeyboardShortcuts.Sharing)
+            else if (KeyboardShortcuts.IsSharingToggle(binding.Action))
             {
-                var store = preferences;
-                var latest = store.Load();
-                var updated = latest.Sharing with { Enabled = !keySharing.Enabled };
-                store.SaveSharing(updated);
-                SetKeyboardBindings(latest.KeyboardBindings, updated);
-                foreach (var window in setups.Values) window.SharingChanged(updated);
+                var latest = preferences.Load();
+                if (binding.Action == KeyboardShortcuts.Sharing)
+                    preferences.SaveSharing(latest.Sharing with { Enabled = !keySharing.Enabled });
+                else preferences.SaveMouseSharing(latest.MouseSharing with { Enabled = !mouseSharing.Enabled });
+                ApplyPassThroughSettings(preferences.Load());
                 ShowShortcutStatus();
             }
             else if (KeyboardShortcuts.IsSwitch(binding.Action)) _ = SwitchCharacter(binding.Action);

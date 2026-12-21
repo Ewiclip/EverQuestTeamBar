@@ -167,6 +167,7 @@ internal static class UserSettingsTests
         public void SaveUnpinOverlaysWhenInactive(bool enabled) => throw new IOException("Simulated settings write failure.");
         public void SaveSharing(KeySharing sharing) => throw new IOException();
         public void SaveMouseSharing(MouseSharing sharing) => throw new IOException();
+        public void SavePassThroughLink(bool linked) => throw new IOException();
         public ShortcutBinding[] UpdateKeyboardBindings(Func<ShortcutBinding[], ShortcutBinding[]> update) => throw new IOException("Simulated settings write failure.");
         public void SaveScreenDetection(bool enabled) => throw new IOException("Simulated settings write failure.");
         public void SaveSpellBarData(bool enabled) => throw new IOException("Simulated settings write failure.");

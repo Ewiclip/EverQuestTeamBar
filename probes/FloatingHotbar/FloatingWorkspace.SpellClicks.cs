@@ -13,6 +13,7 @@ internal sealed partial class FloatingWorkspace
     internal Func<SpellOverlayLibrary> ReadSpellLibrary = SavedInputSettings.ReadOverlays;
     internal Func<int, long?, TargetCapture> ReadSpellTarget = (pid, started) => TargetDecoder.Capture(pid, started, MemoryFeature.SpellBarData);
     internal Func<SavedButton[]> ReadDockButtons = SpellDockRules.LoadButtons;
+    internal Func<long> ReadSpellForeground = () => Native.GetForegroundWindow().ToInt64();
     internal string SpellPipeName = SpellOverlayInputPipe.Name;
     private void StartSpellInputServer()
     {
@@ -27,7 +28,13 @@ internal sealed partial class FloatingWorkspace
             try { BeginInvoke(async () =>
             {
                 try { completion.TrySetResult(await HandleSpellRequest(request, pid)); }
-                catch (Exception error) { completion.TrySetResult(new(false, error.Message)); }
+                catch (Exception error)
+                {
+                    if (request.Kind is "tap" or "dock-tap")
+                        Write("spell_click_rejected", new { request.OverlayId, request.SpellId, request.ButtonId,
+                            reason = error.Message });
+                    completion.TrySetResult(new(false, error.Message));
+                }
             }); }
             catch (InvalidOperationException) { completion.TrySetResult(new(false, "The floating bar closed.")); }
             return completion.Task;
@@ -96,8 +103,7 @@ internal sealed partial class FloatingWorkspace
         // losing focus or target data. It can never authorize new input.
         if (request.Kind == "stop-repeat") return new(true, StopRepeating(actionKey) ? "Repeat stopped" : "Repeat already stopped", false,
             RepeatingActionKey: repeatingActionKey);
-        if (request.Foreground == 0 || Native.GetForegroundWindow().ToInt64() != request.Foreground || request.Foreground == request.Window)
-            return new(false, "Click cancelled · focus changed.");
+        if (CheckSpellFocus(request, "received") is { } focusRejected) return focusRejected;
         if (StopRepeating(actionKey)) return new(true, "Repeat stopped", false, RepeatingActionKey: null);
         if (cancelInFlight || !CanStartSequence(request.Repeat)) return new(false, "Previous request still finishing · click again", false, RepeatingActionKey: repeatingActionKey);
         if (!CheckIdentities()) return SpellStatus();
@@ -120,10 +126,27 @@ internal sealed partial class FloatingWorkspace
             return capture;
         }
         Func<SpellSendCheck>? verifyAbility = null;
+        bool abilityRejectionLogged = false;
+        AbilityAction? ReadCheckedAbility(DetectedClient client, SpellWatch rule, string stage)
+        {
+            var action = SpellOverlayClickRules.ReadAction(client, rule, out string? problem);
+            var check = SpellOverlayClickRules.CheckSend(rule, action, request);
+            if (check != SpellSendCheck.Allowed && !abilityRejectionLogged)
+            {
+                abilityRejectionLogged = true;
+                Write("spell_ability_rejected", new { stage, request.OverlayId, request.SpellId,
+                    client.ProcessId, client.UserAssigned, client.ClientChannel, client.BuildSha256,
+                    rule.AutoKey, result = check.ToString(), problem,
+                    requestedKey = request.Key, requestedSource = request.AbilitySource,
+                    detectedKey = action?.Key, detectedSource = action?.Identity,
+                    binding = action?.Binding, seconds = action?.Seconds, inputSent = false });
+            }
+            return action;
+        }
         AbilityAction? ReadAbility(DetectedClient client, SpellWatch rule)
         {
-            verifyAbility = () => SpellOverlayClickRules.CheckSend(rule, SpellOverlayClickRules.ReadAction(client, rule), request);
-            return SpellOverlayClickRules.ReadAction(client, rule);
+            verifyAbility = () => SpellOverlayClickRules.CheckSend(rule, ReadCheckedAbility(client, rule, "before_send"), request);
+            return ReadCheckedAbility(client, rule, "resolve");
         }
         RoutedTap[] taps;
         try
@@ -140,7 +163,7 @@ internal sealed partial class FloatingWorkspace
             AppInputSession.Current?.RequestRosterRefresh();
             return new(false, error.Message, RefreshCharactersRequired: true);
         }
-        if (Native.GetForegroundWindow().ToInt64() != request.Foreground) return new(false, "Click cancelled · focus changed.");
+        if (CheckSpellFocus(request, "resolved") is { } resolvedFocusRejected) return resolvedFocusRejected;
         if (taps.FirstOrDefault()?.GroupAction is { } trigger)
         {
             bool dispatched = DispatchGroupButton(trigger, (nint)request.Foreground, SourceUnchanged);
@@ -175,6 +198,25 @@ internal sealed partial class FloatingWorkspace
         Write("spell_click_requested", new { id = sequence, request.OverlayId, request.SpellId, request.GroupId, request.ButtonId, targets = taps.Select(t => new { t.Label, t.Key }) });
         return new(true, (request.Repeat ? "Repeating · click to stop · " : "Requested ")
             + string.Join(" · ", taps.Select(t => t.Key + " on " + t.Label)), false, RepeatingActionKey: repeatingActionKey);
+    }
+    private SpellClickReply? CheckSpellFocus(SpellClickRequest request, string stage)
+    {
+        long foreground = ReadSpellForeground();
+        string? reason = request.Foreground == 0 ? "no_foreground"
+            : request.Foreground == request.Window ? "overlay_foreground"
+            : foreground != request.Foreground ? "foreground_changed" : null;
+        if (reason is null) return null;
+        GetWindowThreadProcessId((nint)request.Foreground, out uint expectedProcess);
+        GetWindowThreadProcessId((nint)foreground, out uint actualProcess);
+        Write("spell_click_focus_rejected", new { stage, reason, request.OverlayId, request.SpellId, request.ButtonId,
+            overlayWindow = request.Window, expectedWindow = request.Foreground, actualWindow = foreground,
+            expectedProcess, actualProcess, hostProcess = Environment.ProcessId,
+            expectedIsGame = current.Any(c => c.Window == request.Foreground),
+            actualIsGame = current.Any(c => c.Window == foreground), inputSent = false });
+        return new(false, reason == "overlay_foreground" ? "Click cancelled · the action dock has focus. Select EQ, then click again."
+            : reason == "no_foreground" ? "Click cancelled · no active window was detected."
+            : stage == "received" ? "Click cancelled · focus changed before the sender received it."
+            : "Click cancelled · focus changed while checking the ability.");
     }
     private static SpellClickReply MissingSpellRegistration => new(false, "Reconnecting spell buttons · click again when ready", ReconnectRequired: true);
     private bool HasSpellRegistration(SpellClickRequest request, int requester)

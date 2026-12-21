@@ -1,6 +1,10 @@
 # Share mouse input
 
-Open **Mouse Sharing**, check the characters that should send and receive input, and turn on **Enable mouse sharing**. Mouse sharing is off by default. It uses the existing sender connection and requires Screen Detection and at least two connected characters. Its character selection is independent of Key Pass-through and applies across personas.
+Open **Pass-throughs → Mouse Sharing**, check the characters that should send and receive input, and turn on **Enable mouse sharing**. Mouse sharing is off by default. It uses the existing sender connection and requires Screen Detection and at least two connected characters. Its character selection is independent of Keys and applies across personas.
+
+Record **Toggle mouse sharing** to control it from the keyboard. **Link Keys and Mouse Sharing** keeps both enabled switches together; either shortcut controls both. Assigning the same shortcut links them automatically, and one press runs just one toggle. Change or clear one shortcut before unlinking. Linking differing states turns both off. **Allow toggle even when chat is active** is one shared preference for both shortcuts.
+
+**Ctrl+Alt+F11** remains the dedicated mouse stop and cannot be assigned as either toggle. With linked switches, it stops both channels. A mouse-sharing startup or input error also disables both when linked; a temporary wait for a sender connection does not change the saved switches.
 
 Left/right clicks and held drags in the active included EQ window are mirrored to the other included windows. **Show a cursor in receiving windows** displays the position acknowledged by each receiver. Your desktop cursor and foreground window stay on the source. The click used to activate a new source is not shared.
 

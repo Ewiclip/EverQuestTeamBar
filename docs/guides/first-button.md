@@ -26,7 +26,9 @@ In **Action Buttons**, select a custom button and record **Activate shortcut** t
 
 In **Settings → Keyboard Shortcuts**, record a **Switch to character** key for each name. For example, use **Shift+Alt+1** and **Shift+Alt+2**. Switching follows a verified character through persona changes. Use a connected EQ window or Team Bar to trigger shortcuts.
 
-Open the **Key Pass-through** tab next to **Action Docks**. Turn on **Enable key pass-through** to share key presses and releases from the active EQ window with other included characters. Hold a movement key and tap a second key, then release each independently. Record an optional toggle shortcut here and choose which keys to share.
+Open **Pass-throughs → Keys** next to **Action Docks**. Turn on **Enable key pass-through** to share key presses and releases from the active EQ window with other included characters. Hold a movement key and tap a second key, then release each independently. Record an optional toggle shortcut here and choose which keys to share.
+
+The **Mouse Sharing** subtab has its own toggle shortcut. **Link Keys and Mouse Sharing** keeps their enabled switches together, including when you use either shortcut. Assigning the same shortcut automatically links them and runs one toggle. Change or clear one shortcut before unlinking. If their states differ when linked, both turn off; you can then enable both with either switch. Character selections and key filters remain separate.
 
 - **All** shares every supported key and its Shift, Ctrl and Alt combinations.
 - **White List Only** shares the keys you record with **+ Add key**. Existing settings use this mode. New lists start with the number row.
@@ -38,7 +40,7 @@ Click a listed combination to remove it. Each list is saved separately when you 
 
 The same key filter applies whether chat is open or closed on each character. Keys such as **/**, **R** and **Enter** can open or close chat on the other characters too. **Typing can trigger game actions on characters whose chat is closed.** Turn pass-through off before entering private text or whenever you want to type on just one character.
 
-**Allow toggle even when chat is active** lets you turn pass-through on or off while typing. EQ still receives the shortcut, so choose a combination you’re unlikely to type in a message. Other Team Bar shortcuts stay paused in chat. For example, if **Shift+F** is assigned to Follow, typing it in chat shares a capital F when your filter allows it, without triggering Follow.
+**Allow toggle even when chat is active** is shared by both toggle shortcuts and lets you turn pass-through on or off while typing. EQ still receives the shortcut, so choose a combination you’re unlikely to type in a message. Other Team Bar shortcuts stay paused in chat. For example, if **Shift+F** is assigned to Follow, typing it in chat shares a capital F when your filter allows it, without triggering Follow.
 
 Select **Show a keyboard icon on each EQ window** to see and edit participation. Click the keyboard to exclude a character from both sending and receiving. Click again to include them. This updates the character checkboxes and leaves the global switch alone. The overall indicator has its own setting.
 

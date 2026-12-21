@@ -1,5 +1,13 @@
 # Team Bar release history
 
+## 0.1.0-beta.40.1
+
+- Keys and Mouse Sharing now share a Pass-throughs tab with separate subtabs.
+- Record a toggle shortcut for Mouse Sharing. Optionally link both switches so either toggle or switch controls both. Using the same shortcut automatically links them and sends one toggle; change one shortcut before unlinking. Linking mismatched states turns both off.
+- Linked channels stop together when mouse sharing is stopped with Ctrl+Alt+F11 or cannot start. Character selections and key filters stay separate. Both toggle shortcuts use the same optional permission to work while EQ chat is active.
+- Diagnostic update for rejected Action Dock clicks. Clearer messages and session logs distinguish an active dock from focus changes and record automatic ability/shortcut mismatches. This does not yet confirm or fix the reported casting failure.
+- Adds support for beta patch versions in future update checks. Download this installer directly: release 40 and earlier do not recognize patch versions such as 40.1.
+
 ## 0.1.0-beta.40
 
 - Close all EverQuest clients before installing this update.

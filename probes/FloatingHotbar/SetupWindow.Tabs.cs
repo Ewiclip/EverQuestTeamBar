@@ -63,8 +63,10 @@ public partial class SetupWindow
         if (!initialized) return;
         if (settingsOpen) ShowGeneralSettings(false);
         bool spells = SpellOverlaysTab.IsChecked == true;
-        bool sharing = KeySharingTab.IsChecked == true;
-        bool mouse = MouseSharingTab.IsChecked == true;
+        bool passThroughs = KeySharingTab.IsChecked == true;
+        bool sharing = passThroughs && SharingKeysTab.IsChecked == true;
+        bool mouse = passThroughs && MouseSharingTab.IsChecked == true;
+        PassThroughView.Visibility = passThroughs ? W.Visibility.Visible : W.Visibility.Collapsed;
         bool data = DataCollectionTab.IsChecked == true;
         bool screens = ScreensTab.IsChecked == true;
         ReviewRoot.Visibility = spells || sharing || mouse || data || screens ? W.Visibility.Collapsed : W.Visibility.Visible;
@@ -78,6 +80,7 @@ public partial class SetupWindow
         else spellEditor?.FlushAutoSave();
         if (sharing) ShowKeySharingPage();
         if (mouse) ShowMouseSharingPage();
+        if (passThroughs) ShowPassThroughLink();
     }
     internal void CloseForExit() { closingApplication = true; Close(); closingApplication = false; }
 }

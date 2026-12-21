@@ -14,6 +14,7 @@ internal static class SettingsTests
         var checks = new List<string>();
         void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); checks.Add(message); }
         var app = new W.Application { ShutdownMode = W.ShutdownMode.OnExplicitShutdown };
+        TeamBarApplication.TestLinkedMouseStop(Check);
         SynchronizationContext.SetSynchronizationContext(new W.Threading.DispatcherSynchronizationContext(app.Dispatcher));
         var team = new TeamDefinition(1, [new("fellwort", "Fellwort")], [new("shaman", "fellwort", "Shaman")], []);
         string profile = Path.Combine(directory, "team.json"); TeamEditing.Save(profile, team, []);
@@ -208,11 +209,24 @@ public partial class SetupWindow
         check(settingsStore.Load().MouseSharing is {Enabled:false,ShowCursors:false},"Hiding receiving cursors does not enable mouse input.");
         RenderSettings(Path.Combine(directory,"mouse-sharing.png"));
         ShowGeneralSettings(true);Settle();
-        check(!MouseSharingView.IsVisible && MouseSharingTab.IsChecked==false,"Settings hides and deselects Mouse Sharing.");
-        MouseSharingTab.IsChecked=true;Settle();
+        check(!MouseSharingView.IsVisible && KeySharingTab.IsChecked==false,"Settings hides and deselects Pass-throughs.");
+        KeySharingTab.IsChecked=true;Settle();
         check(ShowMouseCursors.IsChecked==false && MouseSharingCharacters.Children.OfType<C.CheckBox>().Single().IsChecked==false,
             "Mouse options persist after switching tabs.");
 
+        var mouseToggle=KeyboardShortcuts.PageChoices.Single(c=>c.Id==KeyboardShortcuts.MouseSharing);
+        SaveKeyboardShortcut(toggleChoice,"Ctrl+F8");
+        SaveKeyboardShortcut(mouseToggle,"Ctrl+F8");Settle();
+        check(PassThroughView.IsVisible && MouseSharingView.IsVisible && LinkPassThroughs.IsChecked==true &&
+            !LinkPassThroughs.IsEnabled && settingsStore.Load().LinkPassThroughs && MouseToggleRow.Children.Count==1,
+            "Matching mouse and key shortcuts visibly link the switches inside Pass-throughs.");
+        SaveKeyboardShortcut(mouseToggle,"Ctrl+F9");
+        LinkPassThroughs.IsChecked=false;Click(LinkPassThroughs);
+        check(LinkPassThroughs.IsEnabled && !settingsStore.Load().LinkPassThroughs,"Changing a shared shortcut permits unlinking.");
+        SaveKeyboardShortcut(mouseToggle,"");SaveKeyboardShortcut(toggleChoice,"");
+        SharingKeysTab.IsChecked=true;Settle();
+        check(KeySharingView.IsVisible && !MouseSharingView.IsVisible && KeySharingTab.Content as string=="Pass-throughs",
+            "Keys and Mouse Sharing are mutually exclusive subtabs of Pass-throughs.");
         Click(AddSharedKey); KeyRecorder.Complete("Alt+Shift+1");
         check(SharingKeys.Children.Count == 1 && SharingWarning.Text.Contains("already"), "Duplicate exclusions are rejected.");
         Click(ShareWhiteList);
