@@ -129,7 +129,7 @@ public partial class SetupWindow
             KeyRecorder.Stop();
         var connected = clients.Select(c => c.Client).Concat(AppInputSession.Current?.ShortcutClients ?? [])
             .Where(c => !c.UserAssigned).DistinctBy(c => c.ProcessId).OrderBy(c => c.Character.Name)
-            .Select(c => (c.Character, Bindings: GroupHotbutton.Read(c))).ToArray();
+            .Select(c => (c.Character, Bindings: GroupHotbutton.ReadForGroup(c))).ToArray();
         ShowGroupRows(GroupCommand.Follow, FollowPanel, connected);
         ShowGroupRows(GroupCommand.Assist, AssistPanel, connected);
     }

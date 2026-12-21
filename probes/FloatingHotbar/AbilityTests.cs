@@ -119,6 +119,28 @@ internal sealed partial class SpellOverlayWindow
             Map(ability, slots,binding,"KEYMAPPING_HOT4_8_1=30").Key is null &&
             Map(ability, ["[HotButtons3]","Page1Button8=E606,@-1,0,0,Social,"],binding).Key is null,
             "Direct AA keys require a unique binding and exclude socials and ambiguous pages.");
+        static AbilityKeys OnPage(string[] placements, byte before, byte after)
+        {
+            byte[] first = new byte[11], second = new byte[11];
+            first[2] = before;
+            second[2] = after;
+            return new(new GroupHotbutton.SavedBindings(placements, ["[KeyMaps]", binding])
+                { Pages = HotbarPages.FromReadings(first, second) });
+        }
+        string[] shared = [.. slots, "Page2Button8=E122,@-1,0,0,,"];
+        var firstPage = OnPage(shared, 0, 0);
+        var secondPage = OnPage(shared, 1, 1);
+        var otherAA = ability with { Id = 2 };
+        check(firstPage.Bind(ability) == aa && firstPage.Bind(otherAA).Key is null &&
+            secondPage.Bind(aa) is { Key: null, Seconds: 52000 } &&
+            secondPage.Bind(otherAA) is { Key: "A", Binding: "Hotbar 3 · page 2 · button 8" },
+            "When a hotbar slot changes page, only the active AA receives the shortcut and cooldown data stays available.");
+        check(OnPage(slots, 1, 1).Bind(ability).Key is null && OnPage(slots, 0, 1).Bind(ability).Key is null &&
+            OnPage(slots, 10, 10).Bind(ability).Key is null && OnPage(slots, 0, 1).Bind(gem) == auto,
+            "An inactive, changing or invalid page blocks even a unique AA placement without affecting spell gems.");
+        check(OnPage([.. slots, "Page1Button8=E122,@-1,0,0,,"], 0, 0).Bind(ability).Key is null &&
+            OnPage([.. slots, "Page2Button8=E606,@-1,0,0,Social,"], 1, 1).Bind(ability).Key is null,
+            "Selecting a page cannot resolve duplicate slot definitions or reinterpret a social as a direct AA.");
 
         var records = new Dictionary<int,LocalSpellRecord>
         {
@@ -178,6 +200,10 @@ internal sealed partial class SpellOverlayWindow
         var ready = aa with { Seconds = 0 };
         var tap = Resolve(ready);
         check(tap.Key == "A", "Automatic clicks independently resolve and validate the saved source.");
+        var movedPage = OnPage([.. slots, "Page2Button8=E606,@-1,0,0,,"], 1, 1).Bind(ready);
+        check(movedPage.Key == ready.Key && SpellOverlayClickRules.CheckSend(rule, movedPage, request) == SpellSendCheck.Changed &&
+            SpellOverlayClickRules.CheckSend(rule, secondPage.Bind(ready), request) == SpellSendCheck.Changed,
+            "Changing pages after a click cancels the prior AA request even if both pages use the same key.");
         check(SpellOverlayClickRules.CheckSend(rule,aa,request)==SpellSendCheck.Cooling &&
             SpellOverlayClickRules.CheckSend(rule,ready,request)==SpellSendCheck.Allowed &&
             SpellOverlayClickRules.CheckSend(rule,aa with { Seconds=null },request)==SpellSendCheck.Allowed,

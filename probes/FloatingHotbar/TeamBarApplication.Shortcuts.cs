@@ -26,13 +26,18 @@ internal sealed partial class TeamBarApplication
         expected.ClientChannel == "Live" && !expected.UserAssigned && actual.Installation?.Channel == "Live" &&
         actual.ProcessId == expected.ProcessId && actual.StartedUtcTicks == expected.StartedUtcTicks && actual.Window == expected.Window;
 
+    private static nint ShortcutWindow(ShortcutBinding binding, nint foreground, AppInputSession? session) =>
+        GroupCommand.FromTrigger(binding.Action) != null || session != null && binding.Action.StartsWith(session.ShortcutProfilePrefix, StringComparison.Ordinal)
+            ? (nint)GameViewWindows.InputRoot(foreground.ToInt64()) : foreground;
+
     private Task<ShortcutFocus> CheckShortcutFocus(ShortcutBinding binding, nint foreground)
     {
         if (GetWindowThreadProcessId(foreground, out uint owner) == 0) return Task.FromResult(ShortcutFocus.Blocked);
         // Team Bar text boxes and recorders are already handled by CanUseShortcut.
         if (owner == Environment.ProcessId) return Task.FromResult(ShortcutFocus.Game);
         var session = AppInputSession.Current;
-        var client = session?.ShortcutClients.FirstOrDefault(c => c.Window == foreground.ToInt64() && c.ProcessId == owner);
+        var window = ShortcutWindow(binding, foreground, session);
+        var client = session?.ShortcutClients.FirstOrDefault(c => c.Window == window.ToInt64() && c.ProcessId == owner);
         bool toggle = KeyboardShortcuts.IsSharingToggle(binding.Action);
         if (toggle) client ??= AppInputSession.LoadingToggleWindow(foreground, owner);
         if (client == null) return Task.FromResult(ShortcutFocus.Blocked);
@@ -65,7 +70,7 @@ internal sealed partial class TeamBarApplication
             GetWindowThreadProcessId(foreground, out uint owner) == 0) return false;
         var session = AppInputSession.Current;
         bool teamBarActive = owner == Environment.ProcessId;
-        if (!teamBarActive && session?.OwnsShortcutWindow(foreground, owner) != true &&
+        if (!teamBarActive && session?.OwnsShortcutWindow(ShortcutWindow(binding, foreground, session), owner) != true &&
             !(KeyboardShortcuts.IsSharingToggle(binding.Action) && AppInputSession.LoadingToggleWindow(foreground, owner) != null))
             return false;
         if (teamBarActive && (setups.Values.Any(w => w.IsRecordingKeyboardShortcut) ||
@@ -126,7 +131,7 @@ internal sealed partial class TeamBarApplication
                 else SpellOverlayManagerWindow.Open(restore: true);
             }
             else if (GroupCommand.FromTrigger(binding.Action) is { } command)
-                GroupShortcut(command, Native.GetForegroundWindow());
+                GroupShortcut(command, (nint)GameViewWindows.InputRoot(Native.GetForegroundWindow().ToInt64()));
             else if (AppInputSession.Current is { } session)
                 UpdateInputStatus(session.RunButtonShortcut(binding.Action), session.Profile);
         }

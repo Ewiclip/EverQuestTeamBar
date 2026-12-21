@@ -100,7 +100,7 @@ public sealed class GroupActionDetails : C.Border
             var character = client.Character;
             string? manual = action.Key(bindings, character);
             GroupHotbutton.SavedBindings? saved = null;
-            GroupHotbutton.SavedBindings Read() => saved ??= GroupHotbutton.Read(client);
+            GroupHotbutton.SavedBindings Read() => saved ??= GroupHotbutton.ReadForGroup(client);
             string key = manual is null ? "Automatic · " + Read().Find(action).Detail : "Manual override · " + manual;
             if (includeRestore) key += "\nLast target · " + (Read().LastTargetKey() ?? "No usable key");
             rows.Children.Add(Label("Text", $"{character.Name} · {character.Class}"));

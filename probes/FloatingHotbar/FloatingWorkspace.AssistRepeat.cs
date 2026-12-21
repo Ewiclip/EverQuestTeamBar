@@ -25,19 +25,29 @@ internal sealed partial class FloatingWorkspace
     private (bool Ok, string Message) DispatchGroupButton(StandaloneButton button, nint foreground,
         Func<bool> unchanged, bool repeat, long sourceWindow = 0, bool keyboard = false)
     {
-        if (button.Preset is not { } command || TeamBarApplication.Current is not { } app ||
-            foreground == 0 || foreground != Native.GetForegroundWindow() ||
-            AppInputSession.Current?.UsesWorkspace(this) != true || !unchanged() ||
-            current.SingleOrDefault(c => c.Window == foreground.ToInt64()) is not { UserAssigned: false, ClientChannel: "Live" } leader)
-            return (false, "Select a connected EQ window.");
-        if (!repeat || command != GroupCommand.Assist)
-            return app.GroupShortcut(command, foreground, unchanged) == null
-                ? (false, "Wait for the current group command to finish.") : (true, "Group action requested");
+        if (button.Preset is not { } command) return (false, "The button changed. Refresh it and click again.");
+        var app = TeamBarApplication.Current;
+        var session = AppInputSession.Current;
+        string source = keyboard ? "shortcut" : sourceWindow == 0 ? "floating button" : "dock";
+        var senderCheck = ReadSenderWindow();
+        (bool Ok, string Message) Result(bool ok, string message)
+        {
+            RecordSenderCheck(command.Name, source, foreground.ToInt64(), senderCheck, ok, message, command);
+            return (ok, message);
+        }
+        if (app == null || session?.UsesWorkspace(this) != true || !session.Ready)
+            return Result(false, "The sender changed. Wait for it to reconnect and click again.");
+        if (!unchanged()) return Result(false, "The button or dock changed. Wait for it to refresh and click again.");
+        var check = senderCheck.Resolve(current, foreground.ToInt64(), group: true);
+        if (check.Leader is not { } leader) return Result(false, check.Problem!);
         if (!GameDataAccess.IsEnabled(MemoryFeature.SpellBarData))
-            return (false, "Enable column data to verify group members and targets.");
-        if (assistRepeat != null) return (false, "Stop the other repeating Assist button first.");
+            return Result(false, "Enable Spell Bar Data in Settings → Memory Reading to verify group members and targets.");
+        if (!repeat || command != GroupCommand.Assist)
+            return app.GroupShortcut(command, (nint)leader.Window, unchanged) == null
+                ? Result(false, "Wait for the current group command to finish.") : Result(true, "Group action requested");
+        if (assistRepeat != null) return Result(false, "Stop the other repeating Assist button first.");
         if (TeamBarApplication.AssistRecipients(current, leader, button).Length < 2)
-            return (false, "Select another connected character for repeated Assist.");
+            return Result(false, "Select another connected character for repeated Assist.");
         var run = new AssistRepeat(RepeatActionKeys.Saved(button.Id), button.RepeatInterval ?? ActionSequenceSettings.DefaultRepeatInterval,
             sourceWindow, keyboard, leader,
             () => GameDataAccess.IsEnabled(MemoryFeature.SpellBarData) && AppInputSession.Current?.UsesWorkspace(this) == true,
@@ -50,13 +60,13 @@ internal sealed partial class FloatingWorkspace
         Write("assist_repeat_started", new { actionKey = run.Key, keyboard, leaderProcessId = leader.ProcessId });
         Invalidate();
         CheckAssistRepeat();
-        return ReferenceEquals(run, assistRepeat) ? (true, AssistRepeatStatus) : (false, "Assist stopped · check the sending character.");
+        return ReferenceEquals(run, assistRepeat) ? Result(true, AssistRepeatStatus) : Result(false, "Assist stopped · check the sending character.");
     }
 
     private void CheckAssistRepeat()
     {
         if (assistRepeat is not { } run) return;
-        bool HasFocus() => TeamBarApplication.GroupFocusAllowed(ReadInputForeground(), run.Leader, current, repeatedAssist: true);
+        bool HasFocus() => TeamBarApplication.GroupFocusAllowed(GameViewWindows.InputRoot(ReadInputForeground()), run.Leader, current, repeatedAssist: true);
         bool HasSource() => ReferenceEquals(assistRepeat, run) && Ready && !cancelInFlight && !EqUiInputPause.Active && run.Valid() &&
             current.Any(c => !c.UserAssigned && Identity.Same(run.Leader, c)) &&
             (run.SourceWindow == 0 || IsWindow((nint)run.SourceWindow) && IsWindowVisible((nint)run.SourceWindow));

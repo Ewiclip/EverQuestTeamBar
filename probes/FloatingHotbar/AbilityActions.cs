@@ -70,6 +70,7 @@ internal sealed class AbilityKeys
     private readonly (string Name, int Code)[] keys;
     private readonly string? problem;
     private readonly List<(int Bar, int Page, int Slot, int? Activation)> slots = [];
+    private readonly HashSet<int> unselectedAAs = [];
     private static readonly Regex Hotbar = new(@"^\[HOTBUTTONS(\d{0,2})\]$");
     private static readonly Regex Slot = new(@"^PAGE([1-9]\d?)BUTTON([1-9]|1[012])$");
 
@@ -85,13 +86,21 @@ internal sealed class AbilityKeys
                 || number is < 1 or > 11) continue;
             var slot = Slot.Match(entry.Name);
             if (!slot.Success) continue;
+            int page = int.Parse(slot.Groups[1].Value);
             // E0..119 are socials. Direct AA buttons use 120 + the activation
             // number and no social label. A social can also run other commands.
             var fields = entry.Value.Split(',');
             int? activation = fields.Length >= 5 && fields[0].StartsWith('E') &&
                 int.TryParse(fields[0].AsSpan(1), out int index) && index > 120 &&
                 string.IsNullOrWhiteSpace(fields[4]) ? index - 120 : null;
-            slots.Add((number, int.Parse(slot.Groups[1].Value), int.Parse(slot.Groups[2].Value), activation));
+            // Without a page reader, keep every placement for the existing ambiguity check.
+            // With one, only a confirmed page may contribute slots, including non-AA conflicts.
+            if (files.Pages is { } pages && pages.Selected(number) != page)
+            {
+                if (activation is int id) unselectedAAs.Add(id);
+                continue;
+            }
+            slots.Add((number, page, int.Parse(slot.Groups[2].Value), activation));
         }
     }
 
@@ -118,6 +127,9 @@ internal sealed class AbilityKeys
         if (action.IsAA)
         {
             var matches = slots.Where(s => s.Activation == action.Id).ToArray();
+            if (matches.Length == 0)
+                return action with { Key = null, Binding = unselectedAAs.Contains(action.Id)
+                    ? "No confirmed active hotbar page for this AA" : "No direct AA button saved" };
             var found = new List<AbilityAction>();
             foreach (var s in matches)
             {
@@ -125,8 +137,7 @@ internal sealed class AbilityKeys
                 var key = Explicit($"KEYMAPPING_HOT{s.Bar}_{s.Slot}_");
                 if (key is not null) found.Add(action with { Key = key, Binding = $"Hotbar {s.Bar} · page {s.Page} · button {s.Slot}" });
             }
-            return found.Count == 1 ? found[0] : action with { Binding = matches.Length == 0
-                ? "No direct AA button saved" : "No unique saved AA shortcut" };
+            return found.Count == 1 ? found[0] : action with { Key = null, Binding = "No unique saved AA shortcut" };
         }
         int gem = action.Gem;
         string prefix = $"KEYMAPPING_CAST{gem}_";

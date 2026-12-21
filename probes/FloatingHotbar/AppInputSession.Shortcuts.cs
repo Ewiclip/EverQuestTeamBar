@@ -103,8 +103,7 @@ internal sealed partial class FloatingWorkspace
             : Routing.Resolve(live.Team, team!.Id, live.Clients);
         if (taps.Length == 0) return "No active recipients for this button.";
 
-        taps = Routing.ForForeground(taps, current, Native.GetForegroundWindow().ToInt64());
-        if (taps.Length == 0) return "Select a connected EQ window with another character connected.";
+        if (FilterSender(ref taps, ReadInputForeground(), "shortcut") is { } blocked) return blocked;
         var currentButtons = appliedButtons;
         var currentTeam = live.Team;
         busy = true;

@@ -7,6 +7,26 @@ internal static class GroupCommandTests
         var leader = new DetectedClient(1, 1, 1, 0, new("Oak", 2, 130));
         var first = new DetectedClient(2, 2, 2, 0, new("Elm", 10, 130));
         var second = new DetectedClient(3, 3, 3, 0, new("Ash", 16, 130));
+        var foreground = new FloatingWorkspace.SenderWindow(1, 1, 1, true);
+        var child = foreground with { Active = 43 };
+        DetectedClient[] connected = [first, second, leader];
+        check(foreground.Resolve(connected, 1, true).Leader == leader && child.Resolve(connected, 43, true).Leader == leader &&
+            child.Resolve(connected, 43, false).Leader == leader, "A verified active EQ window or its child identifies the sender regardless of roster order.");
+        check(child.Resolve(connected, 1, true).Problem!.Contains("Focus changed") &&
+            (child with { Owner = 2 }).Resolve(connected, 43, true).Leader == null &&
+            (child with { Root = 43 }).Resolve(connected, 43, true).Problem!.Contains("dialogs"),
+            "A different foreground, a different process or a separate window in the same process cannot claim the leader.");
+        check((foreground with { Owner = (uint)Environment.ProcessId }).Resolve(connected, 1, true).Problem!.Contains("Team Bar") &&
+            (foreground with { Owner = 0 }).Resolve(connected, 1, true).Leader == null &&
+            foreground.Resolve([first,second], 1, true).Problem!.Contains("isn’t connected") &&
+            (foreground with { IsGame = false }).Resolve([first,second], 1, true).Problem!.Contains("Another app"),
+            "Team Bar, unavailable focus, an unenrolled EQ window and another app have distinct sender checks.");
+        check(foreground.Resolve([leader,leader,first], 1, true).Leader == null &&
+            foreground.Resolve([leader, first with { UserAssigned = true }], 1, true).Problem!.Contains("another") &&
+            foreground.Resolve([leader with { ClientChannel = "Beta" }, first], 1, true).Leader == null &&
+            foreground.Resolve([leader with { UserAssigned = true }, first], 1, true).Leader == null &&
+            foreground.Resolve([leader with { UserAssigned = true }, first], 1, false).Leader != null,
+            "Group commands require a unique verified Live leader and another verified client. Explicit assignments still support ordinary sequences.");
         PartyMember oak = new("Oak", 23), elm = new("Elm", 24), ash = new("Ash", 25);
         var target = new ObservedTarget(23, oak.Name, 130, 0, "Player");
         var zone = new ObservedZone(5, "forest", "Forest");
@@ -165,6 +185,32 @@ internal static class GroupCommandTests
             "[HotButtons6]", "Page3Button7=E12,@-1,0000000000000000,0,Take target,"];
         string[] assistMap = [.. map, "KEYMAPPING_HOT6_7_2=268435491"];
         var detectedAssist = GroupHotbutton.Resolve(assist, [.. social, .. assistSocial], assistMap);
+        string[] sharedSlot = [.. social, "Page2Button1=E763,@-1,0000000000000000,0,,"];
+        byte[] selectedPages = new byte[11];
+        selectedPages[5] = 2;
+        var initial = HotbarPages.FromReadings(selectedPages, selectedPages);
+        var nextPages = (byte[])selectedPages.Clone();
+        nextPages[3] = 1;
+        var pageTwo = HotbarPages.FromReadings(nextPages, nextPages);
+        var changing = HotbarPages.FromReadings(selectedPages, nextPages);
+        var follow = GroupCommand.Follow;
+        check(GroupHotbutton.Resolve(follow, sharedSlot, map, initial) is { Key: "Ctrl+Shift+Y", Slot.Page: 1 } &&
+            GroupHotbutton.Resolve(follow, sharedSlot, map, pageTwo) is { Key: null } inactive && inactive.Detail.Contains("Page 2 is active") &&
+            GroupHotbutton.Resolve(follow, social, map, pageTwo).Key == null,
+            "The selected page allows Follow even when an AA occupies the same slot on another page. An inactive Follow never sends.");
+        check(GroupHotbutton.Resolve(follow, sharedSlot, map, changing).Key == null &&
+            GroupHotbutton.Resolve(assist, [.. sharedSlot, .. assistSocial], assistMap, changing).Key == "Alt+H" &&
+            GroupHotbutton.Resolve(assist, assistSocial, assistMap, HotbarPages.FromReadings([], [])).Key == null,
+            "An unstable or missing page does not authorize input or interfere with other stable hotbars.");
+        check(GroupHotbutton.Resolve(follow, [.. sharedSlot, "Page1Button1=E763,@-1,0000000000000000,0,,"], map, initial).Key == null &&
+            GroupHotbutton.Resolve(follow, sharedSlot, [.. map, "KEYMAPPING_HOT7_5_1=1610612757"], initial).Key == null &&
+            GroupHotbutton.Resolve(follow, sharedSlot, [.. map, "KEYMAPPING_HOT7_5_1=1610612757", "KEYMAPPING_HOT4_1_2=268435491"], initial).Key == "Alt+H",
+            "Same-page duplicates and actual chord conflicts still fail. A unique alternate key remains eligible.");
+        selectedPages[0] = 9;
+        selectedPages[10] = 10;
+        var limits = HotbarPages.FromReadings(selectedPages, selectedPages);
+        check(limits.Selected(1) == 10 && limits.Selected(11) == null && limits.Selected(0) == null && limits.Selected(12) == null,
+            "Only the ten valid pages of the eleven supported bars can be selected.");
         check(detectedAssist is { Key: "Alt+H", Slot: { Bar: 6, Page: 3, Button: 7, Label: "Take target" } }
             && GroupHotbutton.Resolve(GroupCommand.Follow, [.. social, .. assistSocial], assistMap).Key == "Ctrl+Shift+Y",
             "Assist detects its own renamed social on another page with an alternate binding independently of Follow.");

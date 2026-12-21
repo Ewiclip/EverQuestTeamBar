@@ -1,5 +1,11 @@
 # Team Bar release history
 
+## 0.1.0-beta.42
+
+- Updates use a separate installer file for each release so a locked older copy no longer blocks the next download. Team Bar retries brief file access failures. If Windows still denies access to the update cache, the prompt and Settings identify the failed step and offer the official GitHub release page.
+- Follow, Assist and All other characters recognize a focused child control inside a connected EQ window. Button errors distinguish focus, connection, character verification and group data problems. Settings → Diagnostics includes the last sender check in Copy results without character names or paths.
+- On supported EQ Live builds, automatic Follow, Assist and direct AA shortcuts use each character’s selected hotbar page. A different action on another page can share the same slot. Conflicting key assignments are still skipped.
+
 ## 0.1.0-beta.41
 
 - Start an empty Action Dock with Add character column or Add shared controls. See the whole Action Dock in a fitted or actual-size preview and select a nameplate, action or shared control to edit it. Save confirmations fade, while failures stay visible.

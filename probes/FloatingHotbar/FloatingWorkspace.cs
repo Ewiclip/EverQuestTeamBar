@@ -467,8 +467,8 @@ internal sealed partial class FloatingWorkspace : Form
                     !live.FloatingHotkeysCleared && surfaces.Contains(surface) && surface.Visible, repeat).Message;
             return;
         }
-        var taps = Routing.ForForeground(surface.Taps[action], current, downForeground.ToInt64());
-        if (taps.Length == 0) { status = "Select a connected EQ window with another character connected."; return; }
+        var taps = surface.Taps[action];
+        if (FilterSender(ref taps, downForeground.ToInt64(), "floating button") is { } blocked) { status = blocked; return; }
         busy = true;
         try
         {

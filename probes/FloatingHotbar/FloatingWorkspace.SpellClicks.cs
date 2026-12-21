@@ -177,8 +177,7 @@ internal sealed partial class FloatingWorkspace
                 RepeatingActionKey: repeatingActionKey, RepeatingAssistKey: assistRepeat?.Key);
         // A watched row is tied to the clicked target even if it must wait for
         // another key's release. Saved buttons retain their configured guards.
-        taps = Routing.ForForeground(taps, current, request.Foreground);
-        if (taps.Length == 0) return new(false, "Select a connected EQ window with another character connected.", false);
+        if (FilterSender(ref taps, request.Foreground, "dock") is { } blocked) return new(false, blocked, false);
         if (request.Kind == "tap" && (request.Repeat || busy))
         {
             if (clickedTarget is { Target: null } baseline)

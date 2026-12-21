@@ -167,7 +167,10 @@ public partial class SetupWindow
         DiagnosticRefresh.IsEnabled = !review && !diagnosticReading && !diagnosticSending && !refreshing && !applying;
         DiagnosticRefresh.Content = CanRetrySender ? "Retry sender" : "Refresh";
         DiagnosticClients.IsEnabled = !diagnosticSending;
-        DiagnosticCopy.IsEnabled = !diagnosticSending && !diagnosticReading && diagnosticRows.Length > 0;
+        string? groupCheck = TeamBarApplication.Current?.LastGroupButtonCheck;
+        DiagnosticGroupCheck.Text = groupCheck ?? "";
+        DiagnosticGroupCheck.Visibility = groupCheck == null ? W.Visibility.Collapsed : W.Visibility.Visible;
+        DiagnosticCopy.IsEnabled = !diagnosticSending && !diagnosticReading && (diagnosticRows.Length > 0 || groupCheck != null);
         DiagnosticTable.Visibility = diagnosticRows.Length > 0 ? W.Visibility.Visible : W.Visibility.Collapsed;
         DiagnosticNotice.Text = review ? "Inventory tests are unavailable in a design review." :
             diagnosticRows.Length == 0 ? (FeatureEnabled(MemoryFeature.ScreenDetection) ?
@@ -305,6 +308,7 @@ public partial class SetupWindow
         var lines = diagnosticRows.Select((r, i) =>
             $"Character {i + 1} · {r.Client.Character.Class} · Inventory {r.Shortcut} · Sender {r.Sender.Label} · {r.Outcome}" +
             (r.Attempted == null ? "" : $" · {r.Attempted:HH:mm:ss}"));
+        if (TeamBarApplication.Current?.LastGroupButtonCheck is { } groupCheck) lines = lines.Append(groupCheck);
         return $"Team Bar {ReleaseUpdateConfiguration.InstalledVersion} · Inventory key test{Environment.NewLine}" +
             string.Join(Environment.NewLine, lines);
     }

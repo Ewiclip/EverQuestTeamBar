@@ -914,6 +914,7 @@
        <WrapPanel Margin="0,14,0,0">
         <Button x:Name="CheckUpdatesButton" Content="Check for updates" Click="CheckUpdates_Click" IsEnabled="False" Margin="0,0,8,8"/>
         <Button x:Name="InstallUpdateButton" Content="Download and install" Click="InstallUpdate_Click" Visibility="Collapsed" Margin="0,0,8,8"/>
+        <Button x:Name="ManualReleaseButton" Content="Open release on GitHub" Click="ManualRelease_Click" Visibility="Collapsed" Margin="0,0,8,8"/>
         <Button x:Name="SkipUpdateButton" Content="Skip this version" Click="SkipUpdate_Click" Visibility="Collapsed" Margin="0,0,8,8"/>
         <Button x:Name="QueueUpdateButton" Content="Install when I exit" Click="QueueUpdate_Click" Visibility="Collapsed" Margin="0,0,8,8"/>
         <Button x:Name="CancelUpdateButton" Content="Cancel queued update" Click="CancelUpdate_Click" Visibility="Collapsed" Margin="0,0,0,8"/>
@@ -1012,6 +1013,7 @@
         </DockPanel>
        </StackPanel>
       </Border>
+      <TextBlock x:Name="DiagnosticGroupCheck" Style="{StaticResource Hint}" Margin="0,12,0,0" Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
       <WrapPanel Margin="0,16,0,0">
        <Button x:Name="DiagnosticCopy" Content="Copy results" Click="DiagnosticCopy_Click" ToolTip="Copy a local summary without names, paths or game data." Padding="12,6" MinHeight="32" Margin="0,0,8,0"/>
        <Button x:Name="DiagnosticLogs" Content="Open session logs" Click="OpenConnectionLogs_Click" Padding="12,6" MinHeight="32"/>

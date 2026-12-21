@@ -47,6 +47,14 @@ internal sealed partial class TeamBarApplication
                 host.GroupStatus(GroupCommand.Follow) == follow && setup.FollowPanel.CommandStatus.Text == follow &&
                 host.GroupStatus(GroupCommand.Assist) == assist && setup.AssistPanel.CommandStatus.Text == assist,
                 "Follow and Assist keep separate in-app results without opening Settings or requesting a notification.");
+            const string issue = "Focus changed. Keep the sending EQ window active and click again.";
+            host.RecordSenderCheck("Follow", "dock", 2, false, issue, GroupCommand.Follow);
+            check(host.LastGroupButtonCheck!.Contains(issue) && host.LastGroupButtonCheck.Contains("2 connected") &&
+                !host.LastGroupButtonCheck.Contains("Oak") && host.GroupStatus(GroupCommand.Follow) == issue &&
+                notifications.Count == 0, "Rejected Follow exposes a name-free sender check and updates its panel without a toast.");
+            host.RecordSenderCheck("Follow", "dock", 2, true, "Group action requested", GroupCommand.Follow);
+            check(host.LastGroupButtonCheck.Contains("Leader verified") && !host.LastGroupButtonCheck.Contains(issue),
+                "A later successful sender check replaces a stale rejection without claiming that EQ followed.");
 
             await disconnectAndReconnect();
             check(notifications.Count == 0 && !setup.IsVisible,
