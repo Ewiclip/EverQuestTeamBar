@@ -132,7 +132,7 @@ internal static class FloatingPainter
     }
     internal static void Draw(Graphics g, string heading, ButtonMapping[] actions, FloatingAppearance appearance,
         bool busy = false, int pressed = -1, int hovered = -1, RectangleF[]? cells = null, Size? canvas = null, bool standalone = false,
-        int repeating = -1, int repeatingAssist = -1)
+        int repeating = -1, int repeatingAssist = -1, string? assistLeader = null)
     {
         if (actions.Length == 0 && canvas is null) return;
         var handle = HandleFor(heading, appearance, standalone);
@@ -169,7 +169,8 @@ internal static class FloatingPainter
             using var labelBrush = new SolidBrush(disabled ? conflictColor : fg);
             using var shape = Shape(r, 5);
             g.FillPath(buttonFill, shape); g.DrawPath(buttonBorder, shape);
-            bool hasLabel = !string.IsNullOrWhiteSpace(action.Label);
+            string label = i == repeatingAssist && assistLeader != null ? "Assist " + assistLeader : action.Label;
+            bool hasLabel = !string.IsNullOrWhiteSpace(label);
             float inset = 9;
             float centerX = r.X + r.Width / 2;
             string glyph = OverlayButtonIcons.Glyph(action.Icon);
@@ -183,7 +184,7 @@ internal static class FloatingPainter
                 g.DrawString(glyph, iconFont, labelBrush, new RectangleF(hasLabel ? r.X + inset : centerX - 13, r.Y, 26, r.Height), glyphFormat);
                 inset += 26;
             }
-            if (hasLabel) g.DrawString(action.Label, labelFont, labelBrush, new RectangleF(r.X + inset, r.Y, r.Width - inset - (running ? 23 : 9), r.Height), labelFormat);
+            if (hasLabel) g.DrawString(label, labelFont, labelBrush, new RectangleF(r.X + inset, r.Y, r.Width - inset - (running ? 23 : 9), r.Height), labelFormat);
             if (running) g.FillRectangle(accentBrush, r.Right - 17, r.Y + (r.Height - 7) / 2, 7, 7);
             else if (busy) g.FillEllipse(muted, r.Right - 8, r.Y + 5, 3, 3);
         }

@@ -80,6 +80,7 @@ internal sealed partial class KeyboardShortcutListener
     {
         List<string> fired = [];
         List<string> transitions = [];
+        List<nint> selections = [];
         int resets = 0;
         var follow = new ShortcutBinding("follow-sender", "Shift+F");
         var swap = new ShortcutBinding(KeyboardShortcuts.SwitchTo("Elm"), "Shift+Alt+1");
@@ -93,12 +94,19 @@ internal sealed partial class KeyboardShortcutListener
                 transitions.Add(binding.Chord + (down ? "+" : "-"));
                 if (down) fired.Add(binding.Action);
             }, () => resets++, () => { }, mask => transitions.Add("mods" + mask))
-            { bindings = Index([follow, swap, new(KeyboardShortcuts.Forward + "1", "1")]) };
+            { bindings = Index([follow, swap, new(KeyboardShortcuts.Forward + "1", "1")]), GameKeyPressed = selections.Add };
         void Key(string key, int modifiers, uint flags, int foreground = 7) =>
             listener.Observe(new KeyEvent { Scan = (uint)InputKeys.Scan(key), Flags = flags }, foreground, modifiers, _ => false);
-        Key("F", 1, 0); Key("F", 1, 0); Key("F", 1, 0x80);
+        listener.Observe(new KeyEvent { Scan = 42, VirtualKey = 0xa0 }, 8, 0, _ => false);
+        Key("W", 0, 0x10, 8);
+        Key("W", 0, 0, 7); Key("W", 0, 0x80, 7);
+        Key("F", 1, 0); Key("F", 1, 0);
         listener.DispatchReleased(7, 1);
-        check(fired.Count == 0, "A held modifier never leaks into a Follow key.");
+        check(fired.Count == 0, "Holding the shortcut's main key does not dispatch Follow.");
+        Key("F", 1, 0x80);
+        check(selections.SequenceEqual([(nint)7]), "Only a physical gameplay key selects a window, excluding injected keys, modifiers and shortcut gestures.");
+        listener.DispatchReleased(7, 1);
+        check(fired.SequenceEqual([follow.Action]), "Releasing F dispatches Follow while Shift is still held.");
         listener.DispatchReleased(7, 0);
         check(fired.SequenceEqual([follow.Action]), "Shift+F is observed once even for existing shortcuts that used to swallow the key.");
         Key("F", 1, 0x10); Key("F", 1, 0x90);
@@ -113,15 +121,40 @@ internal sealed partial class KeyboardShortcutListener
         check(fired.SequenceEqual([follow.Action, swap.Action, KeyboardShortcuts.Forward + "1"]),
             "Two quick releases preserve order and Shift+Alt+1 does not also forward 1.");
 
+        foreach (var win in new[] { 0x5b, 0x5c })
+        {
+            fired.Clear();
+            listener.Observe(new KeyEvent { Scan = (uint)InputKeys.Scan("F") }, 7, 1, vk => vk == win);
+            Key("F", 1, 0x80); listener.DispatchReleased(7, 1);
+            check(fired.Count == 0, "Windows-key chords remain reserved for Windows.");
+        }
+        var heldShortcuts = new ShortcutBinding[]
+        {
+            new(GroupCommand.Assist.Trigger, "Ctrl+A"), new("button:run:sample", "Alt+R"),
+            new("button:repeat:sample", "Ctrl+Shift+Alt+T")
+        };
+        listener.bindings = Index([follow, .. heldShortcuts]);
+        foreach (var shortcut in heldShortcuts)
+        {
+            var chord = SpellOverlayKey.Parse(shortcut.Chord);
+            Key(chord.Key, chord.Modifiers, 0); Key(chord.Key, chord.Modifiers, 0x80);
+            listener.DispatchReleased(7, chord.Modifiers);
+        }
+        check(fired.SequenceEqual(heldShortcuts.Select(s => s.Action)),
+            "Assist and saved button shortcuts dispatch in order on key-up with their modifiers held.");
+        listener.DispatchReleased(7, 0);
+        check(fired.Count == heldShortcuts.Length, "Releasing the modifiers does not replay a shortcut.");
+
         fired.Clear();
         permits = () => Task.FromResult(ShortcutFocus.Chat);
         Key("F", 1, 0); Key("F", 1, 0x80);
         permits = () => Task.FromResult(ShortcutFocus.Game);
         listener.DispatchReleased(7, 0);
         check(fired.Count == 0, "Shift+F typed into chat cannot start Follow after chat closes.");
-        Key("F", 1, 0); Key("F", 1, 0x80);
-        listener.DispatchReleased(7, 1);
+        Key("F", 1, 0);
         permits = () => Task.FromResult(ShortcutFocus.Chat);
+        Key("F", 1, 0x80);
+        listener.DispatchReleased(7, 1);
         listener.DispatchReleased(7, 0);
         check(fired.Count == 0, "Opening chat while Shift is held also cancels Follow.");
 

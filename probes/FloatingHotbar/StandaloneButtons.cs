@@ -10,6 +10,9 @@ internal sealed record StandaloneButton(int Version, string Id, string Label, Ch
     // Null includes newly connected characters. An explicit empty list means manual Assist only.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string[]? RepeatAssistCharacters { get; init; }
+    // Null pins the active character when the repeat starts. A single click always uses the active character.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RepeatAssistLeader { get; init; }
     internal bool ReceivesRepeatedAssist(string name) => Preset == TeamBar.GroupCommand.Assist &&
         (RepeatAssistCharacters is null || RepeatAssistCharacters.Contains(name, StringComparer.OrdinalIgnoreCase));
     internal bool CanRepeat => Preset != TeamBar.GroupCommand.Follow;
@@ -78,6 +81,9 @@ internal static class StandaloneButtons
         if (value.Preset == TeamBar.GroupCommand.Assist)
             ActionSequenceSettings.ValidateRepeatInterval(value.RepeatInterval);
         Routing.Validate(value.AsTeam(), [], requireClients: false);
+        if (value.RepeatAssistLeader is { } leader && (value.Preset != TeamBar.GroupCommand.Assist ||
+            !value.Characters.Any(c => c.Name.Equals(leader, StringComparison.OrdinalIgnoreCase))))
+            throw new InvalidDataException("Choose a saved character to lead repeated Assist.");
         if (value.RepeatAssistCharacters is { } names)
         {
             var remaining = value.Characters.Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -136,7 +142,12 @@ internal static class StandaloneButtons
     {
         var team = TeamEditing.MergeDetected(value.AsTeam(), clients);
         if (value.Preset is { } command)
-            return new(value.Id, value.Label, [new(command.Title, "Active EQ window")]) { Icon = value.Icon, SingleClick = !value.CanRepeat };
+        {
+            TargetMapping[] hints = value.RepeatAssistLeader is { } leader
+                ? [new("Click", "Assist the character you’re playing"), new("Hold", "Assist " + leader)]
+                : [new(command.Title, "Active EQ window")];
+            return new(value.Id, value.Label, hints) { Icon = value.Icon, SingleClick = !value.CanRepeat };
+        }
         return Routing.DisplayButton(team, value.Id, TeamEditing.Bind(team, clients)) with { Icon = value.Icon };
     }
     internal static void CheckUnchanged(string path, byte[]? expected)

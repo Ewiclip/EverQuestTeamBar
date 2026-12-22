@@ -76,6 +76,7 @@ public partial class SetupWindow
     private StandaloneButton DocumentFor(ButtonDraft draft) => new(1, draft.Id, draft.Label, team.Characters, team.Personas, draft.Build().Rules, draft.ShowFor, draft.FollowCharacterId, draft.Floating)
     {
         GroupAction = draft.Document?.GroupAction, RepeatAssistCharacters = draft.Document?.RepeatAssistCharacters,
+        RepeatAssistLeader = draft.Document?.RepeatAssistLeader,
         TrackedEffect = draft.Document?.TrackedEffect, Extra = draft.Document?.Extra, Icon = draft.Document?.Icon, View = draft.View,
         TargetRequirement = draft.TargetRequirement, StopOnTargetChange = draft.StopOnTargetChange, RepeatInterval = draft.RepeatInterval
     };
@@ -223,11 +224,21 @@ public partial class SetupWindow
                 RepeatMaximumSeconds.Text = "4";
                 var healer = SettingsDescendants(SequenceControls).OfType<C.CheckBox>()
                     .Single(box => W.Automation.AutomationProperties.GetName(box) == "Repeat Assist for Runa");
-                StandaloneTests.Check(healer.IsChecked == true && SequenceControls.AssistCharacters == null, "Assist includes everyone by default.");
+                var leaderChoice = SettingsDescendants(SequenceControls).OfType<C.ComboBox>()
+                    .Single(box => W.Automation.AutomationProperties.GetName(box) == "Repeat Assist leader");
+                StandaloneTests.Check(leaderChoice.SelectedIndex == 0 && SequenceControls.AssistLeader == null &&
+                    healer.IsChecked == true && SequenceControls.AssistCharacters == null, "Assist starts from the active character and includes everyone by default.");
+                leaderChoice.SelectedItem = "Runa";
+                StandaloneTests.Check(healer.Visibility == W.Visibility.Collapsed && selected!.Document?.RepeatAssistLeader == "Runa",
+                    "A fixed leader is saved on the draft and omitted from repeat recipients.");
+                leaderChoice.SelectedIndex = 0;
+                StandaloneTests.Check(healer.Visibility == W.Visibility.Visible && healer.IsChecked == true && selected!.Document?.RepeatAssistLeader == null,
+                    "The active-character option restores the original recipient choices.");
                 healer.IsChecked = false;
                 healer.RaiseEvent(new W.RoutedEventArgs(C.Primitives.ButtonBase.ClickEvent, healer));
+                leaderChoice.SelectedItem = "Runa";
                 LoadButton();
-                StandaloneTests.Check(SequenceControls.AssistCharacters is ["Fellwort"] && selected!.Dirty,
+                StandaloneTests.Check(SequenceControls.AssistLeader == "Runa" && SequenceControls.AssistCharacters is ["Fellwort"] && selected!.Dirty,
                     "Refreshing the roster keeps offline choices on the draft.");
             }
             SaveStandalone();
@@ -235,8 +246,8 @@ public partial class SetupWindow
             StandaloneTests.Check(preset.Preset == command && preset.Label == NameField.Text && preset.Icon == command.ButtonIcon,
                 "Preset, icon and edited label survive the standalone library round trip.");
             if (assist)
-                StandaloneTests.Check(preset.RepeatAssistCharacters is ["Fellwort"] && preset.RepeatInterval == new RepeatInterval(2000,4000),
-                    "The standalone editor persists Assist recipients and timing.");
+                StandaloneTests.Check(preset.RepeatAssistLeader == "Runa" && preset.RepeatAssistCharacters is ["Fellwort"] &&
+                    preset.RepeatInterval == new RepeatInterval(2000,4000), "The standalone editor persists Assist leader, recipients and timing.");
             RemoveSelectedLibraryItem();
         }
         EmptyApplySelfTest(StandaloneTests.Check); Close();

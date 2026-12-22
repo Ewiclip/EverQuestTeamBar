@@ -20,6 +20,7 @@ internal sealed partial class KeyboardShortcutListener : IDisposable
     private readonly HookCallback callback;
     private readonly Func<ShortcutBinding, nint, bool> eligible;
     private readonly Action<ShortcutBinding> execute;
+    internal Action<nint>? GameKeyPressed { get; init; }
     private readonly Dictionary<int, Press> pressed = [];
     private Dictionary<(int Scan, int Modifiers), ShortcutBinding[]> bindings = [];
     private readonly List<(Press Press, long Deadline)> pendingKeys = [];
@@ -104,8 +105,15 @@ internal sealed partial class KeyboardShortcutListener : IDisposable
             foreach (var prior in pressed.Values) prior.CancelShortcut = true;
             foreach (var prior in pendingKeys) prior.Press.CancelShortcut = true;
         }
-        if (pressed.ContainsKey(scan) || !bindings.TryGetValue((scan, modifiers), out var matches) ||
-            down(0x5b) || down(0x5c) || down((int)key.VirtualKey)) return;
+        if (pressed.ContainsKey(scan) || down(0x5b) || down(0x5c) || down((int)key.VirtualKey)) return;
+        bindings.TryGetValue((scan, modifiers), out var matches);
+        // Only a new physical gameplay key can select the character. Ignore
+        // shortcut chords, their modifiers and synthetic key deliveries.
+        if (GameKeyPressed != null && key.VirtualKey is not (0x10 or 0x11 or 0x12 or 0x5b or 0x5c or >= 0xa0 and <= 0xa5) &&
+            !(key.VirtualKey == 9 && (modifiers & 4) != 0) &&
+            (matches == null || Array.TrueForAll(matches, b => KeyboardShortcuts.IsForward(b.Action))))
+            GameKeyPressed(foreground);
+        if (matches == null) return;
         var selected = KeySharing.Select(matches, candidate => eligible(candidate, foreground));
         if (selected is null) return;
         // Only commands need chat focus. Physical transitions are dispatched
@@ -208,10 +216,8 @@ internal sealed partial class KeyboardShortcutListener : IDisposable
         if (!atPress.IsCompletedSuccessfully || press.CancelShortcut ||
             !allowed(binding, atPress.Result) || !eligible(binding, press.Foreground))
         { pendingKeys.RemoveAt(0); return; }
-        if ((KeyboardShortcuts.IsButton(binding.Action) || GroupCommand.FromTrigger(binding.Action) != null)
-            && modifiers != 0) { press.BeforeDispatch = null; return; }
-        // Chat might also have opened while the chord was held. Recheck after
-        // the modifier wait, without blocking the dispatcher or reordering taps.
+        // The shortcut's main key has been released. Recheck chat before
+        // dispatch and let each recipient handle its own modifier conflicts.
         press.BeforeDispatch ??= readFocus(binding, foreground);
         if (!press.BeforeDispatch.IsCompleted) return;
         pendingKeys.RemoveAt(0);
@@ -244,7 +250,7 @@ internal sealed partial class KeyboardShortcutListener : IDisposable
         Unhook();
     }
 
-    private static bool Down(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
+    internal static bool Down(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
     private static int Modifiers() => (Down(0x10) ? 1 : 0) | (Down(0x11) ? 2 : 0) | (Down(0x12) ? 4 : 0);
     [StructLayout(LayoutKind.Sequential)]
     private struct KeyEvent { internal uint VirtualKey, Scan, Flags, Time; internal nuint ExtraInfo; }

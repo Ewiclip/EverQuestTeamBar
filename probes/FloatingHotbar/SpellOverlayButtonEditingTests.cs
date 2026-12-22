@@ -228,16 +228,17 @@ internal static class SpellOverlayButtonEditingTests
             { Label = "Assist me", GroupAction = GroupCommand.Assist.Trigger, Rules = [] }, SharedDock: true));
         var top = library.Containers!.Single().DockGroups!.Single(g => g.Side == SpellDockSide.Top);
         var assist = Read(assistId);
-        var update = assist.Value with { RepeatAssistCharacters = ["Cedar"], RepeatInterval = new(1000, 3500) };
+        var update = assist.Value with { RepeatAssistLeader = "Cedar", RepeatAssistCharacters = ["Cedar"], RepeatInterval = new(1000, 3500) };
         Apply(new(OverlayButtonAction.EditSynced, top.Side, top.Id, assist, update, SharedDock: true));
         var updatedAssist = Read(assistId);
         var assistCopy = Apply(new(OverlayButtonAction.Copy, top.Side, top.Id, updatedAssist, SharedDock: true));
         var detached = Apply(new(OverlayButtonAction.Detach, top.Side, top.Id, updatedAssist,
-            update with { RepeatAssistCharacters = [] }, SharedDock: true));
-        check(updatedAssist.Value.RepeatAssistCharacters is ["Cedar"] && updatedAssist.Value.RepeatInterval == update.RepeatInterval &&
-            Read(assistCopy).Value.RepeatAssistCharacters is ["Cedar"] && Read(detached).Value.RepeatAssistCharacters is [] &&
-            Read(assistId).Value.RepeatAssistCharacters is ["Cedar"],
-            "A synced Assist edit, independent copy and detach preserve each saved repeat roster.");
+            update with { RepeatAssistLeader = null, RepeatAssistCharacters = [] }, SharedDock: true));
+        check(updatedAssist.Value.RepeatAssistLeader == "Cedar" && updatedAssist.Value.RepeatInterval == update.RepeatInterval &&
+            Read(assistCopy).Value is { RepeatAssistLeader: "Cedar", RepeatAssistCharacters: ["Cedar"] } &&
+            Read(detached).Value is { RepeatAssistLeader: null, RepeatAssistCharacters: [] } &&
+            Read(assistId).Value is { RepeatAssistLeader: "Cedar", RepeatAssistCharacters: ["Cedar"] },
+            "A synced Assist edit, independent copy and detach preserve each saved repeat leader and roster.");
         var newer = source.Value with { Label = "Changed elsewhere" };
         StandaloneButtons.Save(source.Path, newer, source.Bytes);
         count = StandaloneButtons.Load(profile).Length;

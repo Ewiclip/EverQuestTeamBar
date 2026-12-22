@@ -105,7 +105,8 @@ public partial class SpellOverlayManagerWindow
                 if (response?.RefreshCharactersRequired == true) RefreshChangedCharacters();
                 // A stale/incompatible host that still reports Paused fails closed.
                 // Current input hosts are ready immediately and require no Resume.
-                window.SetClickConnection(response?.Ok == true, response?.Paused ?? true, message, SendSpellClick, response?.RepeatingActionKey, response?.RepeatingAssistKey);
+                window.SetClickConnection(response?.Ok == true, response?.Paused ?? true, message, SendSpellClick,
+                    response?.RepeatingActionKey, response?.RepeatingAssistKey, response?.RepeatingAssistLeader);
             }
             ClickSessionStatus.Text = issue ?? "";
             ClickSessionStatus.Visibility = issue is null ? W.Visibility.Collapsed : W.Visibility.Visible;

@@ -139,12 +139,48 @@ internal sealed partial class SpellOverlayWindow
         measureNeeded = true;
     }
 
-    private void SetRepeatingAction(string? actionKey, string? assistKey = null)
+    private void SetRepeatingAction(string? actionKey, string? assistKey = null, string? assistLeader = null)
     {
-        if (repeatingActionKey == actionKey && repeatingAssistKey == assistKey) return;
+        if (assistKey == null || string.IsNullOrWhiteSpace(assistLeader)) assistLeader = null;
+        if (repeatingActionKey == actionKey && repeatingAssistKey == assistKey && repeatingAssistLeader == assistLeader) return;
         repeatingAssistKey = assistKey;
+        repeatingAssistLeader = assistLeader;
         repeatingActionKey = actionKey;
         RefreshRepeatAppearance();
+    }
+
+    // Keep the original face in layout so long names and icon-only buttons
+    // never move the click target. Restore the same face when the repeat ends.
+    private sealed class AssistLeaderFace : C.Grid
+    {
+        internal readonly C.TextBlock Label = new() { FontWeight = W.FontWeights.SemiBold, FontSize = 12 };
+        private readonly W.Thickness normalPadding;
+        internal AssistLeaderFace(C.Border button, M.Brush foreground)
+        {
+            var original = button.Child;
+            normalPadding = button.Padding;
+            button.Padding = new(normalPadding.Left - 1); // Offset the extra pixel of repeat border.
+            button.Child = this;
+            original.Visibility = W.Visibility.Hidden;
+            Children.Add(original);
+            Label.Foreground = foreground;
+            Children.Add(new C.Viewbox { Child = Label, StretchDirection = C.StretchDirection.DownOnly, IsHitTestVisible = false });
+        }
+
+        protected override W.Size MeasureOverride(W.Size constraint)
+        {
+            base.MeasureOverride(constraint);
+            return Children[0].DesiredSize;
+        }
+
+        internal void Restore(C.Border button)
+        {
+            var original = Children[0];
+            Children.RemoveAt(0);
+            original.Visibility = W.Visibility.Visible;
+            button.Padding = normalPadding;
+            button.Child = original;
+        }
     }
 
     private void RefreshRepeatAppearance()
@@ -153,6 +189,13 @@ internal sealed partial class SpellOverlayWindow
         {
             if (editingButtons || row.Button.HasConflict) continue;
             bool repeating = IsRepeatingDock(row.Button.Id);
+            var face = row.Border.Child as AssistLeaderFace;
+            if (AssistLeaderFor(row.Button.Id) is { } leader)
+            {
+                face ??= new AssistLeaderFace(row.Border, Brush(theme.Text));
+                face.Label.Text = $"Assist {leader}";
+            }
+            else face?.Restore(row.Border);
             var fill = FloatingThemes.Color(theme.Button);
             if (repeating) fill = FloatingPainter.Mix(fill, FloatingThemes.Color(theme.Accent), .16f);
             row.Border.Background = new M.SolidColorBrush(M.Color.FromRgb(fill.R, fill.G, fill.B));

@@ -163,7 +163,7 @@ internal static class SpellDockRules
             var taps = StandaloneButtons.Resolve(saved.Value, clients);
             return new(id, saved.Value.Label, Revision(saved), Recipients(taps, clients), visible && taps.Length > 0,
                 !visible ? "Not available for the current personas" : taps.Length == 0 ? "No matching characters connected"
-                : saved.Value.Preset?.ButtonHint ?? string.Join(" · ", taps.Select(t => $"{t.Label}: {t.Key}")), visible,
+                : saved.Value.Preset?.HintFor(saved.Value) ?? string.Join(" · ", taps.Select(t => $"{t.Label}: {t.Key}")), visible,
                 SingleClick: !saved.Value.CanRepeat);
         }
         catch (Exception error) when (error is InvalidDataException or InvalidOperationException)

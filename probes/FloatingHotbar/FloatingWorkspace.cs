@@ -86,7 +86,9 @@ internal sealed partial class FloatingWorkspace : Form
             if (!Visible || hovered is not { } surface || hoveredAction < 0 || hoveredAction >= surface.Actions.Length || pressed is not null || dragged is not null) return;
             var point = PointToClient(Cursor.Position);
             // Routed game clicks do not generate ordinary WinForms hover messages.
-            actionTooltip.Show(FloatingPainter.ActionHint(surface.Actions[hoveredAction], IsRepeating(surface, hoveredAction)), this, point.X + 12, point.Y + 20, 5000);
+            string hint = assistRepeat?.Key == ActionKey(surface, hoveredAction) ? AssistRepeatStatus
+                : FloatingPainter.ActionHint(surface.Actions[hoveredAction], IsRepeating(surface, hoveredAction));
+            actionTooltip.Show(hint, this, point.X + 12, point.Y + 20, 5000);
         };
         VisibleChanged += (_, _) => { if (!Visible) ClearActionTooltip(); };
         SetStyle(ControlStyles.Selectable, false); BackColor = Color.FromArgb(24, 31, 38);
@@ -232,7 +234,8 @@ internal sealed partial class FloatingWorkspace : Form
     {
         if (shown) return;
         // A spell-only session needs an HWND/message pump, never a visible control strip.
-        shield = new(Handle); shown = true; timer.Start(); placementTimer.Start(); deliveryTimer.Start();
+        shield = new(Handle, live.Identities!.Select(c => (nint)c.Window).ToArray());
+        shown = true; timer.Start(); placementTimer.Start(); deliveryTimer.Start();
         if (surfaces.Count > 0 && TeamBarApplication.Current is null)
         {
             trayMenu = new(); trayStatus = new() { Enabled = false }; trayMenu.Items.Add(trayStatus);
@@ -370,7 +373,8 @@ internal sealed partial class FloatingWorkspace : Form
                 repeating: Array.FindIndex(surface.Actions, a => repeatingActionKey == (surface.Condition is not null || surface.Group is not null
                     ? RepeatActionKeys.Saved(a.Id) : RepeatActionKeys.Team(a.Id))),
                 repeatingAssist: assistRepeat is null || surface.Condition is null && surface.Group is null
-                    ? -1 : Array.FindIndex(surface.Actions, a => assistRepeat.Key == RepeatActionKeys.Saved(a.Id)));
+                    ? -1 : Array.FindIndex(surface.Actions, a => assistRepeat.Key == RepeatActionKeys.Saved(a.Id)),
+                assistLeader: AssistLeaderName);
             g.Restore(state);
         }
     }
@@ -378,6 +382,12 @@ internal sealed partial class FloatingWorkspace : Form
     {
 
         if (m.Msg == 0x21) { m.Result = 3; return; }
+        if (m.Msg == MouseShield.GameSelected)
+        {
+            if (GetWindowThreadProcessId(m.WParam, out uint pid) != 0)
+                NoteCharacterSelection(m.WParam, (int)pid);
+            m.Result = 0; return;
+        }
         if (m.Msg == MouseShield.RoutedMouse)
         {
             long packed = m.LParam.ToInt64(); var point = PointToClient(new(unchecked((short)packed), unchecked((short)(packed >> 16))));
@@ -487,7 +497,7 @@ internal sealed partial class FloatingWorkspace : Form
     private void CompleteTap(JsonElement data, bool ok, string failure)
     {
         if (!busy || !tapInFlight || !data.TryGetProperty("id", out var id) || id.GetInt64() != sequence) return;
-        if (!ok && TryDeferRepeatDelivery(data)) return;
+        if (!ok && TryHandleUndelivered(data)) return;
         tapInFlight = false;
         remainingTaps.Acknowledge(TapClock());
         activeRun.StepCompletion?.TrySetResult(ok && userCancelledTap != sequence);

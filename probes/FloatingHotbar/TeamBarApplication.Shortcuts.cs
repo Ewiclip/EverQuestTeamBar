@@ -18,7 +18,14 @@ internal sealed partial class TeamBarApplication
         bindings = PassThroughSettings.Triggers(bindings).Where(b => !GroupCommand.IsOverride(b.Action) && !KeyboardShortcuts.IsForward(b.Action)).Concat(sharing.Bindings()).ToArray();
         if (shortcutListener is null && bindings.Length == 0) return;
         shortcutListener ??= new(application.Dispatcher, CanUseShortcut, RunShortcut, CheckShortcutFocus,
-            (binding, focus) => keySharing.AllowsShortcut(binding, focus), ForwardEdge, StopSharedKeys, PulseSharedKeys, ReleaseSharedModifiers);
+            (binding, focus) => keySharing.AllowsShortcut(binding, focus), ForwardEdge, StopSharedKeys, PulseSharedKeys, ReleaseSharedModifiers)
+        {
+            GameKeyPressed = window =>
+            {
+                if (AppInputSession.Current is { } session && GetWindowThreadProcessId(window, out uint pid) != 0)
+                    session.NoteCharacterSelection(window, (int)pid);
+            }
+        };
         shortcutListener.Configure(bindings);
     }
 

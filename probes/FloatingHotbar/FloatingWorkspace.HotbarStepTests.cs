@@ -29,17 +29,27 @@ internal sealed partial class FloatingWorkspace
         void Tick() { now += 110; CheckDelivery(); Wait(); }
 
         busy = true; BeginTapSequence(taps); Wait();
-        Tick();
-        StandaloneTests.Check(sequence == 1 && busy && !Failed, "Wait for page 3 without resending the key.");
         page = 2;
         Tick(); Tick();
-        StandaloneTests.Check(sequence == 4 && busy && !Failed, "Press both actions and wait for the return page.");
+        StandaloneTests.Check(sequence == 4 && busy && !Failed, "The return key was sent after the two actions.");
+        now += 1100; Tick();
+        StandaloneTests.Check(sequence == 5 && busy && !Failed, "A missed return key is tried once on the same page.");
         page = 0;
         Tick(); Tick();
-        StandaloneTests.Check(sequence == 4 && !busy && !Failed, "Verify the return page to finish.");
+        StandaloneTests.Check(sequence == 5 && !busy && !Failed, "The confirmed retry finishes without replaying earlier actions.");
+
+        busy = true; BeginTapSequence(taps); Wait();
+        Tick();
+        StandaloneTests.Check(sequence == 6 && busy && !Failed, "Wait for page 3 without resending the key.");
+        page = 2;
+        Tick(); Tick();
+        StandaloneTests.Check(sequence == 9 && busy && !Failed, "Press both actions and wait for the return page.");
+        page = 0;
+        Tick(); Tick();
+        StandaloneTests.Check(sequence == 9 && !busy && !Failed, "Verify the return page to finish.");
         haveReturn = false;
         busy = true; BeginTapSequence(taps); Wait(); Tick();
-        StandaloneTests.Check(sequence == 4 && !busy && !Failed, "A missing return shortcut must prevent the initial page change.");
+        StandaloneTests.Check(sequence == 9 && !busy && !Failed, "A missing return shortcut must prevent the initial page change.");
         Write("hotbar_sequence_test_pass", new { gameInput = false });
         Close();
     }

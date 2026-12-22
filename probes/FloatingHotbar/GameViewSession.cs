@@ -112,9 +112,13 @@ internal sealed partial class GameViewSession : IDisposable
     internal bool ManagesSource(nint source) => updating || plan?.Homes.Any(c => c?.Handle == source) == true;
 
     internal bool TryGetVisibleTile(nint source, out nint owner, out Rectangle visible, bool clipToSlot = false)
+        => TryGetTileGeometry(source, out owner, out visible, out _, clipToSlot);
+
+    // Project pointers on the whole client before clipping to a layout slot.
+    internal bool TryGetTileGeometry(nint source, out nint owner, out Rectangle visible, out Rectangle display, bool clipToSlot = true)
     {
         owner = 0;
-        visible = Rectangle.Empty;
+        visible = display = Rectangle.Empty;
         if (ended || updating || plan is null || source == 0) return false;
         for (int i = 0; i < plan.Homes.Length; i++)
         {
@@ -130,6 +134,7 @@ internal sealed partial class GameViewSession : IDisposable
                 visible = GameViewPlacements.ClientBounds(source, c.Pid);
                 owner = source;
             }
+            display = visible;
             if (!clipToSlot) return true;
             visible = Rectangle.Intersect(visible, plan.Slots[i]);
             return visible.Width > 0 && visible.Height > 0;

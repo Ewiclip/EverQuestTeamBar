@@ -40,17 +40,26 @@ internal sealed record HotbarButtonStep(int Bar, int Button)
 // check it again before subsequent keys, including after an explicit pause.
 internal static class HotbarSequence
 {
-    internal sealed record Decision(RoutedTap? Tap = null, bool? PageConfirmed = null, string? Problem = null);
-    internal static Decision Evaluate(RoutedTap[] steps, int index, long? deadline, long now,
+    internal sealed record PageAttempt(int FromPage, string Key, bool Retry, long Deadline = 0);
+    internal sealed record Decision(RoutedTap? Tap = null, bool? PageConfirmed = null, string? Problem = null,
+        PageAttempt? Attempt = null);
+    internal static Decision Evaluate(RoutedTap[] steps, int index, PageAttempt? sent, long now,
         GroupHotbutton.SavedBindings files)
     {
         var action = steps[index];
         if (files.Problem is { } problem) return new(Problem: problem);
         if (files.Pages is not { } pages) return new(Problem: "Cannot verify EQ hotbar pages. Check Spell Bar Data and your Live build.");
-        if (deadline is long until && action.PageStep is { } pending)
+        if (sent != null && action.PageStep is { } pending)
         {
-            if (now >= until) return new(Problem: $"{pending.Key} was not confirmed in time.");
-            return new(PageConfirmed: pages.Selected(pending.Bar) == pending.Page);
+            int? current = pages.Selected(pending.Bar);
+            // Check a late success first. A different page can be a manual switch.
+            if (current == pending.Page) return new(PageConfirmed: true);
+            if (current == null) return new(Problem: $"Cannot verify hotbar {pending.Bar}.");
+            if (current != sent.FromPage) return new(Problem: $"Hotbar {pending.Bar} changed to page {current}. Remaining steps skipped.");
+            if (now < sent.Deadline) return new(PageConfirmed: false);
+            if (sent.Retry) return new(Problem: $"{pending.Key} was not confirmed after retrying.");
+            // Only the original page can retry. Re-check the complete remaining
+            // route, including any explicit return, before issuing its key.
         }
 
         // Check the last confirmed page of each bar touched by this sequence.
@@ -76,6 +85,7 @@ internal static class HotbarSequence
         // Parse this snapshot at most once, even for long sequences.
         (string Name, int Code)[]? keys = null;
         string? chord = null;
+        PageAttempt? attempt = null;
         for (int i = index; i < steps.Length; i++)
         {
             if (steps[i].PageStep is { } move)
@@ -86,7 +96,13 @@ internal static class HotbarSequence
                 var key = GroupHotbutton.DirectPageKey(keys ??= files.Keys, move.Bar, move.Page);
                 if (key == null) return new(Problem: GroupHotbutton.MissingPageKey(move.Bar, move.Page));
                 expected[move.Bar] = move.Page;
-                if (i == index) chord = key;
+                if (i == index)
+                {
+                    if (sent != null && sent.Key != key)
+                        return new(Problem: $"The EQ shortcut for {move.Key} changed. Remaining steps skipped.");
+                    chord = key;
+                    attempt = new(from.Value, key, Retry: sent != null);
+                }
             }
             else if (steps[i].ButtonStep is { } slot)
             {
@@ -98,6 +114,7 @@ internal static class HotbarSequence
         }
         if (chord == null) return new(PageConfirmed: action.PageStep == null ? null : true);
         var parsed = SpellOverlayKey.Parse(chord);
-        return new(action with { Key = chord, Scan = parsed.Scan, Modifiers = parsed.Modifiers, PageStep = null, ButtonStep = null });
+        return new(action with { Key = chord, Scan = parsed.Scan, Modifiers = parsed.Modifiers, PageStep = null, ButtonStep = null },
+            Attempt: attempt);
     }
 }

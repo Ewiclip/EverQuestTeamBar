@@ -5,7 +5,7 @@ internal sealed partial class FloatingWorkspace
     internal Func<DetectedClient, GroupHotbutton.SavedBindings> ReadHotbarBindings = GroupHotbutton.ReadForGroup;
 
     private async Task<Dictionary<int, RoutedTap>> PrepareHotbarSteps(SequenceRun run,
-        (RoutedTap[] Steps, int Index, long? Deadline)[] checks, long due, long revision)
+        (RoutedTap[] Steps, int Index, HotbarSequence.PageAttempt? SentPage)[] checks, long due, long revision)
     {
         var taps = new Dictionary<int, RoutedTap>();
         var requests = checks.Select(c => (Step: c, Client: current.SingleOrDefault(client =>
@@ -19,7 +19,7 @@ internal sealed partial class FloatingWorkspace
                     GameDataAccess.IsEnabled(MemoryFeature.SpellBarData))
                 {
                     var files = ReadHotbarBindings(client);
-                    return HotbarSequence.Evaluate(step.Steps, step.Index, step.Deadline, TapClock(), files);
+                    return HotbarSequence.Evaluate(step.Steps, step.Index, step.SentPage, TapClock(), files);
                 }
             }
             catch (Exception error) when (GroupCommandRunner.ReadFailure(error))
@@ -44,7 +44,15 @@ internal sealed partial class FloatingWorkspace
                 TeamBarApplication.Current?.ReportHotbarProblem(lastSequenceStopStatus);
                 Write("hotbar_step_skipped", new { pid, step.Index, reason = lastSequenceStopStatus });
             }
-            else if (result.Tap is { } tap) taps.Add(pid, tap);
+            else if (result.Tap is { } tap)
+            {
+                if (result.Attempt is { } attempt)
+                {
+                    run.Plan.PreparePage(pid, attempt);
+                    if (attempt.Retry) Write("hotbar_page_retry_requested", new { pid, step.Index, action.PageStep });
+                }
+                taps.Add(pid, tap);
+            }
             else if (result.PageConfirmed is bool confirmed)
             {
                 run.Plan.ObserveSelection(pid, now, confirmed);

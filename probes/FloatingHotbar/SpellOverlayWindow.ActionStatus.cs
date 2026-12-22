@@ -98,7 +98,8 @@ internal sealed partial class SpellOverlayWindow
                 var state = ActionDisplayState.Button(entry, saved, dockClients, context);
                 bool repeating = IsRepeatingDock(entry.Id);
                 bool rejected = failure?.Request is { } request && request.GroupId == group && request.ButtonId == entry.Id;
-                var reason = repeating ? StopRepeatHint : dockError ?? (state.Blocked ? state.Message : rejected ? failure!.Message : "");
+                var reason = AssistLeaderFor(entry.Id) is { } leader ? $"Assisting {leader} · click to stop" :
+                    repeating ? StopRepeatHint : dockError ?? (state.Blocked ? state.Message : rejected ? failure!.Message : "");
                 var hover = reason.Length > 0 ? reason : (entry.SingleClick ? "" : "Click once · hold to repeat\n")
                     + entry.Hint + RecipientHint(saved);
                 Show(border, hover, reason);

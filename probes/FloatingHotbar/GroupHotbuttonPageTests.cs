@@ -137,26 +137,45 @@ internal static class GroupHotbuttonPageTests
             HotbarSequence.Decision Read(long now, GroupHotbutton.SavedBindings snapshot)
             {
                 var step = plan.HotbarChecks(now).Single();
-                return HotbarSequence.Evaluate(step.Steps, step.Index, step.Deadline, now, snapshot);
+                return HotbarSequence.Evaluate(step.Steps, step.Index, step.SentPage, now, snapshot);
             }
-            RoutedTap Take(long now, HotbarSequence.Decision result) =>
-                plan.TakeReady(now, result.Tap is { } tap ? new() { [pid] = tap } : null).Single();
+            RoutedTap Take(long now, HotbarSequence.Decision result)
+            {
+                if (result.Attempt is { } attempt) plan.PreparePage(pid, attempt);
+                return plan.TakeReady(now, result.Tap is { } tap ? new() { [pid] = tap } : null).Single();
+            }
 
             check(Take(0, Read(0, files)) is { Key: "Shift+3", PageStep: null, Scan: 4, Modifiers: 1 },
                 "A stored page step resolves to the character's saved page key.");
             plan.Acknowledge(10);
             long poll = plan.NextReadyAt;
             var pending = plan.HotbarChecks(poll).Single();
-            check(pending.Index == 0 && pending.Deadline is long deadline &&
+            long deadline = pending.SentPage!.Deadline;
+            check(pending.Index == 0 && pending.SentPage is { FromPage: 1, Retry: false } &&
                 Read(poll, files) is { Tap: null, PageConfirmed: false, Problem: null } &&
-                Read(deadline, files) is { Tap: null, Problem: not null },
-                "Key release alone never confirms a page. Poll without resending and time out if EQ does not switch.");
+                Read(deadline, switched) is { Tap: null, PageConfirmed: true },
+                "Poll without resending. Even a late confirmation must not trigger a retry.");
+            var manual = new byte[11];
+            manual[1] = 1;
+            check(Read(deadline, files with { Pages = HotbarPages.FromReadings(manual, manual) }) is { Tap: null, Problem: not null } &&
+                Read(deadline, files with { Pages = HotbarPages.FromReadings(manual, new byte[11]) }) is { Tap: null, Problem: not null } &&
+                Read(deadline, files with { Settings = ["[KeyMaps]", "KEYMAPPING_HOTPAGE2_3_1=1073741829", restore, button] })
+                    is { Tap: null, Problem: not null } &&
+                Read(deadline, files with { Settings = ["[KeyMaps]", select, button] }) is { Tap: null, Problem: not null },
+                "A manual page change, unstable page, different shortcut or missing return prevents a retry.");
             plan.ObserveSelection(pid, poll, false);
+            var retry = Read(deadline, files);
+            check(retry.Attempt is { Retry: true } && Take(deadline, retry).Key == "Shift+3",
+                "Retry only the outbound page shortcut when the original page is still verified.");
+            plan.Acknowledge(deadline + 10);
             long confirmed = plan.NextReadyAt;
-            check(Read(confirmed, switched).PageConfirmed == true, "The live page confirms the provisional step.");
+            long retryDeadline = plan.HotbarChecks(confirmed).Single().SentPage!.Deadline;
+            check(retryDeadline > deadline && Read(retryDeadline, files) is { Tap: null, Problem: not null } &&
+                Read(confirmed, switched).PageConfirmed == true,
+                "The retry needs its own confirmation. A second timeout stops without a third press.");
             plan.ObserveSelection(pid, confirmed, true);
             long due = confirmed + 500;
-            check(!plan.HotbarChecks(due - 1).Any() && plan.HotbarChecks(due).Single() is { Index: 1, Deadline: null } &&
+            check(!plan.HotbarChecks(due - 1).Any() && plan.HotbarChecks(due).Single() is { Index: 1, SentPage: null } &&
                 Read(due, files) is { Tap: null, Problem: not null },
                 "The pause starts on confirmation and changing the page during it blocks the next key.");
             var action = Read(due, switched);
@@ -165,6 +184,11 @@ internal static class GroupHotbuttonPageTests
             plan.Acknowledge(due + 10);
             check(Take(due + 10, Read(due + 10, switched)).Key == "Shift+1", "The explicit return step selects page one.");
             plan.Acknowledge(due + 20);
+            long back = plan.HotbarChecks(plan.NextReadyAt).Single().SentPage!.Deadline;
+            var resend = Read(back, switched);
+            check(resend.Attempt is { FromPage: 3, Retry: true } && Take(back, resend).Key == "Shift+1",
+                "A missed return retries that page only, without replaying the numbered button or recorded key.");
+            plan.Acknowledge(back + 10);
             long end = plan.NextReadyAt;
             check(plan.Count == 1 && Read(end, files).PageConfirmed == true, "The return page also needs live confirmation.");
             plan.ObserveSelection(pid, end, true);
@@ -172,12 +196,14 @@ internal static class GroupHotbuttonPageTests
         }
 
         var repeat = new ScheduledTapSequence(slots.Select(t => t with { RepeatInterval = new(1000, 1000) }).ToArray());
-        repeat.TakeReady(0, new() { [pid] = HotbarSequence.Evaluate(slots, 0, null, 0, files).Tap! });
+        var initial = HotbarSequence.Evaluate(slots, 0, null, 0, files);
+        repeat.PreparePage(pid, initial.Attempt!);
+        repeat.TakeReady(0, new() { [pid] = initial.Tap! });
         repeat.Suspend(pid, 1);
         repeat.Acknowledge(2);
         long next = repeat.NextReadyAt;
         check(repeat.RejoinAvailable(next, _ => true).Single() == pid &&
-            repeat.HotbarChecks(next).Single() is { Index: 0, Deadline: null },
+            repeat.HotbarChecks(next).Single() is { Index: 0, SentPage: null },
             "A recipient suspended during page-key delivery starts the next cycle without a stale confirmation deadline.");
     }
 }

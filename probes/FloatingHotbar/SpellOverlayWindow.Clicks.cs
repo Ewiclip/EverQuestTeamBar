@@ -29,7 +29,7 @@ internal sealed partial class SpellOverlayWindow
     private System.Windows.Threading.DispatcherTimer? repeatHoldTimer;
     private bool heldSpellStarted;
     private string clickMessage = "Connecting spell buttons…";
-    private string? repeatingActionKey, repeatingAssistKey;
+    private string? repeatingActionKey, repeatingAssistKey, repeatingAssistLeader;
     internal const int RepeatHoldMilliseconds = RepeatActionKeys.LongClickMilliseconds;
     internal Func<long> ClickGestureClock = () => Environment.TickCount64;
     private bool IsRepeatingSpell(SpellWatch spell) => currentDefinition is { } definition
@@ -39,6 +39,8 @@ internal sealed partial class SpellOverlayWindow
         string key = RepeatActionKeys.Saved(buttonId);
         return key == repeatingActionKey || key == repeatingAssistKey;
     }
+    private string? AssistLeaderFor(string buttonId) =>
+        repeatingAssistLeader != null && RepeatActionKeys.Saved(buttonId) == repeatingAssistKey ? repeatingAssistLeader : null;
     private bool HasClickMappings => currentDefinition?.HasClickMappings == true;
     private bool ClickSurface => !editingButtons && !CanEdit && clickConnected && HasClickMappings;
     internal void SetClickContext(TargetCapture? capture)
@@ -55,13 +57,14 @@ internal sealed partial class SpellOverlayWindow
         dockClickContext = dockNext;
     }
     internal void SetClickConnection(bool connected, bool paused, string message, Func<SpellClickRequest, Task<SpellClickReply?>> sender,
-        string? repeatingActionKey = null, string? repeatingAssistKey = null)
+        string? repeatingActionKey = null, string? repeatingAssistKey = null, string? repeatingAssistLeader = null)
     {
         if ((!connected || paused) && clickConnected) StopRepeatFromUi();
         clickConnected = connected; clickPaused = paused; sendClick = sender;
         clickMessage = SenderFeedback(message);
         if (!connected || paused) lastRejectedClick = null;
-        SetRepeatingAction(connected && !paused ? repeatingActionKey : null, connected && !paused ? repeatingAssistKey : null);
+        if (connected && !paused) SetRepeatingAction(repeatingActionKey, repeatingAssistKey, repeatingAssistLeader);
+        else SetRepeatingAction(null);
         clickLeaseUntil = connected ? Environment.TickCount64 + 2000 : 0;
         if (!connected || paused) CancelSpellClick();
         UpdateInputMode(); UpdateClickHint();
@@ -139,7 +142,7 @@ internal sealed partial class SpellOverlayWindow
             if (reply is { Ok: false, ReconnectRequired: false, RefreshCharactersRequired: false } && clickConnected)
                 lastRejectedClick = new(request, new ActionDisplayState(Eligibility: ActionEligibility.ExecutionFailed,
                     Detail: reply.Message).Message, ClickGestureClock() + 6000);
-            if (reply?.Ok == true) SetRepeatingAction(reply.RepeatingActionKey, reply.RepeatingAssistKey);
+            if (reply?.Ok == true) SetRepeatingAction(reply.RepeatingActionKey, reply.RepeatingAssistKey, reply.RepeatingAssistLeader);
             if (reply is null || reply.ReconnectRequired || reply.RefreshCharactersRequired) { clickConnected = false; CancelSpellClick(); }
             if (!clickConnected) SetRepeatingAction(null);
         }

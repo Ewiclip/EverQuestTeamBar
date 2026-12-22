@@ -8,9 +8,10 @@ public sealed class ActionRepeatFields : C.StackPanel
     internal C.TextBox Minimum { get; } = new() { Width = 62, MaxLength = 12, ToolTip = "Shortest wait in seconds, at least 1." };
     internal C.TextBox Maximum { get; } = new() { Width = 62, MaxLength = 12, ToolTip = "Longest wait in seconds, up to 600." };
 
-    private C.StackPanel? assistRecipients;
+    private C.StackPanel? assistOptions;
+    internal string? AssistLeader { get; private set; }
     internal string[]? AssistCharacters { get; private set; }
-    internal event Action? RecipientsChanged;
+    internal event Action? AssistSettingsChanged;
 
     public ActionRepeatFields()
     {
@@ -48,16 +49,29 @@ public sealed class ActionRepeatFields : C.StackPanel
 
     // The same editor is used from Action Buttons, the dock inspector and the pencil.
     // Use the saved roster too, so editing while someone is offline retains their choice.
-    internal void SetAssistRecipients(StandaloneButton? button, CharacterProfile[] characters)
+    internal void SetAssistSettings(StandaloneButton? button, CharacterProfile[] characters)
     {
-        if (assistRecipients != null) Children.Remove(assistRecipients);
-        assistRecipients = null;
+        if (assistOptions != null) Children.Remove(assistOptions);
+        assistOptions = null;
+        AssistLeader = button?.RepeatAssistLeader;
         AssistCharacters = button?.RepeatAssistCharacters;
         if (button is null || button.Preset != GroupCommand.Assist) return;
 
         var panel = new C.StackPanel { Margin = new(0,12,0,0) };
-        assistRecipients = panel;
+        assistOptions = panel;
         Children.Add(panel);
+        var names = characters.Concat(button.Characters).Select(c => c.Name)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        const string leaderLabel = "Repeat Assist leader";
+        panel.Children.Add(ActionEditor.Heading(leaderLabel));
+        var leader = new C.ComboBox
+        {
+            ItemsSource = names.Prepend("Character you’re playing").ToArray(),
+            SelectedIndex = Array.FindIndex(names, name => name.Equals(AssistLeader, StringComparison.OrdinalIgnoreCase)) + 1,
+            MinHeight = 32, Margin = new(0,0,0,12)
+        };
+        W.Automation.AutomationProperties.SetName(leader, leaderLabel);
+        panel.Children.Add(leader);
         panel.Children.Add(ActionEditor.Heading("Repeat Assist for"));
         var all = new C.CheckBox { Content = "All current and future members", IsChecked = AssistCharacters is null };
         W.Automation.AutomationProperties.SetName(all, "Repeat Assist for all current and future members");
@@ -67,13 +81,17 @@ public sealed class ActionRepeatFields : C.StackPanel
         var hint = new C.TextBlock { FontSize = 12, Margin = new(0,5,0,0), TextWrapping = W.TextWrapping.Wrap };
         hint.SetResourceReference(C.TextBlock.ForegroundProperty, "Muted");
         panel.Children.Add(hint);
-        void Explain() => hint.Text = AssistCharacters is { Length: 0 }
-            ? "Manual Assist only. Select a character to allow repeats."
-            : "Repeats keep the starting leader and skip anyone already on that target. Manual Assist includes the whole group.";
-        Explain();
-
         var members = new List<(string Name, C.CheckBox Box)>();
-        foreach (var name in characters.Select(c => c.Name).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase))
+        void RefreshRecipients()
+        {
+            // Keep a leader's saved recipient choice for when a different character leads.
+            foreach (var (name, member) in members)
+                member.Visibility = name.Equals(AssistLeader, StringComparison.OrdinalIgnoreCase) ? W.Visibility.Collapsed : W.Visibility.Visible;
+            hint.Text = AssistCharacters != null && !members.Any(m => m.Box.Visibility == W.Visibility.Visible && m.Box.IsChecked == true)
+                ? "Manual Assist only. Select another character to allow repeats."
+                : "A repeat keeps its starting leader. A single click assists the character you’re playing. Background repeat keys don’t switch your selection.";
+        }
+        foreach (var name in names)
         {
             var member = new C.CheckBox { Content = name, IsChecked = button.ReceivesRepeatedAssist(name), Margin = new(0,5,16,0) };
             W.Automation.AutomationProperties.SetName(member, "Repeat Assist for " + name);
@@ -83,17 +101,25 @@ public sealed class ActionRepeatFields : C.StackPanel
             {
                 all.IsChecked = false;
                 AssistCharacters = members.Where(m => m.Box.IsChecked == true).Select(m => m.Name).ToArray();
-                Explain();
-                RecipientsChanged?.Invoke();
+                RefreshRecipients();
+                AssistSettingsChanged?.Invoke();
             };
         }
         all.Click += (_, _) =>
         {
             foreach (var member in members) member.Box.IsChecked = all.IsChecked;
             AssistCharacters = all.IsChecked == true ? null : [];
-            Explain();
-            RecipientsChanged?.Invoke();
+            RefreshRecipients();
+            AssistSettingsChanged?.Invoke();
         };
+        leader.SelectionChanged += (_, _) =>
+        {
+            if (leader.SelectedIndex < 0) return;
+            AssistLeader = leader.SelectedIndex == 0 ? null : names[leader.SelectedIndex - 1];
+            RefreshRecipients();
+            AssistSettingsChanged?.Invoke();
+        };
+        RefreshRecipients();
     }
 
     internal RepeatInterval Read() => ActionSequenceSettings.ParseRepeatInterval(Minimum.Text, Maximum.Text);

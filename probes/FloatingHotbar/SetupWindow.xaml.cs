@@ -123,7 +123,7 @@ public partial class SetupWindow : W.Window
             ButtonGuard.Visibility = Sequences.Visibility = preset is null ? W.Visibility.Visible : W.Visibility.Collapsed;
             ButtonAdvanced.Visibility = SequenceControls.Visibility =
                 selected.Document?.CanRepeat == false ? W.Visibility.Collapsed : W.Visibility.Visible;
-            SequenceControls.SetAssistRecipients(selected.Document, team.Characters);
+            SequenceControls.SetAssistSettings(selected.Document, team.Characters);
             Sequences.LoadButton(team, selected.Id, selected.Rules);
             SequenceTargetRequirement.SelectedIndex = (int)selected.TargetRequirement;
             StopSequenceOnTargetChange.IsChecked = selected.StopOnTargetChange;

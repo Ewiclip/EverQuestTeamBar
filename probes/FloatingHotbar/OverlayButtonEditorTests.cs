@@ -178,16 +178,17 @@ internal partial class OverlayButtonEditor
             CheckPresetDetails(assistEditor, GroupCommand.Assist);
             var assist = Descendants(assistEditor.PanelRoot).OfType<SequenceActionEditor>().Single();
             check(assistSaved is null && assist.Advanced is not null && assist.Repeat is ActionRepeatFields &&
-                assist.Capture().RepeatAssistCharacters is null && assist.Capture().RepeatInterval is null,
+                assist.Capture() is { RepeatAssistLeader: null, RepeatAssistCharacters: null, RepeatInterval: null },
                 "An unchanged Assist shows repeat and shortcut controls while retaining absent defaults.");
             var skip = Find<C.CheckBox>(assistEditor,"Repeat Assist for Birch");
             skip.IsChecked = false;
             skip.RaiseEvent(new W.RoutedEventArgs(C.Primitives.ButtonBase.ClickEvent, skip));
+            Find<C.ComboBox>(assistEditor, "Repeat Assist leader").SelectedItem = "Birch";
             Find<C.TextBox>(assistEditor, "Maximum repeat seconds").Text = "5";
             Click(assistEditor, "Done");
-            check(assistSaved is { Rules.Length: 0, RepeatAssistCharacters: ["Oak"], RepeatInterval.MaximumMilliseconds: 5000 }
+            check(assistSaved is { Rules.Length: 0, RepeatAssistLeader: "Birch", RepeatAssistCharacters: ["Oak"], RepeatInterval.MaximumMilliseconds: 5000 }
                 && assistSaved.Preset == GroupCommand.Assist,
-                "The pencil saves repeat recipients and timing while retaining the group action.");
+                "The pencil saves repeat leader, recipients and timing while retaining the group action.");
         }
         finally { assistEditor.Close(); }
         StandaloneButton? targetSaved = null;

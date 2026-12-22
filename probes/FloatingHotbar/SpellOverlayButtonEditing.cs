@@ -126,6 +126,7 @@ internal static class SpellOverlayButtonEditing
         Label = draft.Label, Icon = draft.Icon, Rules = draft.Rules, TrackedEffect = draft.TrackedEffect,
         TargetRequirement = draft.TargetRequirement, StopOnTargetChange = draft.StopOnTargetChange,
         RepeatInterval = draft.RepeatInterval, RepeatAssistCharacters = draft.RepeatAssistCharacters,
+        RepeatAssistLeader = draft.RepeatAssistLeader,
         Characters = draft.Characters, Personas = draft.Personas
     };
 

@@ -1,5 +1,16 @@
 # Team Bar release history
 
+## 0.1.0-beta.44
+
+- **Close EverQuest before installing this update.** The keyboard sender has changed.
+- Holding Shift, Ctrl or Alt while playing one character no longer blocks background buttons, spells, repeats, Follow or Assist. A character receiving a conflicting pass-through key waits separately.
+- Mirrored mouse arrows refresh automatically when sharing resumes after zoning or a window change. They follow the visible EQ window or its screen layout preview.
+- Assist remembers the last character you selected directly, even if another EQ window takes focus before or during a repeat. You can choose a fixed leader for repeated Assist. The running button displays the leader’s name.
+- Clicking the same Assist again while it finishes won’t send it twice or show a busy warning. Manual Assist waits for target confirmation only on characters running a repeat.
+- When Assist repeats, other repeating buttons and spells can follow a confirmed target change without restarting. Target filters and stop rules for unrelated changes still apply.
+- Follow and Assist restore each character’s hotbar independently, even after you switch EQ windows. Running on another character no longer blocks the return. Team Bar waits briefly for conflicting keys, text entry or an unstable page reading.
+- If EQ misses a hotbar page change, Team Bar checks the current page and shortcut before retrying once. This also applies to custom page steps. The retry sends only the page key and skips bars that have already switched.
+
 ## 0.1.0-beta.43
 
 - When a character dies or zones, buttons and spells keep working for the other verified characters. Shared dock controls can use another available column. A returning character automatically rejoins an active repeat at the start of the next cycle after verification. Missed actions stay skipped and target checks still apply.

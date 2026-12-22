@@ -36,6 +36,8 @@ internal sealed partial class FloatingWorkspace
             Click(600);
             using (var hold = ReserveGroupInput())
             {
+                Check(hold.RepeatsFor(first.ProcessId) && !hold.RepeatsFor(-1),
+                    "Only a current repeat recipient needs Assist target confirmation.");
                 Check(hold.Draining, "A group shortcut waits for the in-flight repeat release.");
                 EditionWait(() => !hold.Draining);
                 now += 2500; CheckDelivery();

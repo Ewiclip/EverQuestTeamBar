@@ -4,10 +4,19 @@ internal sealed partial class AppInputSession
 {
     internal string ShortcutProfilePrefix { get; }
     internal bool OwnsShortcutWindow(nint window, uint pid) => !IsClosed && workspace.OwnsShortcutWindow(window, pid);
+    internal void NoteCharacterSelection(nint window, int pid)
+    {
+        if (!IsClosed) workspace.NoteCharacterSelection(window, pid);
+    }
+    internal DetectedClient? AssistSelection(DetectedClient active) => IsClosed ? null : workspace.AssistSelection(active);
     internal bool UsesWorkspace(FloatingWorkspace value) => !IsClosed && ReferenceEquals(workspace, value);
     internal DetectedClient[] ShortcutClients => IsClosed ? [] : workspace.ShortcutClients;
     internal Backend? MouseBackend => IsClosed ? null : workspace.MouseBackend;
     internal bool SharingReady => Ready && workspace.SharingReady;
+    internal void RecordCursor(int pid, string state)
+    {
+        if (!IsClosed) workspace.RecordCursor(pid, state);
+    }
     internal Task<bool> SendGroupStep(GroupCommand command, RoutedTap[] taps, Func<bool> valid) =>
         Ready ? workspace.SendGroupStep(command, taps, valid) : Task.FromResult(false);
     internal FloatingWorkspace.GroupReservation ReserveGroupInput() => workspace.ReserveGroupInput();
@@ -23,6 +32,7 @@ internal sealed partial class FloatingWorkspace
     internal DetectedClient[] ShortcutClients => current;
     internal Backend? MouseBackend => backend;
     internal bool SharingReady => Ready && !identityBlocked && !AllClientsLoading && !cancelInFlight;
+    internal void RecordCursor(int pid, string state) => Write("mouse_cursor", new { pid, state });
 
     internal bool SendSharedCommand(string command)
     {
@@ -36,7 +46,10 @@ internal sealed partial class FloatingWorkspace
     {
         private bool released;
         internal bool Valid => !released && owner.inputRevision == revision && owner.Ready && !owner.cancelInFlight;
-        internal bool HasRepeat => owner.repeatRun != null;
+        internal bool RepeatsFor(int pid) => owner.repeatRun?.Plan.ActiveRecipients.Any(t => t.ProcessId == pid) == true;
+        internal void RecordPageRestore(GroupCommandRunner.PageRestoreLog entry) => owner.Write("hotbar_page_restore", entry);
+        internal Action<GroupSnapshot, DetectedClient[]>? ObserveAssist(DetectedClient leader) =>
+            owner.ObserveAssist(leader, this);
         internal bool Draining => owner.tapInFlight || owner.sequenceReadPending;
         public void Dispose()
         {

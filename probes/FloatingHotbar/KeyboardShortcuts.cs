@@ -19,8 +19,11 @@ internal sealed record GroupCommand(string Name, string Trigger, string KeyPrefi
     internal string ButtonLabel => Name + " me";
     internal string ButtonIcon => this == Follow ? "follow" : "target";
     internal string ButtonHint => this == Assist
-        ? "Click to assist the active character · Hold to keep assisting that character across EQ windows."
+        ? "Click to assist the character you’re playing · Hold to keep assisting that character across EQ windows."
         : $"{Title} · Click once from the active EQ window. Uses Settings → Keyboard Shortcuts.";
+    internal string HintFor(StandaloneButton button) => this == Assist && button.RepeatAssistLeader is { } name
+        ? $"Click to assist the character you’re playing · Hold to keep assisting {name}."
+        : ButtonHint;
     internal string Slash => "/" + Name.ToLowerInvariant();
     internal string Title => "All " + Name.ToLowerInvariant() + " sender";
     internal bool OwnsKey(string action) => action.StartsWith(KeyPrefix, StringComparison.Ordinal);

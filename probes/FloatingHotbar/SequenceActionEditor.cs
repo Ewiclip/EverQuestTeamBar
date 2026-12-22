@@ -71,8 +71,8 @@ internal sealed class SequenceActionEditor : ActionEditor
         {
             repeat = new ActionRepeatFields();
             repeat.Load(draft.RepeatInterval);
-            repeat.SetAssistRecipients(draft, draft.Characters);
-            repeat.RecipientsChanged += () => Changed?.Invoke();
+            repeat.SetAssistSettings(draft, draft.Characters);
+            repeat.AssistSettingsChanged += () => Changed?.Invoke();
             repeat.Minimum.TextChanged += (_, _) => Changed?.Invoke();
             repeat.Maximum.TextChanged += (_, _) => Changed?.Invoke();
             Repeat = repeat;
@@ -139,6 +139,7 @@ internal sealed class SequenceActionEditor : ActionEditor
             edited = edited with
             {
                 RepeatAssistCharacters = repeat.AssistCharacters,
+                RepeatAssistLeader = repeat.AssistLeader,
                 RepeatInterval = original.RepeatInterval is null && interval == ActionSequenceSettings.DefaultRepeatInterval ? null : interval
             };
         }

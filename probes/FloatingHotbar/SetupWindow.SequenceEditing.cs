@@ -12,10 +12,14 @@ public partial class SetupWindow
 
     private void InitializeActionFields()
     {
-        SequenceControls.RecipientsChanged += () =>
+        SequenceControls.AssistSettingsChanged += () =>
         {
             if (!initialized || loading || selected?.Document is not { } doc || doc.Preset != GroupCommand.Assist) return;
-            selected.Document = doc with { RepeatAssistCharacters = SequenceControls.AssistCharacters };
+            selected.Document = doc with
+            {
+                RepeatAssistLeader = SequenceControls.AssistLeader,
+                RepeatAssistCharacters = SequenceControls.AssistCharacters
+            };
             MarkChanged();
         };
         RepeatMinimumSeconds.TextChanged += (_, _) => CaptureRepeatOptions();

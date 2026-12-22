@@ -12,12 +12,23 @@ internal sealed partial class FloatingWorkspace
         internal TaskCompletionSource<bool>? StepCompletion;
         internal string? Rejection;
         internal bool KeyboardRepeat, KeyboardShortcut;
+        // Fallback until the first deliberate EQ interaction in a fresh session.
+        internal DetectedClient? StartingCharacter;
         internal readonly Dictionary<int, TargetCapture> Targets = [];
         internal readonly Dictionary<int, TeamBar.MemberTarget> Selecting = [];
         internal readonly Dictionary<int, TeamBar.MemberTarget> Confirmed = [];
         // Recipients without a usable target, with their unusable readings in a row.
         internal readonly Dictionary<int, int> Waiting = [];
+        internal readonly Dictionary<int, (long Expires, long Window)> InputWait = [];
         internal int DeliveryRetries;
+        internal TeamBar.SpellTargetKind? SpellTarget;
+        internal readonly Dictionary<int, AssistGoal> Assisted = [];
+        private AssistWait? assistWait;
+        internal AssistWait? WaitingForAssist
+        {
+            get => assistWait;
+            set { assistWait = value; Plan.AwaitingAssist = value?.Assist.Leader.ProcessId; }
+        }
     }
     private readonly List<SequenceRun> sequenceRuns = [];
     private SequenceRun activeRun = new(new());
@@ -63,14 +74,14 @@ internal sealed partial class FloatingWorkspace
     private void BeginTapSequence(RoutedTap[] taps, bool spellChannel = false, string? actionKey = null, bool repeat = false,
         long sourceWindow = 0, Func<bool>? sourceValid = null, TargetCapture? initialTarget = null,
         TaskCompletionSource<bool>? stepCompletion = null, Func<TeamBar.SpellSendCheck>? beforeSend = null, bool keyboardRepeat = false,
-        bool keyboardShortcut = false)
+        bool keyboardShortcut = false, TeamBar.SpellTargetKind? spellTarget = null)
     {
         // Saving an interval never starts repetition. Only this explicit long
         // click opts in, including for old buttons with no saved interval.
         var interval = repeat ? taps[0].RepeatInterval ?? ActionSequenceSettings.DefaultRepeatInterval : null;
         if (repeat && actionKey is null) throw new InvalidOperationException("A repeating button needs an action identity.");
         var run = new SequenceRun(new(taps.Select(t => t with { RepeatInterval = interval }).ToArray(), ChooseRepeatDelay),
-            spellChannel, sourceWindow != 0, sourceValid) { StepCompletion = stepCompletion, BeforeSend = beforeSend, KeyboardRepeat = keyboardRepeat, KeyboardShortcut = keyboardShortcut };
+            spellChannel, sourceWindow != 0, sourceValid) { StepCompletion = stepCompletion, BeforeSend = beforeSend, KeyboardRepeat = keyboardRepeat, KeyboardShortcut = keyboardShortcut, SpellTarget = spellTarget };
         if (keyboardShortcut || stepCompletion != null) priorityRevision++;
         if (sequenceRuns.Count == 0)
         { activeRun = run; sequenceRecipientsSkipped = false; lastSequenceStopStatus = lastRepeatCancellationStatus = null; }
@@ -78,6 +89,9 @@ internal sealed partial class FloatingWorkspace
         if (repeat)
         {
             repeatRun = run; repeatingActionKey = actionKey;
+            // Capture the player before dispatching even the first repeat key.
+            long foreground = TeamBar.GameViewWindows.InputRoot(ReadInputForeground());
+            run.StartingCharacter = current.FirstOrDefault(c => c.Window == foreground && !c.UserAssigned && c.ClientChannel == "Live");
             repeatSourceWindow = sourceWindow; repeatSourceValid = sourceValid;
         }
         nextSequenceCheck = 0;
@@ -157,6 +171,8 @@ internal sealed partial class FloatingWorkspace
                 run.Selecting.Remove(tap.ProcessId);
                 run.Confirmed.Remove(tap.ProcessId);
                 run.Waiting.Remove(tap.ProcessId);
+                run.Assisted.Remove(tap.ProcessId);
+                if (run.WaitingForAssist?.Assist.Leader.ProcessId == tap.ProcessId) run.WaitingForAssist = null;
                 Write(suspend ? "sequence_recipient_suspended" : "sequence_recipient_stopped",
                     new { tap.ProcessId, reasonCode = "RecipientUnavailable", repeating = suspend, pendingNativeRelease = run.Plan.InFlight });
             }
@@ -171,6 +187,43 @@ internal sealed partial class FloatingWorkspace
     private void SendNextTap()
     {
         _ = AdvanceSequence();
+    }
+
+    internal Func<DetectedClient, RoutedTap, string?> CheckButtonInput =
+        (client, tap) => TeamBar.TeamBarApplication.Current?.ButtonInputBlock(client, tap);
+
+    // Group steps have their own observation and acknowledgement contract.
+    // For ordinary runs, partition before TakeReady advances the recipients.
+    private void HoldConflictingInputs(SequenceRun run, long due, Dictionary<int, RoutedTap>? selections)
+    {
+        if (run.StepCompletion != null) return;
+        foreach (var step in run.Plan.Due(due).ToArray())
+        {
+            int pid = step.ProcessId;
+            var client = current.SingleOrDefault(c => c.ProcessId == pid);
+            var tap = selections?.GetValueOrDefault(pid) ?? step;
+            string? conflict = client == null ? "recipient unavailable" : CheckButtonInput(client, tap);
+            bool waiting = run.InputWait.TryGetValue(pid, out var wait);
+            if (!waiting && conflict == null) continue;
+            if (run != repeatRun && waiting && (due >= wait.Expires || wait.Window != ReadInputForeground()))
+            {
+                run.Plan.Stop(pid, due);
+                run.Selecting.Remove(pid);
+                run.InputWait.Remove(pid);
+                sequenceRecipientsSkipped = true;
+                lastSequenceStopStatus = $"{step.Label} · input changed or still busy. Click again when ready.";
+                Write("sequence_input_skipped", new { pid, reason = "expired_or_focus_changed" });
+                continue;
+            }
+            if (conflict == null) { run.InputWait.Remove(pid); continue; }
+            if (!waiting)
+            {
+                run.InputWait[pid] = (due + 1000, ReadInputForeground());
+                Write("sequence_input_wait", new { pid, reason = conflict });
+            }
+            if (step.TargetMember != null) run.Selecting.Remove(pid);
+            run.Plan.WaitForInput(pid, due);
+        }
     }
 
     private async Task AdvanceSequence()
@@ -244,6 +297,9 @@ internal sealed partial class FloatingWorkspace
                         : reading.Capture is null ? ActionTargetFailure.ReadFailed
                         : ActionSequenceTargetGuard.Failure(reading.Client, reading.Action, reading.Capture,
                             reading.Run.Targets.GetValueOrDefault(reading.Action.ProcessId), now);
+                    if (reading.Run == repeatRun && reading.Action.StopOnTargetChange &&
+                        HandleAssistTarget(reading.Run, reading.Action.ProcessId, reading.Client, reading.Capture, ref failure))
+                        continue;
                     int failedReads = ActionSequenceTargetGuard.Unreadable(failure) ? reading.Run.Waiting.GetValueOrDefault(reading.Action.ProcessId) + 1 : 0;
                     if (reading.Run == repeatRun && ActionSequenceTargetGuard.CanWait(reading.Action, failure, failedReads))
                     {
@@ -344,6 +400,7 @@ internal sealed partial class FloatingWorkspace
                     return;
                 }
             }
+            HoldConflictingInputs(ready, due, selections);
             var batch = plan.TakeReady(due, selections);
             if (batch.Any(t => t.Scan <= 0 || t.RequiresConfirmation || t.ButtonStep != null || t.GroupAction is not null))
                 throw new InvalidOperationException("Unresolved action cannot be sent.");
