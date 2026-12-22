@@ -296,13 +296,44 @@ internal partial class OverlayButtonEditor
                 && sequences.Capture().SequenceEqual(captured) && Persona(creating).SequenceStatus.Text == "Uses all characters",
                 "All other characters reloads with muted inherited persona steps.");
             shared = (InlineSequenceRow)sequences.AllEditor.Content;
+            Press(shared.Add); Press(shared.NewPage);
+            shared.HotbarNumber.SelectedItem = 11;
+            shared.HotbarStepNumber.SelectedItem = 10;
+            Press(shared.CancelHotbar);
+            check(sequences.Capture().SequenceEqual(captured) && !creating.Recording,
+                "Canceling a page choice leaves the pencil sequence intact.");
+            Press(shared.Add); Press(shared.NewPage);
+            shared.HotbarNumber.SelectedItem = 11;
+            shared.HotbarStepNumber.SelectedItem = 10;
+            Press(shared.UseHotbar);
+            shared = (InlineSequenceRow)sequences.AllEditor.Content;
+            shared.Edit(shared.Actions.Last());
+            check(shared.ChangeHotbar.Visibility == W.Visibility.Visible && shared.Record.Visibility == W.Visibility.Collapsed,
+                "A page switch opens its own editor without a key recorder.");
+            shared.Pause.Text = "2";
+            Press(shared.ChangeHotbar);
+            check(shared.HotbarNumber.SelectedItem is 11 && shared.HotbarStepNumber.SelectedItem is 10,
+                "The pencil reopens on the stored hotbar and page.");
+            shared.HotbarNumber.SelectedItem = 2;
+            shared.HotbarStepNumber.SelectedItem = 3;
+            Press(shared.UseHotbar);
+            shared = (InlineSequenceRow)sequences.AllEditor.Content;
+            Press(shared.Add); Press(shared.NewHotbarButton);
+            shared.HotbarNumber.SelectedItem = 2;
+            shared.HotbarStepNumber.SelectedItem = 12;
+            Press(shared.UseHotbar);
+            var steps = sequences.Capture();
+            check(steps.Length == 3 && steps[1].Key == new HotbarPageStep(2, 3).Key && steps[1].PauseAfterMilliseconds == 2000 &&
+                steps[2].Key == new HotbarButtonStep(2, 12).Key && steps.All(r => r.Target.Audience == TeamAudience.AllOtherCharacters),
+                "The pencil preserves the pause and recipients when editing a page switch and appending a hotbar button.");
+            shared = (InlineSequenceRow)sequences.AllEditor.Content;
             shared.EnabledKey.IsChecked = false;
             shared.EnabledKey.RaiseEvent(new W.RoutedEventArgs(C.Primitives.ButtonBase.ClickEvent, shared.EnabledKey));
             check(sequences.Capture().Length == 0 && sequences.SkipActive.IsChecked == false,
                 "Removing the shared sequence also clears its skip option.");
             Click(creating, "Add to bar"); Find<C.TextBox>(creating, "Button name").Text = "Test";
             Click(creating, "Add to bar");
-            check(saves == 0 && creating.ErrorMessage.Text.Contains("record a key or target a group member"), "Incomplete in-overlay drafts stay open and never reach persistence.");
+            check(saves == 0 && creating.ErrorMessage.Text.Contains("add a key, group target, hotbar page or hotbar button"), "Incomplete in-overlay drafts stay open and never reach persistence.");
         }
         finally { creating.Close(); }
 

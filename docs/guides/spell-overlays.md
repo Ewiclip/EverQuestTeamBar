@@ -92,6 +92,7 @@ Click **Reading · Sending** at the top of Team Bar to expand the character list
 
 ![Example of separate Reading and Sending results for three characters](images/dock-connections.png)
 
+- During death or zoning, Team Bar skips a character it can’t verify. Buttons keep working for the remaining characters. If a repeat is still running, the returning character rejoins at the first step of the next cycle after verification. Missed steps are skipped. Target and persona checks still apply. If the whole input session closes, start the repeat again.
 - If a character is missing, finish loading in EQ and choose **Refresh characters**. An idle reader may need a visible dock configured for that character.
 - If the sender is **Retrying**, restore the EQ window and let it finish loading. Retries reconnect the sender without repeating a previous click. A blocked sender shows the next step, such as matching Windows permissions or restarting a client with an older input component.
 - Expand **Technical details and logs** for the original error and links to **Team logs** and **Action Dock logs**.

@@ -86,7 +86,9 @@ internal sealed partial class FloatingWorkspace
         Invalidate();
     }
 
-    private string RepeatStatus => repeatRun is { Waiting.Count: > 0 } run
+    private string RepeatStatus => repeatRun is { Plan.HasSuspendedRecipients: true } paused && !paused.Plan.ActiveRecipients.Any()
+        ? "Repeating · waiting for a character to reconnect"
+        : repeatRun is { Waiting.Count: > 0 } run
         && run.Plan.ActiveRecipients.All(t => run.Waiting.ContainsKey(t.ProcessId) && !run.Plan.Selecting(t.ProcessId))
         ? "Repeating · waiting for a matching target" : "Repeating · click the button to stop";
     private string SequenceStatus => repeatingActionKey is not null ? RepeatStatus : "Sequence paused…";
@@ -103,7 +105,7 @@ internal sealed partial class FloatingWorkspace
         {
             // Discard future steps while allowing an already-sent tap to release.
             // Its acknowledgement must not cancel unrelated manual actions.
-            foreach (int pid in run.Plan.ActiveRecipients.Select(t => t.ProcessId).ToArray()) run.Plan.Stop(pid, TapClock());
+            run.Plan.StopAll();
             if (!run.Plan.InFlight) sequenceRuns.Remove(run);
             repeatRun = null;
             repeatingActionKey = null; repeatSourceWindow = 0; repeatSourceValid = null;
@@ -116,6 +118,54 @@ internal sealed partial class FloatingWorkspace
     {
         StopAssistRepeat("configuration_changed");
         if (repeatingActionKey is not null) CancelPendingInput("Button configuration or connected characters changed", "configuration_changed");
+    }
+
+    private void RemoveFinishedRuns(IEnumerable<SequenceRun> runs)
+    {
+        foreach (var run in runs)
+        {
+            if (run.Plan.Count != 0 || run.Plan.InFlight || run.Plan.HasSuspendedRecipients || !sequenceRuns.Remove(run)) continue;
+            if (run != repeatRun) continue;
+            repeatRun = null; repeatingActionKey = null; repeatSourceWindow = 0; repeatSourceValid = null;
+            Invalidate();
+        }
+    }
+
+    // Preserve the timing and target guards of unrelated recipients. A key
+    // already sent must still drain through the normal release acknowledgement.
+    // Only an explicitly repeating action can rejoin, never an interrupted one-shot.
+    private void StopUnavailableRecipients()
+    {
+        if (assistRepeat is { } assist && !IsAvailable(assist.Leader.ProcessId))
+            StopAssistRepeat("leader_unavailable");
+        if (sequenceRuns.Count == 0) return;
+        bool changed = false;
+        foreach (var run in sequenceRuns)
+        {
+            var recipients = run.Plan.ActiveRecipients.ToArray();
+            if (recipients.All(t => IsAvailable(t.ProcessId))) continue;
+            // Group handshakes and the inventory test expect one atomic result.
+            run.StepCompletion?.TrySetResult(false);
+            foreach (var tap in recipients)
+            {
+                if (run.StepCompletion is null && IsAvailable(tap.ProcessId)) continue;
+                bool suspend = run == repeatRun && run.StepCompletion is null;
+                if (suspend) run.Plan.Suspend(tap.ProcessId, TapClock());
+                else run.Plan.Stop(tap.ProcessId, TapClock());
+                // A returned character must reconfirm any group selection. Keep
+                // the original target baseline for Stop on target change.
+                run.Selecting.Remove(tap.ProcessId);
+                run.Confirmed.Remove(tap.ProcessId);
+                run.Waiting.Remove(tap.ProcessId);
+                Write(suspend ? "sequence_recipient_suspended" : "sequence_recipient_stopped",
+                    new { tap.ProcessId, reasonCode = "RecipientUnavailable", repeating = suspend, pendingNativeRelease = run.Plan.InFlight });
+            }
+            changed = sequenceRecipientsSkipped = true;
+        }
+        if (!changed) return;
+        priorityRevision++; // Discard an outstanding target read for the old roster.
+        RemoveFinishedRuns(sequenceRuns.ToArray());
+        if (sequenceRuns.Count == 0 && !tapInFlight) FinishTapSequence();
     }
 
     private void SendNextTap()
@@ -141,6 +191,12 @@ internal sealed partial class FloatingWorkspace
         {
             if (groupReservations == 0 && repeatingActionKey is not null && repeatSourceValid is not null && !repeatSourceValid())
             { CancelPendingInput("Repeating button configuration changed", "settings_changed"); return; }
+            // Decide participation before the target reads. If a repeat deadline
+            // passes while a read is pending, the next poll checks the new cycle.
+            long cycleCheck = TapClock();
+            if (!readingBeforeRelease && repeatRun is { } repeat && runs.Contains(repeat) && repeat.Plan.HasSuspendedRecipients)
+                foreach (int pid in repeat.Plan.RejoinAvailable(cycleCheck, IsAvailable))
+                    Write("sequence_recipient_rejoined", new { ProcessId = pid, inputReplayed = false });
             var guarded = runs.SelectMany(run => run.Plan.ActiveRecipients.Where(a => ActionSequenceTargetGuard.Required(a) &&
                 (!run.Plan.Selecting(a.ProcessId) ||
                     // Keep monitoring during a pause or repeat wait. Suspend the old
@@ -213,13 +269,7 @@ internal sealed partial class FloatingWorkspace
                     else reading.Run.Targets.TryAdd(reading.Action.ProcessId, reading.Capture!);
                 }
             }
-            foreach (var run in runs.Where(sequenceRuns.Contains))
-                if (run.Plan.Count == 0 && !run.Plan.InFlight)
-                {
-                    sequenceRuns.Remove(run);
-                    if (run == repeatRun)
-                    { repeatRun = null; repeatingActionKey = null; repeatSourceWindow = 0; repeatSourceValid = null; Invalidate(); }
-                }
+            RemoveFinishedRuns(runs);
             nextSequenceCheck = TapClock() + 100;
             // A poll started before release may describe the target before the
             // previous action changed it. Only a fresh post-release read can
@@ -228,7 +278,7 @@ internal sealed partial class FloatingWorkspace
             if (sequenceRuns.Count == 0) { FinishTapSequence(); return; }
             // Manual clicks have priority after the current native key release.
             // Paused runs keep their own deadlines and target baseline.
-            var ready = runs.Where(sequenceRuns.Contains).Where(r => r.Plan.NextReadyAt <= TapClock())
+            var ready = runs.Where(sequenceRuns.Contains).Where(r => r.Plan.NextReadyAt <= (r == repeatRun ? cycleCheck : TapClock()))
                 .OrderBy(r => r.StepCompletion != null ? 0 : r.KeyboardShortcut ? 1 : r == repeatRun ? 3 : 2).FirstOrDefault();
             if (ready is null) { status = SequenceStatus; return; }
             if (ready.SourceValid is not null && !ready.SourceValid())
@@ -252,11 +302,21 @@ internal sealed partial class FloatingWorkspace
             if (ready.Confirmed.Count > 0)
                 foreach (var tap in plan.Due(due))
                     if (plan.StartingCycle(tap.ProcessId)) ready.Confirmed.Remove(tap.ProcessId);
-            var targets = plan.Due(due).Where(t => t.TargetMember is not null || ready.Confirmed.ContainsKey(t.ProcessId)).ToArray();
             Dictionary<int,RoutedTap>? selections = null;
+            var hotbars = plan.HotbarChecks(due).ToArray();
+            if (hotbars.Length > 0)
+            {
+                selections = await PrepareHotbarSteps(ready, hotbars, due, revision);
+                if (revision != priorityRevision || !sequenceRuns.Contains(ready) || !busy || !connected || cancelInFlight || IsDisposed || Disposing) return;
+                if (ready.SourceValid?.Invoke() == false)
+                { CancelPendingInput("Hotbar button configuration changed", "settings_changed"); return; }
+            }
+            var targets = plan.Due(due).Where(t => t.TargetMember is not null || ready.Confirmed.ContainsKey(t.ProcessId)).ToArray();
             if (targets.Length > 0)
             {
-                selections = await PrepareMemberTargets(ready, targets, due, revision);
+                var members = await PrepareMemberTargets(ready, targets, due, revision);
+                if (selections == null) selections = members;
+                else foreach (var pair in members) selections.Add(pair.Key, pair.Value);
                 if (revision != priorityRevision || !sequenceRuns.Contains(ready) || !busy || !connected || cancelInFlight || IsDisposed || Disposing) return;
                 if (ready.SourceValid?.Invoke() == false)
                 { CancelPendingInput("Group targeting unavailable or settings changed", "settings_changed"); return; }
@@ -285,7 +345,7 @@ internal sealed partial class FloatingWorkspace
                 }
             }
             var batch = plan.TakeReady(due, selections);
-            if (batch.Any(t => t.Scan <= 0 || t.TargetMember is not null || t.GroupAction is not null))
+            if (batch.Any(t => t.Scan <= 0 || t.RequiresConfirmation || t.ButtonStep != null || t.GroupAction is not null))
                 throw new InvalidOperationException("Unresolved action cannot be sent.");
             if (batch.Length == 0) { status = SequenceStatus; return; }
             pendingSince = TapClock();

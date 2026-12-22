@@ -98,6 +98,23 @@ internal static partial class AppInputSessionTests
             check(successor.Ready && active!.RecoverySnapshot().Buttons.Length == 1 && active.RecoverySequenceCount == 0
                 && !AppInputSession.HasPendingReconnect,
                 "A dock-only host automatically enrolls its newly loaded known recipient without replaying a key.");
+            // Recovery's verification and discovery run at different points in
+            // time. A transient miss must not look like a new native enrollment.
+            string repeat = "repeat:" + RepeatActionKeys.Saved(hidden.Id);
+            check(active!.RunButtonShortcut(repeat).StartsWith("Repeating"),
+                "The newly enrolled recipient can start a repeat.");
+            int missed = 0;
+            discovered = [primary, candidate];
+            successor.VerifyRecoveryClient = c =>
+            {
+                if (c.ProcessId != primary.ProcessId) return c;
+                Interlocked.Increment(ref missed);
+                throw new IOException("Fixture zoning");
+            };
+            successor.RequestRosterRefresh();
+            await Until(() => Volatile.Read(ref missed) >= 3);
+            check(ReferenceEquals(AppInputSession.Current, successor) && active!.RunButtonShortcut(repeat) == "Repeat stopped.",
+                "Rediscovering an enrolled session after a temporary verification miss preserves the running repeat.");
             original.CloseIfOwned();
             check(successor.IsClosed && AppInputSession.Current is null && !AppInputSession.HasPendingReconnect,
                 "An overlay manager's original owner closes its automatic roster successor.");

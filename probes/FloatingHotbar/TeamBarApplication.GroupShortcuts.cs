@@ -103,6 +103,20 @@ internal sealed partial class TeamBarApplication
         if (exiting || disposed) return;
         groupStatus[command] = message;
         foreach (var setup in setups.Values) setup.ShowGroupShortcutStatus(command, message);
+        if (message.Contains(GroupHotbutton.ShortcutPrompt, StringComparison.Ordinal)) ReportHotbarProblem(message);
+        else UpdateInputStatus(message);
+    }
+
+    private string? lastHotbarProblem;
+    private long lastHotbarNotice;
+    internal void ReportHotbarProblem(string message)
+    {
+        if (exiting || disposed) return;
         UpdateInputStatus(message);
+        long now = Environment.TickCount64;
+        if (message == lastHotbarProblem && now - lastHotbarNotice < 15000) return;
+        lastHotbarNotice = now;
+        lastHotbarProblem = message;
+        inputBalloon(5000, "Team Bar hotbar shortcuts", message, System.Windows.Forms.ToolTipIcon.Warning);
     }
 }

@@ -116,10 +116,11 @@ internal static class DirectInputTests
             RunCase("timed-sequence-" + scenario, workspace => workspace.TimedSequenceSelfTest(scenario));
         foreach (string scenario in new[] { "ack-before-release", "release-before-ack", "missing-release", "duplicate-release-in-pause", "read-before-release" })
             RunCase("timed-cancellation-" + scenario, workspace => workspace.TimedCancellationSelfTest(scenario));
+        RunCase("hotbar", workspace => workspace.HotbarSequenceSelfTest());
         if (sequencesOnly)
         {
-            CollectorFormat.WriteNew(output, new { passed = true, gameplayInput = false, scenarios = 27,
-                tests = "ordered delivery, pause deadlines, independent target gating, target change/death, cancellation reply ordering, missing releases, stale target reads and no automatic replay" });
+            CollectorFormat.WriteNew(output, new { passed = true, gameplayInput = false, scenarios = 28,
+                tests = "verified hotbar pages, numbered buttons and recorded keys, ordered delivery, pause deadlines, independent target gating, target change/death, cancellation reply ordering, missing releases, stale target reads and no automatic replay" });
             return;
         }
         var emptyTeam = team with { Buttons = [] };

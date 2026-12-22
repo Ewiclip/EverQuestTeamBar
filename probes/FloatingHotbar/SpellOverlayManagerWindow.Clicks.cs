@@ -135,13 +135,11 @@ public partial class SpellOverlayManagerWindow
         catch { if (!closed && !exiting && epoch == generation && clickSession == session) InvalidateClickSession(); throw; }
         if (closed || exiting || epoch != generation || clickSession != session) return reply;
         if (reply is null || reply.Session != session) InvalidateClickSession();
-        else if (reply.RefreshCharactersRequired)
+        else if (reply.RefreshCharactersRequired || reply.ReconnectRequired)
         {
-            RefreshChangedCharacters();
-            InvalidateClickSession();
-        }
-        else if (reply.ReconnectRequired)
-        {
+            // An outdated recipient list invalidates this gesture, not the other
+            // registered windows on the same healthy input connection.
+            if (reply.RefreshCharactersRequired) RefreshChangedCharacters();
             if (request.OverlayId is { } id && clickRegistrations.TryGetValue(id, out long handle) && handle == request.Window)
                 clickRegistrations.Remove(id);
             nextClickCheck = DateTime.MinValue;

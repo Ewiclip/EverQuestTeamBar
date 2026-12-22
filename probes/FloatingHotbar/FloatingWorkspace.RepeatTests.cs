@@ -179,8 +179,10 @@ internal sealed partial class FloatingWorkspace
             bool unavailable = false;
             ReadActionTarget = (_, _) => unavailable ? throw new IOException("Fixture unavailable") : capture with { ObservedAtUtc = DateTimeOffset.UtcNow };
             surface.Taps[0] = [surface.Taps[0][0] with { StopOnTargetChange = true }];
-            Click(600); EditionWait(() => sequence == 1 && !tapInFlight);
-            now += 1000; CheckDelivery(); EditionWait(() => sequence == 2 && !tapInFlight);
+            // The fixture polls manually. Finish each post-release target read
+            // before advancing its clock, or the next poll can be lost.
+            Click(600); EditionWait(() => sequence == 1 && !tapInFlight && !sequenceReadPending);
+            now += 1000; CheckDelivery(); EditionWait(() => sequence == 2 && !tapInFlight && !sequenceReadPending);
             if (scenario == "target-change") capture = capture with { Target = capture.Target! with { SpawnId = 13 } };
             else unavailable = true;
             now += 100; CheckDelivery(); EditionWait(() => !busy);

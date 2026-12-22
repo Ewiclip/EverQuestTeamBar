@@ -3,8 +3,8 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  Foreground="{DynamicResource Text}" HorizontalContentAlignment="Stretch">
  <StackPanel>
-  <TextBlock Text="Recipients and keys" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" Margin="0,0,0,5"/>
-  <TextBlock Text="Choose a recipient and use + for each key or group target. A persona override replaces the whole default sequence." TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,0,10"/>
+  <TextBlock Text="Recipients and steps" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" Margin="0,0,0,5"/>
+  <TextBlock Text="Choose a recipient and use + to add a key, group target, hotbar page or hotbar button. A persona override replaces the whole default sequence." TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,0,10"/>
   <StackPanel x:Name="RuleList" PreviewMouseMove="Rule_MouseMove" PreviewMouseLeftButtonUp="Rule_MouseUp">
    <Border BorderBrush="{DynamicResource PanelLine}" BorderThickness="1" CornerRadius="7" Padding="12,5" Margin="0,0,0,6">
     <StackPanel>

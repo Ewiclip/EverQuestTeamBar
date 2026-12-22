@@ -19,6 +19,7 @@ public partial class SpellOverlayManagerWindow
         var path=output+".shared.json";SpellOverlayStore.Save(path,library,null);
         var manager=ColumnTestManager(path);var frame=new GameFrame("fixture","Fixture",ColumnTestDesktop);
         var hidden=new HashSet<string>();
+        var dockRoster = SpellDockTests.Clients();
         void Draw()
         {
             var active=manager.ActiveBars();
@@ -30,7 +31,7 @@ public partial class SpellOverlayManagerWindow
             foreach(var bar in active)
             {
                 if(!manager.floating.TryGetValue(bar.Id,out var window)) { window=manager.CreateColumnTestOverlay(FloatingThemes.Presets[1]);manager.floating.Add(bar.Id,window); }
-                window.SetDockButtons(buttons,SpellDockTests.Clients());
+                window.SetDockButtons(buttons,dockRoster);
                 window.Render(bar,new("a practice target","Connected",bar.Spells.Select((s,i)=>new WatchedSpellRow(i+1,s,i%2==0?"Active":"Missing",i%2==0?90000:null,s.IconId)).ToArray())
                     { CharacterClass=bar.PersonaClass,TargetHealthPercent=100-bar.ColumnOrder*23,
                         CharacterHealthPercent=bar.Character=="Alder"?92:bar.Character=="Runa"?64:38,
@@ -84,6 +85,33 @@ public partial class SpellOverlayManagerWindow
             check(manager.floating.Values.All(w => !w.SurfaceRepaintPending),
                 "Unchanged polling never requests another full surface repaint.");
             var restored = manager.floating.ToDictionary(p => p.Key, p => p.Value.ColumnBounds);
+            // A loading EQ window still has bounds. Only the shared controls
+            // move to another HWND, without reordering the visible characters.
+            var first = new DetectedClient(303, 3003, 33, 0, new("Alder", 16, 130));
+            var healthy = manager.floating["shared1"];
+            void Observe(SpellOverlayWindow window, DetectedClient client) =>
+                window.SetClickContext(fixture.Capture with { ObservedAtUtc = DateTimeOffset.UtcNow,
+                    ProcessId = client.ProcessId, ProcessStartedUtcTicks = client.StartedUtcTicks,
+                    CharacterName = client.Character.Name, CharacterClass = client.Character.Class, Target = null, Buffs = null });
+            Observe(healthy, dockRoster[1]);
+            Draw();
+            check(host.UnifiedMember && host.VisibleOuterGroupCount == 0 && healthy.VisibleOuterGroupCount == 2
+                && healthy.VisibleInlineGroupCount == 1 && healthy.ColumnBounds.Location == restored["shared0"].Location
+                && host.ColumnBounds.Left < restored["shared1"].Left && manager.floating["shared2"].ColumnBounds.Left == restored["shared2"].Left,
+                "An unreadable first column stays in place while a healthy sibling owns the shared controls.");
+            Observe(host, first);
+            Observe(healthy, dockRoster[1]);
+            Draw();
+            check(healthy.VisibleOuterGroupCount == 2 && host.UnifiedMember,
+                "A fresh reading cannot take over shared controls before the sender reconnects.");
+            dockRoster = [..dockRoster, first];
+            Observe(host, first);
+            Draw();
+            check(host.VisibleOuterGroupCount == 2 && manager.floating.All(p => p.Value.ColumnBounds == restored[p.Key]),
+                "Reconnecting the first character restores the original layout with one set of shared controls.");
+            host.SetClickContext(null); healthy.SetClickContext(null);
+            dockRoster = SpellDockTests.Clients();
+            Draw(); FlushPaint();
             foreach (int mask in new[] { 1, 3, 7, 5, 4, 0, 2, 6, 7, 3, 1, 0, 4, 5, 7, 6, 2, 0 })
             {
                 hidden.Clear();

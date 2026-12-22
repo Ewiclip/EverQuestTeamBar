@@ -113,6 +113,7 @@ internal static class GroupCommandTests
         StandaloneButtons.Validate(preset);
         var auto = preset with { GroupAction = GroupCommand.Assist.Trigger };
         DetectedClient[] members = [leader, first, second];
+        await TestPageRouting(check, members, source, left, right, target);
         check(TeamBarApplication.AssistRecipients(members, leader, auto).SequenceEqual(members) &&
             TeamBarApplication.AssistRecipients(members, leader, auto with { RepeatAssistCharacters = [first.Character.Name.ToUpperInvariant()] }).SequenceEqual([leader, first]) &&
             TeamBarApplication.AssistRecipients(members, leader, auto with { RepeatAssistCharacters = [] }).SequenceEqual([leader]),
@@ -394,5 +395,73 @@ internal static class GroupCommandTests
             check(GroupHotbutton.Find(GroupCommand.Follow, client).Key is null, "Same-name characters on different servers require an override.");
         }
         finally { Directory.Delete(folder, true); }
+    }
+
+    private static async Task TestPageRouting(Action<bool, string> check, DetectedClient[] members,
+        GroupSnapshot source, GroupSnapshot left, GroupSnapshot right, ObservedTarget leaderTarget)
+    {
+        var leader = members[0];
+        var first = members[1];
+        var second = members[2];
+        var wolf = new ObservedTarget(90, "Wolf", 120, 1, "NPC");
+        string PartyKey(DetectedClient _, int slot) => GroupTargetReader.PartyKey([], slot);
+        GroupHotbutton.SavedBindings Buttons(GroupCommand command, int page, bool edit = false, bool rebind = false)
+        {
+            var pages = new byte[11];
+            pages[0] = pages[1] = (byte)(page - 1);
+            return new(["[Socials]", "Page1Button1Name=Go", $"Page1Button1Line1={command.Slash}",
+                edit ? "Page1Button1Line2=/stand" : "", "[HotButtons2]", "Page1Button1=E0,@-1,0,0,Go,", "Page2Button1=E763,@-1,0,0,,"],
+                ["[KeyMaps]", "KEYMAPPING_HOT2_1_1=1610612756", "KEYMAPPING_HOTPAGE2_1_1=1073741826",
+                "KEYMAPPING_HOTPAGE1_1_1=1073741826", "KEYMAPPING_HOTPAGE1_2_1=1073741827",
+                rebind ? "KEYMAPPING_HOTPAGE2_2_1=1073741828" : "KEYMAPPING_HOTPAGE2_2_1=1073741827"])
+                { Pages = HotbarPages.FromReadings(pages, pages) };
+        }
+
+        var sent = new List<RoutedTap>();
+        bool Sent(string key) => sent.Any(t => t.Key == key);
+        Task<bool> Send(RoutedTap[] taps, long _) { sent.AddRange(taps); return Task.FromResult(true); }
+        int polls = 0, restorePolls = 0;
+        var follow = GroupCommand.Follow;
+        GroupHotbutton.SavedBindings ReadFollow(DetectedClient c)
+        {
+            if (c != first) throw new Exception("An override must not look up a page.");
+            bool selected = Sent("Shift+1") && ++polls >= 2;
+            bool restored = Sent("Shift+2") && ++restorePolls >= 2;
+            return Buttons(follow, selected && !restored ? 1 : 2);
+        }
+        var result = await GroupCommandRunner.Run(follow, leader, members, [new(follow.KeyId(second.Character.Name, null), "Alt+6")],
+            c => c == leader ? source : c == second ? right with { Target = leaderTarget }
+                : left with { Target = Sent("F3") && !Sent("Z") ? leaderTarget : wolf },
+            PartyKey, Send, () => true, default, _ => !Sent("Shift+2") || restorePolls >= 2 ? "Z" : null, readButtons: ReadFollow);
+        check(result.Contains("2 of 2") && restorePolls == 2 && sent.Single(t => t.ProcessId == second.ProcessId).Key == "Alt+6" &&
+            sent.Where(t => t.ProcessId == first.ProcessId).Select(t => t.Key).SequenceEqual(["Shift+1", "F3", "Ctrl+Shift+T", "Shift+2", "Z"]),
+            "Follow waits for a delayed page, restores the page and previous target, and leaves an override independent.");
+
+        var assist = GroupCommand.Assist;
+        foreach (string mode in new[] { "normal", "unconfirmed", "edited", "goal changed", "manual page", "restore rebound", "restore failed", "focus lost" })
+        {
+            sent.Clear();
+            GroupHotbutton.SavedBindings Read(DetectedClient _)
+            {
+                int page = !Sent("Shift+1") || Sent("Shift+2") && mode != "restore failed" || mode == "unconfirmed" ? 2
+                    : mode == "manual page" && Sent("Ctrl+Shift+T") ? 3 : 1;
+                return Buttons(assist, page, mode == "edited" && page == 1, mode == "restore rebound" && Sent("Ctrl+Shift+T"));
+            }
+            result = await GroupCommandRunner.Run(assist, leader, [leader, first], [],
+                c => c == leader ? source with { Target = mode == "goal changed" && sent.Count > 0 ? null : wolf }
+                    : left with { Target = leaderTarget },
+                PartyKey, Send, () => mode != "focus lost" || sent.Count == 0, default, repeatAssist: true, readButtons: Read);
+            string[] expected = mode switch
+            {
+                "focus lost" or "unconfirmed" => ["Shift+1"],
+                "edited" or "goal changed" => ["Shift+1", "Shift+2"],
+                "manual page" or "restore rebound" => ["Shift+1", "Ctrl+Shift+T"],
+                _ => ["Shift+1", "Ctrl+Shift+T", "Shift+2"]
+            };
+            check(sent.Select(t => t.Key).SequenceEqual(expected) && result.Contains("1 of 1") == expected.Contains("Ctrl+Shift+T")
+                && result.Contains("Hotbar page restore unconfirmed") == (mode == "restore failed")
+                && result.Contains("Hotbar page unconfirmed") == (mode == "unconfirmed"),
+                "Repeated Assist verifies the page and leader's target and restores only an unchanged page · " + mode);
+        }
     }
 }

@@ -123,9 +123,9 @@ internal sealed class SequenceActionEditor : ActionEditor
         if (sequences != null)
         {
             var rules = sequences.Capture();
-            if (rules.Length == 0) throw new InvalidDataException("Click + to record a key or target a group member.");
+            if (rules.Length == 0) throw new InvalidDataException("Click + to add a key, group target, hotbar page or hotbar button.");
             if (rules.Any(r => r.PauseAfterMilliseconds < 0))
-                throw new InvalidDataException("Enter a pause between 0 and 600 seconds for each key.");
+                throw new InvalidDataException("Enter a pause between 0 and 600 seconds for each step.");
             edited = edited with
             {
                 TrackedEffect = tracking == null ? original.TrackedEffect : tracking.Selection,

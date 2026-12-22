@@ -1,5 +1,11 @@
 # Team Bar release history
 
+## 0.1.0-beta.43
+
+- When a character dies or zones, buttons and spells keep working for the other verified characters. Shared dock controls can use another available column. A returning character automatically rejoins an active repeat at the start of the next cycle after verification. Missed actions stay skipped and target checks still apply.
+- On supported EQ Live builds, automatic Follow and Assist can switch to the social’s hotbar page, confirm it, then restore the original page. Page shortcuts are optional when the social is already visible and can be shared across multiple bars.
+- Both button editors let you mix hotbar page changes, numbered buttons and recorded keys. Team Bar checks each character’s saved EQ bindings before switching and waits for the requested page before continuing. It warns you about missing shortcuts or a shared action button key.
+
 ## 0.1.0-beta.42
 
 - Updates use a separate installer file for each release so a locked older copy no longer blocks the next download. Team Bar retries brief file access failures. If Windows still denies access to the update cache, the prompt and Settings identify the failed step and offer the official GitHub release page.

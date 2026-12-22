@@ -102,6 +102,35 @@ public partial class SetupWindow
             SaveStandalone();
             check(StandaloneButtons.Load(profilePath).Single(b => b.Value.Id == original.Id).Value.RepeatInterval is null,
                 "The default hold interval round-trips without a repeat-enabled flag.");
+
+            void Press(C.Button control)
+            {
+                control.RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent, control));
+                Settle();
+            }
+            InlineSequenceRow FirstSequence() => Children(Sequences.RuleList).OfType<InlineSequenceRow>()
+                .Single(v => v.Actions.Contains(Sequences.rows[0]));
+            void AddHotbarStep(bool page, int number)
+            {
+                var view = FirstSequence();
+                Press(view.Add); Press(page ? view.NewPage : view.NewHotbarButton);
+                check(view.HotbarPicker.Visibility == W.Visibility.Visible && view.HotbarNumber.Items.Count == 11 &&
+                    view.HotbarStepNumber.Items.Count == (page ? 10 : 12) && KeyRecorder.Current == null,
+                    "The hotbar picker offers valid bars and " + (page ? "pages" : "buttons") + " without recording a key.");
+                view.HotbarNumber.SelectedItem = 1;
+                view.HotbarStepNumber.SelectedItem = number;
+                Press(view.UseHotbar);
+            }
+            AddHotbarStep(true, 3);
+            AddHotbarStep(false, 12);
+            AddHotbarStep(true, 1);
+            check(SaveControl.IsEnabled && original.Rules.TakeLast(3).Select(r => r.Key).SequenceEqual(
+                [new HotbarPageStep(1, 3).Key, new HotbarButtonStep(1, 12).Key, new HotbarPageStep(1, 1).Key]),
+                "The main editor keeps a page switch, EQ button lookup and return switch in order.");
+            SaveStandalone();
+            var stored = StandaloneButtons.Load(profilePath).Single(b => b.Value.Id == original.Id).Value;
+            check(stored.Rules.SequenceEqual(original.Rules),
+                "Hotbar steps save alongside recorded keys, with no character-specific page shortcut copied into the button.");
         }
         finally
         {

@@ -101,8 +101,12 @@ internal sealed partial class FloatingWorkspace : Form
     {
         var result = new List<Surface>();
         if (setup.Team.Buttons.Length > 0)
-            result.Add(new(profile, "TEAM BAR", Routing.Display(setup).Buttons, setup.Team.Buttons.Select(b => Routing.Resolve(setup.Team, b.Id, setup.Clients)).ToArray(),
+        {
+            var available = setup with { Clients = AvailableBindings(setup) };
+            result.Add(new(profile, "TEAM BAR", Routing.Display(available).Buttons,
+                setup.Team.Buttons.Select(b => Routing.Resolve(setup.Team, b.Id, available.Clients)).ToArray(),
                 anchorId: setup.Team.FollowCharacterId, anchorName: setup.Team.Characters.SingleOrDefault(c => string.Equals(c.Id, setup.Team.FollowCharacterId, StringComparison.OrdinalIgnoreCase))?.Name));
+        }
         foreach (var group in setup.Team.Groups ?? [])
         {
             if (group.Buttons.Length == 0) continue;
@@ -187,7 +191,7 @@ internal sealed partial class FloatingWorkspace : Form
                 return;
         }
         if (identityBlocked) status = identityProblem;
-        else if (identityUnavailable) status = IdentityWaitingMessage;
+        else if (AllClientsLoading) status = IdentityWaitingMessage;
         Invalidate();
     }
     private void PrepareSurfaces()
@@ -443,8 +447,10 @@ internal sealed partial class FloatingWorkspace : Form
                 // A stop gesture needs no fresh target data and must work while
                 // the sender is busy, including during a pause or held tap.
                 if (StopRepeating(ActionKey(released, action))) return;
-                if ((released.Taps[action].FirstOrDefault()?.GroupAction == null && !CanStartSequence(repeatGesture))
-                    || !CheckIdentities()) return;
+                var captured = released.Taps[action];
+                if ((captured.FirstOrDefault()?.GroupAction == null && !CanStartSequence(repeatGesture))
+                    || !CheckIdentities() || !released.Visible || released.Bounds != downBounds ||
+                    action >= released.Taps.Length || !ReferenceEquals(captured, released.Taps[action])) return;
                 var taps = released.Taps[action];
                 if (released.Actions[action].DisabledReason is { } reason) status = reason;
                 else if (taps.Length == 0) status = "No active recipients for this button";
@@ -489,7 +495,7 @@ internal sealed partial class FloatingWorkspace : Form
         if (ok && userCancelledTap != sequence)
         {
             // Revalidate on the UI thread after the previous keys were released.
-            // A persona/loading transition clears the rest and requires a new click.
+            // Loading recipients drop out before the next step can run.
             if (CheckIdentities() && !cancelInFlight && connected)
             {
                 try { SendNextTap(); return; }
@@ -577,10 +583,14 @@ internal sealed partial class FloatingWorkspace : Form
                 FailSession("The controller did not acknowledge the tap. Reconnect input controls.");
             }
         }
-        if (busy && connected && !cancelInFlight && (TapClock() >= nextSequenceCheck
-            || !tapInFlight && TapClock() >= remainingTaps.NextReadyAt))
+        if (!busy || !connected || cancelInFlight) return;
+        // The last acknowledged key may belong to a manual click. Check the
+        // repeat's own deadline even after that manual run has been removed.
+        long now = TapClock();
+        if (now >= nextSequenceCheck || !tapInFlight && sequenceRuns.Any(run =>
+            (groupReservations == 0 || run.StepCompletion != null) && now >= run.Plan.NextReadyAt))
         {
-            // Identity checks also cancel on zoning/persona/reconnection; the
+            // Verify each recipient before dispatching another step. The
             // target worker independently validates the reading's bound session.
             if (tapInFlight || CheckIdentities()) SendNextTap();
         }
@@ -591,7 +601,7 @@ internal sealed partial class FloatingWorkspace : Form
             || TapClock() - pressedAt < RepeatActionKeys.LongClickMilliseconds || !Capture
             || !connected || cancelInFlight || IsRepeating(surface, pressedAction)
             || !surface.Visible || surface.Bounds != downBounds || Native.GetForegroundWindow() != downForeground
-            || downForeground == Handle || !CheckIdentities()) return;
+            || downForeground == Handle || !CheckIdentities() || pressed != surface || pressedAction < 0) return;
         if (surface.Actions[pressedAction].DisabledReason is not null || surface.Taps[pressedAction].Length == 0) return;
         var trigger = surface.Taps[pressedAction][0].GroupAction;
         if (trigger == null ? !CanStartSequence(true) : trigger != GroupCommand.Assist.Trigger) return;

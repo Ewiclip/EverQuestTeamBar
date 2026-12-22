@@ -18,7 +18,7 @@ internal sealed partial class AppInputSession
     internal static ConnectionState? FailedSendingStatus(DetectedClient client, bool retry = false) =>
         senderFailure is { } failure && failure.Clients.Any(c => ConnectionSnapshot.MatchesSender(c, client))
             ? ConnectionState.Failure(failure.Problem, retry, failure.Technical) : null;
-    internal DetectedClient[] ConnectedIdentities => IsClosed ? [] : workspace.RecoverySnapshot().Setup.Identities?.ToArray() ?? [];
+    internal DetectedClient[] ConnectedIdentities => IsClosed ? [] : workspace.ShortcutClients.ToArray();
     // This lookup is for local pass-through switches only. A loading character
     // remains enrolled even when omitted from the current input routing roster.
     internal static DetectedClient? LoadingToggleWindow(nint window, uint pid)
@@ -291,7 +291,11 @@ internal sealed partial class AppInputSession
             // or a stable replacement of that same character is available.
             if (Owner is not null && setup.Identities!.Any(c => !nextClients.Any(n =>
                 n.Character.Name.Equals(c.Character.Name, StringComparison.OrdinalIgnoreCase)))) return;
-            if (Owner is not null && additions.Length == 0) return;
+            // Verification can miss a zoning client that discovery reads a moment
+            // later. The same enrollment recovers in place, without interrupting
+            // repeats. A replacement or a new teammate still needs a new host.
+            if (Owner is not null && additions.All(candidate => capturedSetup.Identities!.Any(enrolled =>
+                Identity.SameCharacterSession(enrolled, candidate)))) return;
             if (nextClients.Length > 6)
             { Report("More than six known characters are available. Choose the characters to connect in Settings.", showNotification: true); return; }
             if (nextClients.Length == 0)
@@ -342,13 +346,15 @@ internal sealed partial class AppInputSession
 internal sealed partial class FloatingWorkspace
 {
     internal DetectedClient[] LoadingWindows =>
-        identityUnavailable && !identityBlocked ? live.Identities ?? [] : [];
+        identityUnavailable && !identityBlocked ? live.Identities!.Where(c => !IsAvailable(c.ProcessId)).ToArray() : [];
 
     internal ConnectionState? SendingStatus(DetectedClient client)
     {
         if (live.Identities?.Any(active => ConnectionSnapshot.MatchesSender(active, client)) != true) return null;
         if (!Ready) return ConnectionState.Send(ActionSender.Waiting, "Connecting", "Wait for the input session to start.");
         if (EqUiInputPause.Active) return ConnectionState.Send(ActionSender.Paused, "Paused", "Wait for the UI layout change to finish.");
+        if (!identityBlocked && !IsAvailable(client.ProcessId))
+            return ConnectionState.Send(ActionSender.Waiting, "Waiting", IdentityWaitingMessage, true);
         var state = SpellStatus();
         return !state.Ok || state.Paused
             ? ConnectionState.Send(ActionSender.Paused, "Paused", state.Message)

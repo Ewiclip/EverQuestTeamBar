@@ -17,7 +17,8 @@ public partial class GroupShortcutPanel : C.UserControl
         Description.Text = $"Connected group members in the same zone {command.Name.ToLowerInvariant()} the active character.";
         Instructions.Header = "How to set up " + command.Name;
         InstructionsText.Text = $"Put {command.Slash} on its own line in an EQ social and bind a unique key to its hotbutton. " +
-            $"Keep that hotbar page active. Team Bar prefers a plain {command.Slash} button. EQ runs every line of a multi-line social. " +
+            "For automatic switching, bind both pages in EQ. Page keys can be shared across bars. Staying on the social’s page needs no page keys. " +
+            $"Team Bar prefers a plain {command.Slash} button. EQ runs every line of a multi-line social. " +
             "Enable spell bar data and use F2–F6 for party targeting.";
     }
 

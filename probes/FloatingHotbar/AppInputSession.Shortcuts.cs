@@ -22,7 +22,7 @@ internal sealed partial class FloatingWorkspace
 {
     internal DetectedClient[] ShortcutClients => current;
     internal Backend? MouseBackend => backend;
-    internal bool SharingReady => Ready && !identityBlocked && !identityUnavailable && !cancelInFlight;
+    internal bool SharingReady => Ready && !identityBlocked && !AllClientsLoading && !cancelInFlight;
 
     internal bool SendSharedCommand(string command)
     {
@@ -100,7 +100,7 @@ internal sealed partial class FloatingWorkspace
         if (!CanStartSequence(repeat) || !CheckIdentities()) return "Previous action finishing or character unavailable.";
         var taps = saved is not null
             ? StandaloneButtons.Visible(saved.Value, current) ? StandaloneButtons.Resolve(saved.Value, current) : []
-            : Routing.Resolve(live.Team, team!.Id, live.Clients);
+            : Routing.Resolve(live.Team, team!.Id, AvailableBindings(live));
         if (taps.Length == 0) return "No active recipients for this button.";
 
         if (FilterSender(ref taps, ReadInputForeground(), "shortcut") is { } blocked) return blocked;

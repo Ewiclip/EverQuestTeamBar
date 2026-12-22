@@ -113,7 +113,8 @@ public partial class SetupWindow
             string caption = slot is { Lines: > 1 } ? $"Runs all {slot.Lines} lines" : "";
             if (slot is not null && detected.SocialName is { } social && social != slot.Label)
                 caption = string.IsNullOrEmpty(caption) ? $"Social · {social}" : $"{social} · {caption}";
-            string source = manual is null ? "" : "Manual override";
+            string source = manual is not null ? "Manual override" : detected.Switch is { } change
+                ? $"Select {change.SelectKey} · Restore {change.RestoreKey}" : "";
             if (manual is not null && detected.Key is not null && detected.Key != manual)
                 source += $"\nEQ · {detected.Key}";
             return new(character.Name, character.Class, slot?.Label ?? detected.SocialName ?? "—", caption,

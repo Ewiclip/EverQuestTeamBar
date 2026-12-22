@@ -153,8 +153,8 @@ internal sealed partial class FloatingWorkspace
         var dockButtons = request.Kind == "dock-tap" ? ReadDockButtons() : [];
         try
         {
-            taps = request.Kind == "dock-tap" ? SpellDockRules.Resolve(library, dockButtons, request, live.Identities!, ReadClickedTarget)
-                : [SpellOverlayClickRules.Resolve(library, request, live.Identities!, ReadClickedTarget, ReadAbility)];
+            taps = request.Kind == "dock-tap" ? SpellDockRules.Resolve(library, dockButtons, request, current, ReadClickedTarget)
+                : [SpellOverlayClickRules.Resolve(library, request, current, ReadClickedTarget, ReadAbility)];
         }
         catch (InputRosterChangedException error)
         {
@@ -234,7 +234,7 @@ internal sealed partial class FloatingWorkspace
     private SpellClickReply SpellStatus() => identityBlocked
         ? new(false, identityMismatchWaiting ? "Character identity changed · refreshing characters; click again when ready" : identityProblem,
             RefreshCharactersRequired: identityMismatchWaiting)
-        : identityUnavailable ? new(false, IdentityWaitingMessage)
+        : AllClientsLoading ? new(false, IdentityWaitingMessage)
         : cancelInFlight ? new(false, "Input updating · wait for a new click")
         : new(true, repeatingActionKey is not null ? RepeatStatus : assistRepeat != null ? AssistRepeatStatus : "Ready · click once; long click to repeat", false,
             RepeatingActionKey: repeatingActionKey, RepeatingAssistKey: assistRepeat?.Key);

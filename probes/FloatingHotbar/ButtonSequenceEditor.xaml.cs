@@ -232,6 +232,18 @@ public partial class ButtonSequenceEditor : C.UserControl
             }
             view.ChooseAction();
         };
+        void CommitStep(string label)
+        {
+            CancelRecording?.Invoke();
+            if (view.Editing is { } existing) existing.Chord = label;
+            else AddRow(target, label);
+            FinishSequenceChange();
+        }
+        view.UseHotbar.Click += (_, _) =>
+        {
+            if (view.HotbarNumber.SelectedItem is int bar && view.HotbarStepNumber.SelectedItem is int number)
+                CommitStep(view.ChoosingPage ? new HotbarPageStep(bar, number).Key : new HotbarButtonStep(bar, number).Key);
+        };
         void ChooseMember(RuleRow? edit)
         {
             view.NewStep.Visibility = view.Details.Visibility = System.Windows.Visibility.Collapsed;
@@ -249,9 +261,7 @@ public partial class ButtonSequenceEditor : C.UserControl
             string label = MemberTarget.Prefix + view.Member.Text.Trim();
             try { MemberTarget.Name(label); }
             catch (InvalidDataException error) { ReportError?.Invoke(error.Message); return; }
-            if (view.Editing is { } existing) existing.Chord = label;
-            else AddRow(target, label);
-            FinishSequenceChange();
+            CommitStep(label);
         };
         view.NewKey.Click += (_, _) =>
         {

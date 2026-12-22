@@ -140,7 +140,7 @@ public partial class SetupWindow
     }
     private StandaloneButton ValidateStandaloneDraft(ButtonDraft draft)
     {
-        if (draft.Document?.GroupAction is null && draft.Rules.Length == 0) throw new InvalidDataException("Add a keypress or a group member target for at least one character.");
+        if (draft.Document?.GroupAction is null && draft.Rules.Length == 0) throw new InvalidDataException("Add a key, group target, hotbar page or hotbar button for at least one character.");
         if (draft.PersonaSpecific && draft.ShowFor.Length == 0)
             throw new InvalidDataException("This button has incomplete saved visibility rules. Reopen its saved configuration.");
         var doc = DocumentFor(draft);
