@@ -172,7 +172,7 @@ internal sealed partial class FloatingWorkspace
             EditionWait(() => !cancelInFlight && !busy);
             check(CheckIdentities() && sequence == before && spellWindows.ContainsKey(request.Window),
                 "persona switch retains spell-window registration and sends no automatic tap");
-            SpellClickRequest Click(string cls) => request with { Class = cls, Foreground = Native.GetForegroundWindow().ToInt64() };
+            SpellClickRequest Click(string cls) => request with { Class = cls, Foreground = ReadInputForeground() };
             check(Complete(SpellOverlayInputPipe.RequestNamed(Click("Shaman"), SpellPipeName)) is { Ok: false } && sequence == before,
                 "a spell click captured before the persona switch cannot use the new class");
             check(Complete(SpellOverlayInputPipe.RequestNamed(Click("Cleric"), SpellPipeName)) is { Ok: false } && sequence == before,

@@ -24,6 +24,8 @@ internal sealed partial class FloatingWorkspace : Form
     }
     private readonly List<Surface> surfaces = [];
     private SavedButton[] appliedButtons;
+    private Dictionary<string,int?> reuseTimers = [];
+    private bool refreshingReuse;
     private LiveSetup live;
     private readonly StreamWriter log;
     private Backend? backend;
@@ -66,6 +68,10 @@ internal sealed partial class FloatingWorkspace : Form
     internal bool Ready => Volatile.Read(ref connected) && Volatile.Read(ref shown) && !Volatile.Read(ref Failed);
     internal bool CloseAfterClear => Volatile.Read(ref identityBlocked);
     internal string? LastError;
+    // Only known runtime failures may replace a running sender. Keep this
+    // separate from the user-facing text and from ordinary rejected commands.
+    internal enum SenderFailure { Other, ClientDisconnected, ControllerStopped, DeviceChanged, TapTimeout, CancellationTimeout, TapIncomplete }
+    internal SenderFailure FailureKind { get; private set; }
 
     internal FloatingWorkspace(LiveSetup setup, SavedButton[] buttons, string profile, StreamWriter journal, IUserSettingsStore? userSettings = null)
     {
@@ -88,12 +94,16 @@ internal sealed partial class FloatingWorkspace : Form
             // Routed game clicks do not generate ordinary WinForms hover messages.
             string hint = assistRepeat?.Key == ActionKey(surface, hoveredAction) ? AssistRepeatStatus
                 : FloatingPainter.ActionHint(surface.Actions[hoveredAction], IsRepeating(surface, hoveredAction));
+            string id = surface.Actions[hoveredAction].Id;
+            if ((surface.Condition != null || surface.Group != null) && reuseTimers.TryGetValue(id, out var seconds) &&
+                appliedButtons.FirstOrDefault(b => b.Value.Id == id)?.Value.Cooldown is { } timer)
+                hint += $"\n{timer.Character} · {timer.Name} · {AbilityAction.FormatCountdown(seconds)}";
             actionTooltip.Show(hint, this, point.X + 12, point.Y + 20, 5000);
         };
         VisibleChanged += (_, _) => { if (!Visible) ClearActionTooltip(); };
         SetStyle(ControlStyles.Selectable, false); BackColor = Color.FromArgb(24, 31, 38);
         surfaces.AddRange(BuildSurfaces(setup, buttons, profile, current));
-        timer.Tick += (_, _) => { CheckIdentities(); RefreshAppearance(); };
+        timer.Tick += async (_, _) => { CheckIdentities(); RefreshAppearance(); await RefreshReuseTimers(); };
         placementTimer.Tick += (_, _) => { ApplyPendingConfiguration(); RefreshPlacement(); };
         // Advance only a finite sequence started by an explicit click, and keep
         // acknowledgement deadlines separate from user-configured pauses.
@@ -183,13 +193,24 @@ internal sealed partial class FloatingWorkspace : Form
                 break;
             case "cancelled": ReceiveCancelled(); break;
             case "accepted": status = "Sending tap…"; break;
-            case "complete": CompleteTap(data, data.GetProperty("ok").GetBoolean(), "Tap incomplete · reconnect input controls; check the session log"); break;
+            case "complete":
+                CompleteTap(data, data.GetProperty("ok").GetBoolean(), "Tap incomplete · reconnect input controls; check the session log",
+                    SenderFailure.TapIncomplete);
+                break;
             case "rejected": RejectTap(data); break;
             case "error":
                 string message = data.GetProperty("message").GetString() ?? "Input controller disconnected.";
+                var failure = message switch
+                {
+                    "A client disconnected; reconnect input from Setup" => SenderFailure.ClientDisconnected,
+                    "The native input controller stopped unexpectedly" or
+                    "The input controller disconnected. The bar has been closed." => SenderFailure.ControllerStopped,
+                    "Input device was replaced; reconnect the controls" => SenderFailure.DeviceChanged,
+                    _ => SenderFailure.Other
+                };
                 FailSession(message == "A different TeamBridge build is loaded; restart this client"
                     ? "An EQ client is using a different Team Bar bridge. Camp out, fully exit that EQ client, and reopen it to reconnect."
-                    : message);
+                    : message, failure);
                 return;
         }
         if (identityBlocked) status = identityProblem;
@@ -361,6 +382,29 @@ internal sealed partial class FloatingWorkspace : Form
             preferenceError = true;
         }
     }
+    private async Task RefreshReuseTimers()
+    {
+        if (refreshingReuse || IsDisposed) return;
+        var saved = appliedButtons;
+        if (reuseTimers.Count == 0 && !saved.Any(b => b.Value.Cooldown != null)) return;
+        var ids = surfaces.Where(s => s.Visible && (s.Group != null || s.Condition != null))
+            .SelectMany(s => s.Actions).Select(a => a.Id).ToHashSet();
+        var watches = saved.Where(b => b.Value.Cooldown != null && ids.Contains(b.Value.Id)).Select(b => b.Value).ToArray();
+        var clients = current;
+        refreshingReuse = true;
+        try
+        {
+            if (watches.Length == 0 && reuseTimers.Count == 0) return;
+            var values = await Task.Run(() => ButtonCooldownCatalog.Sample(watches.Select(b => b.Cooldown!).Distinct().ToArray(), clients));
+            if (IsDisposed || appliedButtons != saved || !clients.SequenceEqual(current)) return;
+            var next = watches.ToDictionary(b => b.Id, b => values.GetValueOrDefault(b.Cooldown!));
+            if (next.Count == reuseTimers.Count && next.All(kv => reuseTimers.TryGetValue(kv.Key, out var value) && kv.Value == value)) return;
+            reuseTimers = next;
+            Invalidate();
+        }
+        finally { refreshingReuse = false; }
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
@@ -374,7 +418,7 @@ internal sealed partial class FloatingWorkspace : Form
                     ? RepeatActionKeys.Saved(a.Id) : RepeatActionKeys.Team(a.Id))),
                 repeatingAssist: assistRepeat is null || surface.Condition is null && surface.Group is null
                     ? -1 : Array.FindIndex(surface.Actions, a => assistRepeat.Key == RepeatActionKeys.Saved(a.Id)),
-                assistLeader: AssistLeaderName);
+                assistLeader: AssistLeaderName, reuse: surface.Condition != null || surface.Group != null ? reuseTimers : null);
             g.Restore(state);
         }
     }
@@ -439,11 +483,11 @@ internal sealed partial class FloatingWorkspace : Form
     {
         base.OnMouseUp(e); if (e.Button != MouseButtons.Left) return;
         var released = pressed; int action = pressedAction; var moved = dragged;
-        bool repeatGesture = TapClock() - pressedAt >= RepeatActionKeys.LongClickMilliseconds;
+        bool held = TapClock() - pressedAt >= RepeatActionKeys.LongClickMilliseconds;
         bool consumed = heldRepeatStarted;
         pressed = dragged = null; pressedAction = -1; Capture = false;
         if (consumed) { Invalidate(); return; }
-        if (repeatGesture && !pressedInside && moved is null) { Invalidate(); return; }
+        if (held && !pressedInside && moved is null) { Invalidate(); return; }
         if (moved is not null) { SavePosition(moved, explicitPlacement: true); RefreshPlacement(); return; }
         var screen = PointToScreen(e.Location);
         if (released is null || At(screen) != released) { Invalidate(); return; }
@@ -457,8 +501,9 @@ internal sealed partial class FloatingWorkspace : Form
                 // A stop gesture needs no fresh target data and must work while
                 // the sender is busy, including during a pause or held tap.
                 if (StopRepeating(ActionKey(released, action))) return;
+                bool repeatGesture = held && !released.Actions[action].SingleClick;
                 var captured = released.Taps[action];
-                if ((captured.FirstOrDefault()?.GroupAction == null && !CanStartSequence(repeatGesture))
+                if ((captured.FirstOrDefault()?.GroupAction == null && !CanStartSequence(repeatGesture, ActionKey(released, action)))
                     || !CheckIdentities() || !released.Visible || released.Bounds != downBounds ||
                     action >= released.Taps.Length || !ReferenceEquals(captured, released.Taps[action])) return;
                 var taps = released.Taps[action];
@@ -488,13 +533,16 @@ internal sealed partial class FloatingWorkspace : Form
         busy = true;
         try
         {
-            BeginTapSequence(taps, actionKey: ActionKey(surface, action), repeat: repeat);
+            var buttons = appliedButtons;
+            var team = live.Team;
+            BeginTapSequence(taps, actionKey: ActionKey(surface, action), repeat: repeat,
+                sourceValid: () => ReferenceEquals(buttons, appliedButtons) && ReferenceEquals(team, live.Team));
             Write("tap_requested", new { id = sequence, button = surface.Actions[action].Id,
                 targets = taps });
         }
         catch (InvalidOperationException error) { busy = false; FailSession("Controller unavailable · " + error.Message); }
     }
-    private void CompleteTap(JsonElement data, bool ok, string failure)
+    private void CompleteTap(JsonElement data, bool ok, string failure, SenderFailure kind = SenderFailure.Other)
     {
         if (!busy || !tapInFlight || !data.TryGetProperty("id", out var id) || id.GetInt64() != sequence) return;
         if (!ok && TryHandleUndelivered(data)) return;
@@ -519,7 +567,7 @@ internal sealed partial class FloatingWorkspace : Form
             targets.EnumerateArray().All(t => t.TryGetProperty("result", out var result) && result.GetInt32() is 1 or 4) &&
             targets.EnumerateArray().Any(t => t.GetProperty("result").GetInt32() == 4));
         userCancelledTap = 0;
-        if (!ok && !cancelledByUser) { FailSession(failure); return; }
+        if (!ok && !cancelledByUser) { FailSession(failure, kind); return; }
 
         FinishTapSequence();
     }
@@ -528,10 +576,27 @@ internal sealed partial class FloatingWorkspace : Form
         if (!busy || !tapInFlight || !data.TryGetProperty("id", out var id) || id.GetInt64() != sequence) return;
         string reason = data.TryGetProperty("reason", out var detail) ? detail.GetString() ?? "Tap rejected" : "Tap rejected";
         if (activeRun.StepCompletion is not null) activeRun.Rejection = reason;
-        if (activeRun == repeatRun && !cancelInFlight && userCancelledTap != sequence
-            && (reason is "Release the mapped key first" or "Release modifier keys first")
-            && remainingTaps.DeferUnsent(TapClock()))
+        bool returning = remainingTaps.OnlyReturnsUndelivered();
+        bool held = !cancelInFlight && userCancelledTap != sequence &&
+            (reason is "Release the mapped key first" or "Release modifier keys first");
+        if (held && !returning && activeRun != repeatRun && activeRun.DeliveryRetries == 0 &&
+            remainingTaps.DeferHeldPageInput(TapClock(), groupStep: activeRun.StepCompletion != null && !inventoryTestPending))
         {
+            // The next poll must still pass the original group's freshness,
+            // focus and binding checks or re-read the custom page route.
+            activeRun.DeliveryRetries++;
+            tapInFlight = false;
+            nextSequenceCheck = 0;
+            Write("hotbar_input_deferred", new { id = sequence, reason });
+            return;
+        }
+        if ((returning || activeRun == repeatRun) && held && remainingTaps.DeferUnsent(TapClock()))
+        {
+            if (returning)
+            {
+                CheckUndeliveredReturn();
+                return;
+            }
             tapInFlight = false;
             status = "Repeating · waiting for held keys to release";
             Write("repeat_delivery_deferred", new { id = sequence, reason, retryAfterMilliseconds = 1000 });
@@ -567,14 +632,14 @@ internal sealed partial class FloatingWorkspace : Form
         }
         CompleteTap(data, false, reason);
     }
-    private void FailSession(string reason)
+    private void FailSession(string reason, SenderFailure kind = SenderFailure.Other)
     {
         StopAssistRepeat("session_failed");
         inputRevision++;
         repeatingActionKey = null;
         ClearSequences();
-        ClearCapturedClick(); Failed = true; LastError = reason; status = reason;
-        Write("session_failed", new { reason });
+        ClearCapturedClick(); Failed = true; LastError = reason; FailureKind = kind; status = reason;
+        Write("session_failed", new { reason, code = kind.ToString() });
         if (connected) try { backend!.Send("cancel"); } catch (InvalidOperationException) { }
         connected = false; cancelInFlight = false; Hide(); Close();
     }
@@ -590,7 +655,7 @@ internal sealed partial class FloatingWorkspace : Form
         {
             if (TapClock() - pendingSince >= 3000)
             {
-                FailSession("The controller did not acknowledge the tap. Reconnect input controls.");
+                FailSession("The controller did not acknowledge the tap. Reconnect input controls.", SenderFailure.TapTimeout);
             }
         }
         if (!busy || !connected || cancelInFlight) return;
@@ -598,7 +663,7 @@ internal sealed partial class FloatingWorkspace : Form
         // repeat's own deadline even after that manual run has been removed.
         long now = TapClock();
         if (now >= nextSequenceCheck || !tapInFlight && sequenceRuns.Any(run =>
-            (groupReservations == 0 || run.StepCompletion != null) && now >= run.Plan.NextReadyAt))
+            (groupReservations == 0 || run.StepCompletion != null || run.Plan.HasReservations) && now >= run.Plan.NextReadyAt))
         {
             // Verify each recipient before dispatching another step. The
             // target worker independently validates the reading's bound session.
@@ -609,12 +674,13 @@ internal sealed partial class FloatingWorkspace : Form
     {
         if (heldRepeatStarted || !pressedInside || pressed is not { } surface || pressedAction < 0
             || TapClock() - pressedAt < RepeatActionKeys.LongClickMilliseconds || !Capture
-            || !connected || cancelInFlight || IsRepeating(surface, pressedAction)
+            || !connected || cancelInFlight || pressedAction >= surface.Actions.Length
+            || surface.Actions[pressedAction].SingleClick || IsRepeating(surface, pressedAction)
             || !surface.Visible || surface.Bounds != downBounds || Native.GetForegroundWindow() != downForeground
             || downForeground == Handle || !CheckIdentities() || pressed != surface || pressedAction < 0) return;
         if (surface.Actions[pressedAction].DisabledReason is not null || surface.Taps[pressedAction].Length == 0) return;
         var trigger = surface.Taps[pressedAction][0].GroupAction;
-        if (trigger == null ? !CanStartSequence(true) : trigger != GroupCommand.Assist.Trigger) return;
+        if (trigger == null ? !CanStartSequence(true, ActionKey(surface, pressedAction)) : trigger != GroupCommand.Assist.Trigger) return;
         heldRepeatStarted = true;
         SendTap(surface, pressedAction, repeat: true);
         Invalidate();

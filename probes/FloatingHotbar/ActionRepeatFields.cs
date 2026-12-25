@@ -13,25 +13,44 @@ public sealed class ActionRepeatFields : C.StackPanel
     internal string[]? AssistCharacters { get; private set; }
     internal event Action? AssistSettingsChanged;
 
+    internal C.CheckBox AllowRepeat { get; } = new() { Content = "Allow repeat on long press" };
+    internal C.StackPanel Timing { get; } = new() { Margin = new(8,10,0,0), Visibility = W.Visibility.Collapsed };
+    internal event Action<bool>? AllowRepeatChanged;
+
     public ActionRepeatFields()
     {
-        Margin = new(0,12,0,0);
-        Children.Add(ActionEditor.Heading("Repeat on long press"));
+        var divider = new C.Border { BorderThickness = new(0,1,0,0), Padding = new(0,11,0,0),
+            Margin = new(0,12,0,0), Child = AllowRepeat };
+        divider.SetResourceReference(C.Border.BorderBrushProperty, "Line");
+        AllowRepeat.SetResourceReference(StyleProperty, "FloatingToggle");
+        W.Automation.AutomationProperties.SetName(AllowRepeat, (string)AllowRepeat.Content);
+        AllowRepeat.Checked += (_, _) => Toggle(true);
+        AllowRepeat.Unchecked += (_, _) => Toggle(false);
+        Children.Add(divider);
+        Children.Add(Timing);
         SetAutomationNames("Minimum repeat seconds", "Maximum repeat seconds");
-        var range = new C.StackPanel { Orientation = C.Orientation.Horizontal };
+        var range = new C.WrapPanel();
+        Minimum.Width = Maximum.Width = 49;
+        range.Children.Add(new C.TextBlock { Text = "Repeat every", Margin = new(0,0,6,0), VerticalAlignment = W.VerticalAlignment.Center });
         range.Children.Add(Minimum);
         range.Children.Add(new C.TextBlock { Text = "to", Margin = new(6,0,6,0), VerticalAlignment = W.VerticalAlignment.Center });
         range.Children.Add(Maximum);
         range.Children.Add(new C.TextBlock { Text = "seconds", Margin = new(6,0,0,0), VerticalAlignment = W.VerticalAlignment.Center });
-        Children.Add(range);
+        Timing.Children.Add(range);
         var hint = new C.TextBlock
         {
-            Text = "Hold to repeat with a random wait in this range. Click again to stop.",
+            Text = "Each repeat waits a random time in this range. Click again to stop.",
             FontSize = 12, Margin = new(0,5,0,0), TextWrapping = W.TextWrapping.Wrap
         };
         hint.SetResourceReference(C.TextBlock.ForegroundProperty, "Muted");
-        Children.Add(hint);
+        Timing.Children.Add(hint);
         Load(null);
+    }
+
+    private void Toggle(bool enabled)
+    {
+        Timing.Visibility = enabled ? W.Visibility.Visible : W.Visibility.Collapsed;
+        AllowRepeatChanged?.Invoke(enabled);
     }
 
     internal void SetAutomationNames(string minimum, string maximum)

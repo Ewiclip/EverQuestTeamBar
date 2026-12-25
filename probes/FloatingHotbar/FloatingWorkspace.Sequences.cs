@@ -7,11 +7,14 @@ internal sealed partial class FloatingWorkspace
         internal readonly bool SpellChannel = spellChannel, SpellRequest = spellRequest;
         internal readonly Func<bool>? SourceValid = sourceValid;
         internal Func<TeamBar.SpellSendCheck>? BeforeSend;
+        internal TeamBar.AbilityCommandGuard? Command;
         // Single-step callers (group commands and the inventory test) wait
         // for release acknowledgement, not just acceptance by the controller.
         internal TaskCompletionSource<bool>? StepCompletion;
         internal string? Rejection;
         internal bool KeyboardRepeat, KeyboardShortcut;
+        internal string? ButtonKey;
+        internal long? QueueDeadline;
         // Fallback until the first deliberate EQ interaction in a fresh session.
         internal DetectedClient? StartingCharacter;
         internal readonly Dictionary<int, TargetCapture> Targets = [];
@@ -53,9 +56,60 @@ internal sealed partial class FloatingWorkspace
     private bool heldRepeatStarted, pressedInside;
     private long repeatSourceWindow;
     private Func<bool>? repeatSourceValid;
-    private bool CanStartSequence(bool repeat) => !TeamBar.EqUiInputPause.Active &&
-        (!busy || sequenceRuns.Count < 9 && (repeat ? repeatRun == null && groupReservations > 0
-            : repeatingActionKey != null || groupReservations > 0 || assistRepeat != null));
+    private bool HasReservedSteps => sequenceRuns.Any(r => r.Plan.HasReservations);
+    private bool CanStartSequence(bool repeat, string? key = null) => !inventoryTestPending && !TeamBar.EqUiInputPause.Active &&
+        (!busy || sequenceRuns.Count is > 0 and < 9 && (!repeat || repeatRun == null && groupReservations > 0) &&
+            (key == null || !sequenceRuns.Any(r => r != repeatRun && r.ButtonKey == key && (r.Plan.InFlight || r.Plan.Count > 0))));
+
+    // Do not let an older click land on a page that failed to restore.
+    // A new click always starts with a new lookup, even for the same button.
+    private void DiscardQueuedButtons(int pid)
+    {
+        foreach (var run in sequenceRuns)
+            if (run.QueueDeadline != null && run.Plan.Unstarted.Contains(pid))
+            {
+                run.Plan.Stop(pid);
+                Write("button_queue_skipped", new { pid, reason = "page_unconfirmed" });
+            }
+    }
+
+    private void EndBlockedAction(SequenceRun run, int pid, long now, bool skipCycle = false)
+    {
+        if (run.Plan.TryFinishPages(pid, now, stopAfter: !skipCycle))
+        {
+            run.InputWait.Remove(pid);
+            Write("hotbar_cleanup_requested", new { pid, skipCycle });
+            return;
+        }
+        if (run.Plan.ActivePages.Contains(pid)) DiscardQueuedButtons(pid);
+        if (skipCycle) run.Plan.SkipCycle(pid, now);
+        else run.Plan.Stop(pid, now);
+    }
+
+    private void AssignButtonTurns(long now)
+    {
+        // Finish a page change or a text step already in progress first.
+        // Otherwise manual buttons take turns in arrival order
+        // per client, even if a later request is a keyboard shortcut.
+        var occupied = new HashSet<int>();
+        if (repeatRun != null) occupied.UnionWith(repeatRun.Plan.ReservedRecipients);
+        foreach (var run in sequenceRuns)
+        {
+            if (run == repeatRun || run.StepCompletion != null) continue;
+            if (run.QueueDeadline is long limit && now >= limit)
+            {
+                foreach (int pid in run.Plan.Unstarted)
+                {
+                    run.Plan.Stop(pid);
+                    lastSequenceStopStatus = "Queued button expired · click again when ready";
+                    Write("button_queue_skipped", new { pid, reason = "expired" });
+                }
+                run.QueueDeadline = null;
+            }
+            run.Plan.AssignTurns(occupied, groupReservations > 0);
+        }
+        repeatRun?.Plan.AssignTurns(occupied, groupReservations > 0);
+    }
     private void ClearSequences()
     {
         foreach (var run in sequenceRuns)
@@ -74,7 +128,7 @@ internal sealed partial class FloatingWorkspace
     private void BeginTapSequence(RoutedTap[] taps, bool spellChannel = false, string? actionKey = null, bool repeat = false,
         long sourceWindow = 0, Func<bool>? sourceValid = null, TargetCapture? initialTarget = null,
         TaskCompletionSource<bool>? stepCompletion = null, Func<TeamBar.SpellSendCheck>? beforeSend = null, bool keyboardRepeat = false,
-        bool keyboardShortcut = false, TeamBar.SpellTargetKind? spellTarget = null)
+        bool keyboardShortcut = false, TeamBar.SpellTargetKind? spellTarget = null, TeamBar.AbilityCommandGuard? command = null)
     {
         // Saving an interval never starts repetition. Only this explicit long
         // click opts in, including for old buttons with no saved interval.
@@ -82,7 +136,14 @@ internal sealed partial class FloatingWorkspace
         if (repeat && actionKey is null) throw new InvalidOperationException("A repeating button needs an action identity.");
         var run = new SequenceRun(new(taps.Select(t => t with { RepeatInterval = interval }).ToArray(), ChooseRepeatDelay),
             spellChannel, sourceWindow != 0, sourceValid) { StepCompletion = stepCompletion, BeforeSend = beforeSend, KeyboardRepeat = keyboardRepeat, KeyboardShortcut = keyboardShortcut, SpellTarget = spellTarget };
+        run.ButtonKey = actionKey;
+        run.Command = command;
         if (keyboardShortcut || stepCompletion != null) priorityRevision++;
+        if (!repeat && stepCompletion == null && (sequenceRuns.Count > 0 || groupReservations > 0))
+        {
+            run.QueueDeadline = TapClock() + 10000;
+            Write("button_queued", new { actionKey, keyboardShortcut, groupReservations, clients = run.Plan.Unstarted.ToArray() });
+        }
         if (sequenceRuns.Count == 0)
         { activeRun = run; sequenceRecipientsSkipped = false; lastSequenceStopStatus = lastRepeatCancellationStatus = null; }
         sequenceRuns.Add(run);
@@ -190,7 +251,7 @@ internal sealed partial class FloatingWorkspace
     }
 
     internal Func<DetectedClient, RoutedTap, string?> CheckButtonInput =
-        (client, tap) => TeamBar.TeamBarApplication.Current?.ButtonInputBlock(client, tap);
+        (client, tap) => TeamBar.TeamBarApplication.Current?.ButtonInputBlock(client, tap, restoringPage: tap.ReturnPageKey != null);
 
     // Group steps have their own observation and acknowledgement contract.
     // For ordinary runs, partition before TakeReady advances the recipients.
@@ -203,11 +264,23 @@ internal sealed partial class FloatingWorkspace
             var client = current.SingleOrDefault(c => c.ProcessId == pid);
             var tap = selections?.GetValueOrDefault(pid) ?? step;
             string? conflict = client == null ? "recipient unavailable" : CheckButtonInput(client, tap);
+            if (step.ReturnPageKey != null)
+            {
+                long foreground = TeamBar.GameViewWindows.InputRoot(ReadInputForeground());
+                if (client == null || !TeamBar.TeamBarApplication.GroupFocusAllowed(foreground, client, current, true))
+                    conflict = "EQ focus unavailable";
+                if (TapClock() - due >= 400) conflict = "page reading expired";
+                if (run.InputWait.TryGetValue(pid, out var pendingReturn) && TapClock() >= pendingReturn.Expires)
+                    conflict ??= "input wait expired";
+                if (conflict != null) WaitForPageReturn(run, pid, conflict, TapClock());
+                else run.InputWait.Remove(pid);
+                continue;
+            }
             bool waiting = run.InputWait.TryGetValue(pid, out var wait);
             if (!waiting && conflict == null) continue;
             if (run != repeatRun && waiting && (due >= wait.Expires || wait.Window != ReadInputForeground()))
             {
-                run.Plan.Stop(pid, due);
+                EndBlockedAction(run, pid, due);
                 run.Selecting.Remove(pid);
                 run.InputWait.Remove(pid);
                 sequenceRecipientsSkipped = true;
@@ -233,11 +306,9 @@ internal sealed partial class FloatingWorkspace
         // operation, including the gaps between native acknowledgements.
         long revision = priorityRevision;
         var runs = groupReservations > 0
-            ? sequenceRuns.Where(r => r.StepCompletion != null).ToArray()
+            ? sequenceRuns.Where(r => r.StepCompletion != null || r.Plan.HasReservations).ToArray()
             : sequenceRuns.ToArray();
         if (runs.Length == 0 && groupReservations > 0) return;
-        if (!tapInFlight && runs.Any(r => r.KeyboardShortcut && r.Plan.NextReadyAt <= TapClock()))
-            runs = runs.Where(r => r.KeyboardShortcut).ToArray();
         bool readingBeforeRelease = tapInFlight;
         sequenceReadPending = true;
         try
@@ -250,7 +321,11 @@ internal sealed partial class FloatingWorkspace
             if (!readingBeforeRelease && repeatRun is { } repeat && runs.Contains(repeat) && repeat.Plan.HasSuspendedRecipients)
                 foreach (int pid in repeat.Plan.RejoinAvailable(cycleCheck, IsAvailable))
                     Write("sequence_recipient_rejoined", new { ProcessId = pid, inputReplayed = false });
+            AssignButtonTurns(cycleCheck);
+            if (!tapInFlight && runs.Any(r => r.KeyboardShortcut && r.Plan.NextReadyAt <= cycleCheck))
+                runs = runs.Where(r => r.KeyboardShortcut).ToArray();
             var guarded = runs.SelectMany(run => run.Plan.ActiveRecipients.Where(a => ActionSequenceTargetGuard.Required(a) &&
+                !run.Plan.Restoring(a.ProcessId) &&
                 (!run.Plan.Selecting(a.ProcessId) ||
                     // Keep monitoring during a pause or repeat wait. Suspend the old
                     // baseline only for the actual switch to a new group member.
@@ -311,7 +386,7 @@ internal sealed partial class FloatingWorkspace
                     reading.Run.Waiting.Remove(reading.Action.ProcessId);
                     if (failure != ActionTargetFailure.None)
                     {
-                        reading.Run.Plan.Stop(reading.Action.ProcessId, TapClock()); sequenceRecipientsSkipped = true;
+                        EndBlockedAction(reading.Run, reading.Action.ProcessId, TapClock()); sequenceRecipientsSkipped = true;
                         string reason = ActionSequenceTargetGuard.Message(failure);
                         lastSequenceStopStatus = (reading.Run == repeatRun ? "Repeat stopped · " : "Sequence finished · ") + reason;
                         // A stopped recipient leaves ActiveRecipients, so there
@@ -345,15 +420,15 @@ internal sealed partial class FloatingWorkspace
                     completion.TrySetResult(false);
                     if (sequenceRuns.Count == 0) FinishTapSequence();
                 }
-                else CancelPendingInput("Button configuration changed", "settings_changed");
+                else SkipStaleButton(ready, "Button configuration changed", "settings_changed");
                 return;
             }
             activeRun = ready; pendingSpellTap = ready.SpellRequest;
             var plan = ready.Plan;
             long due = TapClock();
             // A due group-member selection replaces the current target, so it never waits for one.
-            foreach (RoutedTap tap in plan.Due(due).Where(t => t.TargetMember is null && ready.Waiting.ContainsKey(t.ProcessId)).ToArray())
-                plan.SkipCycle(tap.ProcessId, due);
+            foreach (RoutedTap tap in plan.Due(due).Where(t => t.ReturnPageKey == null && t.TargetMember is null && ready.Waiting.ContainsKey(t.ProcessId)).ToArray())
+                EndBlockedAction(ready, tap.ProcessId, due, skipCycle: true);
             if (plan.NextReadyAt > due) { status = SequenceStatus; return; }
             if (ready.Confirmed.Count > 0)
                 foreach (var tap in plan.Due(due))
@@ -365,9 +440,10 @@ internal sealed partial class FloatingWorkspace
                 selections = await PrepareHotbarSteps(ready, hotbars, due, revision);
                 if (revision != priorityRevision || !sequenceRuns.Contains(ready) || !busy || !connected || cancelInFlight || IsDisposed || Disposing) return;
                 if (ready.SourceValid?.Invoke() == false)
-                { CancelPendingInput("Hotbar button configuration changed", "settings_changed"); return; }
+                { SkipStaleButton(ready, "Hotbar button configuration changed", "settings_changed"); return; }
             }
-            var targets = plan.Due(due).Where(t => t.TargetMember is not null || ready.Confirmed.ContainsKey(t.ProcessId)).ToArray();
+            var targets = plan.Due(due).Where(t => t.ReturnPageKey == null &&
+                (t.TargetMember is not null || ready.Confirmed.ContainsKey(t.ProcessId))).ToArray();
             if (targets.Length > 0)
             {
                 var members = await PrepareMemberTargets(ready, targets, due, revision);
@@ -375,17 +451,32 @@ internal sealed partial class FloatingWorkspace
                 else foreach (var pair in members) selections.Add(pair.Key, pair.Value);
                 if (revision != priorityRevision || !sequenceRuns.Contains(ready) || !busy || !connected || cancelInFlight || IsDisposed || Disposing) return;
                 if (ready.SourceValid?.Invoke() == false)
-                { CancelPendingInput("Group targeting unavailable or settings changed", "settings_changed"); return; }
+                { SkipStaleButton(ready, "Group targeting unavailable or settings changed", "settings_changed"); return; }
             }
-            if (ready.BeforeSend is { } verify)
+            var command = ready.Command;
+            var commandStep = command is null ? null : plan.Due(due).SingleOrDefault();
+            if (command != null && commandStep is null) return;
+            // For generated commands recheck the binding and reuse timer at
+            // both ends. The intervening keys only need the pinned chat guard.
+            if (ready.BeforeSend is { } verify && (command is null || commandStep!.TextIndex == 1 ||
+                commandStep.TextIndex == command.EnterIndex))
             {
                 TeamBar.SpellSendCheck result;
                 try { result = verify(); }
                 catch (Exception e) when (TeamBar.GroupCommandRunner.ReadFailure(e)) { result = TeamBar.SpellSendCheck.Changed; }
+                if (commandStep != null && result != TeamBar.SpellSendCheck.Allowed &&
+                    (commandStep.TextIndex > 1 || result == TeamBar.SpellSendCheck.Changed))
+                {
+                    StopAbilityCommand(ready, commandStep.TextIndex > 1
+                        ? TeamBar.AbilityCommandGuard.Message(TeamBar.AbilityCommandGuard.Result.Changed)
+                        : "Ability or shortcut changed · wait for the dock to refresh");
+                    return;
+                }
                 if (result == TeamBar.SpellSendCheck.Cooling)
                 {
                     // No native tap or acknowledgement. Only this spell's current cycle is skipped.
-                    plan.SkipCoolingSpell(due);
+                    if (commandStep != null) plan.SkipCycle(commandStep.ProcessId, due);
+                    else plan.SkipCoolingSpell(due);
                     if (plan.Count == 0)
                     {
                         sequenceRuns.Remove(ready);
@@ -396,11 +487,27 @@ internal sealed partial class FloatingWorkspace
                 }
                 if (result == TeamBar.SpellSendCheck.Changed)
                 {
-                    CancelPendingInput("Ability, shortcut or target changed · wait for the overlay to refresh", "mapping_changed");
+                    SkipStaleButton(ready, "Ability, shortcut or target changed · wait for the overlay to refresh", "mapping_changed");
                     return;
                 }
             }
             HoldConflictingInputs(ready, due, selections);
+            if (command != null)
+            {
+                if (!plan.Due(due).Any()) return;
+                var guard = command.Check(commandStep!.TextIndex, TapClock());
+                if (guard == TeamBar.AbilityCommandGuard.Result.Wait)
+                {
+                    plan.WaitForInput(commandStep.ProcessId, TapClock(), awaitingChat: true);
+                    _ = WakeForChatRefresh(ready, commandStep, plan.NextReadyAt);
+                    return;
+                }
+                if (guard != TeamBar.AbilityCommandGuard.Result.Allow)
+                {
+                    StopAbilityCommand(ready, TeamBar.AbilityCommandGuard.Message(guard));
+                    return;
+                }
+            }
             var batch = plan.TakeReady(due, selections);
             if (batch.Any(t => t.Scan <= 0 || t.RequiresConfirmation || t.ButtonStep != null || t.GroupAction is not null))
                 throw new InvalidOperationException("Unresolved action cannot be sent.");
@@ -409,7 +516,9 @@ internal sealed partial class FloatingWorkspace
             tapInFlight = true;
             if (ready.SpellChannel) backend!.SpellTap(++sequence, batch.Single());
             else backend!.Tap(++sequence, batch);
-            Write("sequence_step", new { id = sequence, remaining = plan.Count, targets = batch });
+            // Do not reproduce typed text in the journal via individual key names or scans.
+            Write("sequence_step", new { id = sequence, remaining = plan.Count,
+                targets = batch.Select(t => t.TextIndex == 0 ? t : t with { Key = "Text", Scan = 0, Modifiers = 0 }) });
         }
         catch (TeamBar.InputSettingsPendingException)
         {
@@ -432,6 +541,47 @@ internal sealed partial class FloatingWorkspace
             // Its run was not part of that snapshot. Re-select before dispatch.
             if (revision != priorityRevision && !tapInFlight && busy && connected) SendNextTap();
         }
+    }
+
+    // A released character may not be visible in chat until the next frame.
+    // Wake the normal dispatcher once, without speeding up its idle timer or
+    // bypassing its identity, input, target and exact-prefix checks.
+    private async Task WakeForChatRefresh(SequenceRun run, RoutedTap step, long deadline)
+    {
+        if (SynchronizationContext.Current is null) return; // The regular delivery timer remains the fallback.
+        await Task.Delay(ScheduledTapSequence.ChatRefreshMilliseconds);
+        if (IsDisposed || Disposing || !IsHandleCreated || InvokeRequired ||
+            !connected || !busy || cancelInFlight || tapInFlight || sequenceReadPending ||
+            !sequenceRuns.Contains(run) || run.Plan.NextReadyAt != deadline ||
+            !run.Plan.Due(TapClock()).Any(due => ReferenceEquals(due, step))) return;
+        CheckDelivery();
+    }
+
+    private void StopAbilityCommand(SequenceRun run, string message)
+    {
+        run.Plan.StopAll();
+        RemoveFinishedRuns([run]);
+        lastSequenceStopStatus = status = message;
+        commandNotice = (TapClock() + 6000, message);
+        nextSequenceCheck = 0;
+        Write("ability_command_stopped", new { message, enterSent = false });
+        if (sequenceRuns.Count == 0) FinishTapSequence();
+    }
+
+    private void SkipStaleButton(SequenceRun run, string message, string reason)
+    {
+        // At this point nothing is in flight. A stale queued button must
+        // not cancel another character's pending page confirmation.
+        if (run == repeatRun || sequenceRuns.Count <= 1)
+        {
+            CancelPendingInput(message, reason);
+            return;
+        }
+        foreach (var pid in run.Plan.ActivePages) DiscardQueuedButtons(pid);
+        sequenceRuns.Remove(run);
+        lastSequenceStopStatus = message;
+        nextSequenceCheck = 0;
+        Write("button_queue_skipped", new { reason });
     }
 
     private void FinishTapSequence()

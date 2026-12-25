@@ -1,5 +1,30 @@
 # Team Bar release history
 
+## 0.1.0-beta.45
+
+- Close EverQuest and Team Bar before installing this update so Setup can replace the keyboard sender.
+- Switch to character shortcuts use Screen Detection to find the current EQ window, even while the sender reconnects. EQ chat still pauses switching.
+- Team Bar retries temporary sender failures for automatically detected characters. Reconnecting refreshes keyboard shortcuts and cancels interrupted actions. Press again once connected.
+- Settings → Diagnostics → Ignored shortcuts shows up to 20 recent entries. Copy or clear the time, action and reason for each without sharing character names, key combinations or chat text.
+- New Action Docks autosave your character choices, bar names and persona filters as you go. Preview the columns in selection order, then choose Next for Dock Settings.
+- Select a dock or character column in the sidebar for a wide preview with NPC, Player and Always visible filters. Open settings with the arrow or gear. Remove a column from its settings and use Undo to restore it with its actions intact.
+- Click + in a character column or on a dock edge to Create New, Use Existing or choose Follow me or Assist me. Search saved buttons and configure one before linking it or making an independent copy. The preview and pencil editor use the same flow.
+- Shared buttons appear under Left Dock, Top Dock, Right Dock or Bottom Dock according to their position. Select an edge to highlight its groups in the full preview. Click a button to edit it. Right-click a dock name in the sidebar to remove the whole dock.
+- Create actions from memorized spells, AAs and clickable items in equipment, bags or the Activated Items key ring. Edit hotkeys, spells, AAs and items in the dock preview or live pencil editor. Both autosave. In pencil mode, clicking another button or using the arrow keys moves the gold outline and line while the settings window stays in place. The preview uses a platinum line and lets you reorder actions within a column with Alt + arrows.
+- For spells, AAs and items, preview the name, alias and size under Appearance. Choose Send key press for automatic or manual shortcuts, or Do nothing for a passive timer. Returning to Send key press restores a recorded shortcut.
+- Team Bar detects supported triggered effects automatically. Choose which timers to track. Clickable spells stay visible when their effects expire. Passive timers can hide until active. Characters with Languid Bite can choose whether a supported slow button tracks the slow or the bleed on the NPC.
+- Action Buttons, the dock inspector and the pencil editor group related settings together. Under When clicked, turn on Allow repeat on long press to set the delay for new key sequences, Assist, spells, AAs or items. Existing buttons keep their behavior. Turning off long press preserves your delay and keyboard repeat shortcuts.
+- Follow and Assist use each character’s configured key when available, including all lines in a mapped social. Without a hotkey, Team Bar types only /follow or /assist and presses Enter after confirming the sender is targeted.
+- Automatic item and AA buttons also prefer a saved EQ shortcut and can type /useitem or /alt activate and press Enter. Automatic commands require Screen Detection, Spell Bar Data and clear EQ chat. Conflicting shortcuts still need review.
+- Choose Reuse timer on a saved key sequence to track one character’s spell, AA or item. Floating and docked buttons use the same countdown and green ready check as spells. The timer leaves the recipients and key sequence unchanged.
+- Choose + → Type text in either button editor to send up to 200 printable US keyboard characters. Include the leading slash for EQ commands. Press Enter after typing is off by default. Text and automatic commands use faster keystrokes. Other shortcuts keep their usual timing.
+- In Screens, choose Custom under Slots to arrange up to six windows per monitor. Drag, resize, or enter exact pixel values, then preview how windows come to the front as you switch focus.
+- To choose the master resolution, edit the layout and place the star on the master slot. With Quick Swap off, overlapping slots keep their own sizes for direct clicks. If the master overlaps, all slots keep their own sizes.
+- In either custom button editor, add a page switch and select Restore original hotbar pages to return each character’s bars after each run or repeat cycle. Assign the page shortcuts in EQ first.
+- Different buttons pressed in quick succession queue in order for each character. Follow and Assist wait for active page switches to finish. Team Bar checks page returns before sending queued buttons and skips stale clicks.
+- Open Settings → Diagnostics → Performance to track each EQ client’s uptime, CPU usage and changes in resident RAM and private memory. Readings update every two seconds while the tab is visible.
+- Refresh memory for one character or all available clients and compare resident RAM before and after. Refreshes run only when you click. EQ may stutter briefly as it reloads data.
+
 ## 0.1.0-beta.44
 
 - **Close EverQuest before installing this update.** The keyboard sender has changed.

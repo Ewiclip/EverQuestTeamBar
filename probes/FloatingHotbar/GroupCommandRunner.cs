@@ -6,11 +6,17 @@ internal static class GroupCommandRunner
     private const int InputWaitMs = 1000;
     private const int PageAttempts = 2;
     private enum Stage { Command, Page, Target }
+    internal delegate AbilityCommandGuard.Result CheckChat(int index, long now);
+    // Index advances only on acknowledgement. Each character owns its own chat edit and prefix.
+    private sealed record Typing(RoutedTap[] Keys, CheckChat Check, int Index = 0);
     private sealed record Recipient(DetectedClient Client, string? Override, int Slot = 0, uint SpawnId = 0,
         GroupHotbutton? Detected = null, ObservedTarget? Previous = null, string? Toggle = null,
         Stage WaitingFor = Stage.Command, long Deadline = 0, int PageSends = 0, string? PageWait = null,
-        long InputDeadline = 0);
-    private sealed record Step(Recipient Recipient, RoutedTap? Tap = null, string? Problem = null, bool Matched = false);
+        long InputDeadline = 0, Typing? Text = null);
+    private sealed record Step(Recipient Recipient, RoutedTap? Tap = null, string? Problem = null, bool Matched = false,
+        LookupLog? Lookup = null);
+    internal sealed record LookupLog(int ProcessId, string Command, int? Bar, int? Button, int? SavedPage,
+        int? ActivePage, string? Problem, bool TypesCommand = false);
     internal sealed record PageRestoreLog(int ProcessId, int Bar, int FromPage, int ToPage, int Attempts,
         string Outcome, string? LastWait);
 
@@ -34,7 +40,8 @@ internal static class GroupCommandRunner
         Func<bool>? pageRestoreActive = null, Func<RoutedTap[], long, Task<bool>?>? sendPageRestore = null,
         Func<DetectedClient, bool>? pageInputReady = null, Action<GroupSnapshot, DetectedClient[]>? confirmedAssist = null,
         Func<DetectedClient, RoutedTap, string?>? pageInputBlock = null, Action<PageRestoreLog>? pageLog = null,
-        Func<DetectedClient, RoutedTap, string?>? inputBlock = null)
+        Func<DetectedClient, RoutedTap, string?>? inputBlock = null, Action<LookupLog>? lookupLog = null,
+        Action<int>? deliverySummary = null, Func<DetectedClient, TypeTextStep, CheckChat>? chatGuard = null)
     {
         readButtons ??= GroupHotbutton.ReadForGroup;
         var issues = new List<string>();
@@ -54,16 +61,24 @@ internal static class GroupCommandRunner
             else pending.Add(new(client, key));
         }
 
-        int sent = 0;
+        int sent = 0, typed = 0;
         GroupSnapshot? original = null;
+        bool leaderReadFailed = false;
         while (pending.Count > 0)
         {
             token.ThrowIfCancellationRequested();
             if (!active()) { confirmedAssist = null; issues.Add("Leader or settings changed."); break; }
             long observed = Environment.TickCount64;
-            var reading = await Task.Run(() =>
+            var reading = await Task.Run<(GroupSnapshot? Leader, (Recipient Prior, Step Step)[]? Steps)>(() =>
             {
-                var leader = capture(sender);
+                GroupSnapshot leader;
+                try { leader = capture(sender); }
+                catch (Exception error) when (switched.Count > 0 && ReadFailure(error))
+                {
+                    // A transient leader read must not strand acknowledged
+                    // switches. Only page cleanup may resume, after a fresh read.
+                    return (null, null);
+                }
                 if (original is not null && (original.Self != leader.Self || original.Zone != leader.Zone))
                     throw new InvalidDataException("Leader changed or zoned.");
                 // Keep the same goal through the party-key / Assist handshake.
@@ -72,8 +87,18 @@ internal static class GroupCommandRunner
                 bool wait = repeatAssist && (!ValidGoal(goal) || original is not null && !SameTarget(goal, original.Target));
                 return (Leader: leader, Steps: wait ? null :
                     pending.Select(r => (Prior: r, Step: Prepare(command, r, leader, capture, partyKey,
-                        lastTargetKey, goal, readButtons))).ToArray());
+                        lastTargetKey, goal, readButtons, chatGuard))).ToArray());
             }, token);
+            token.ThrowIfCancellationRequested();
+            if (reading.Leader == null)
+            {
+                leaderReadFailed = true;
+                confirmedAssist = null;
+                restore.Clear();
+                assisting.Clear();
+                issues.Add("Leader reading unavailable. Remaining actions skipped.");
+                break;
+            }
             if (!active()) { confirmedAssist = null; issues.Add("Leader or settings changed."); break; }
             if (reading.Steps is null)
             {
@@ -88,12 +113,14 @@ internal static class GroupCommandRunner
             var batch = new List<Step>();
             foreach (var (prior, step) in reading.Steps)
             {
+                if (step.Lookup != null && (step.Problem != null || !repeatAssist && prior.Detected == null && prior.InputDeadline == 0))
+                    lookupLog?.Invoke(step.Lookup);
                 if (step.Matched) aligned.Add(step.Recipient);
                 else if (step.Problem is not null)
                     issues.Add(step.Recipient.Client.Character.Name + " · " + step.Problem);
                 else if (step.Tap is null)
                     pending.Add(step.Recipient);
-                else if (inputBlock?.Invoke(prior.Client, step.Tap) is { } reason)
+                else if (BlockedInput(step, inputBlock) is { } reason)
                 {
                     // The live input roster belongs to the dispatch thread. Recheck
                     // this recipient from its last acknowledged state, never from a
@@ -103,6 +130,13 @@ internal static class GroupCommandRunner
                     else if (now < prior.InputDeadline) pending.Add(prior);
                     else issues.Add($"{prior.Client.Character.Name} · {command.Name} skipped · {reason}.");
                 }
+                // The sender acknowledges a whole batch. Isolate each outbound
+                // page key so a rejection cannot hide a successful peer's switch
+                // or authorize cleanup for a page that never moved. Re-read any
+                // deferred recipient from its last acknowledged state.
+                else if (batch.Count > 0 && (step.Recipient.WaitingFor == Stage.Page ||
+                    batch[0].Recipient.WaitingFor == Stage.Page))
+                    pending.Add(prior);
                 else batch.Add(step);
             }
 
@@ -124,6 +158,15 @@ internal static class GroupCommandRunner
                         pending.Add(receiver with { Deadline = Environment.TickCount64 + ConfirmationMs, InputDeadline = 0 });
                         continue;
                     }
+                    if (receiver.Text is { } typing)
+                    {
+                        if (step.Tap!.TextIndex < typing.Keys.Length)
+                        {
+                            pending.Add(receiver with { Text = typing with { Index = step.Tap.TextIndex }, InputDeadline = 0 });
+                            continue;
+                        }
+                        typed++;
+                    }
                     sent++;
                     // Only a repeat on this receiver needs protection while EQ
                     // switches away from the leader. Other members need no delay.
@@ -135,11 +178,13 @@ internal static class GroupCommandRunner
             if (pending.Count == 0) break;
             // Each page and target key gets its own confirmation window from
             // release. A slow receiver cannot cause another key to be replayed.
-            await Task.Delay(batch.Any(s => s.Recipient.WaitingFor != Stage.Command) ? 100 : 50, token);
+            await Task.Delay(pending.Any(r => r.Text is { Index: > 0 }) ? 12 :
+                batch.Any(s => s.Recipient.WaitingFor != Stage.Command) ? 100 : 50, token);
         }
         if (switched.Count > 0 && original is not null)
             await RestorePages(switched, original, capture, readButtons, sendPageRestore ?? send,
-                pageRestoreActive ?? active, pageInputReady, pageInputBlock, pageLog, issues, token);
+                pageRestoreActive ?? active, pageInputReady, pageInputBlock, pageLog, issues, token,
+                leaderReadFailed ? sender : null);
         if (restore.Count > 0 && lastTargetKey is not null && original is not null && active())
             await RestoreTargets(restore, sender, original, capture, lastTargetKey, send, active, inputBlock, issues, token);
 
@@ -175,7 +220,19 @@ internal static class GroupCommandRunner
 
         if (aligned.Count > 0) issues.Add($"{aligned.Count} already on target.");
         if (roster.Length < 2) issues.Add("Connect another group member in Action Buttons.");
-        return $"{command.Name} {sender.Character.Name} · {sent} of {roster.Length - 1} hotkeys sent. " + string.Join(" ", issues);
+        deliverySummary?.Invoke(sent);
+        string delivery = typed == 0 ? "hotkeys sent" : $"commands sent ({typed} typed)";
+        return $"{command.Name} {sender.Character.Name} · {sent} of {roster.Length - 1} {delivery}. " + string.Join(" ", issues);
+    }
+
+    private static string? BlockedInput(Step step, Func<DetectedClient, RoutedTap, string?>? block)
+    {
+        if (block == null || step.Tap == null) return null;
+        // Don't open chat while a required key (e.g. W in /follow) is already held.
+        if (step.Recipient.Text is { Index: 0 } text)
+            foreach (var key in text.Keys)
+                if (block(step.Recipient.Client, key) is { } reason) return reason;
+        return block(step.Recipient.Client, step.Tap);
     }
 
     // A released Assist key does not establish which spawn EQ selected.
@@ -237,10 +294,11 @@ internal static class GroupCommandRunner
 
     private static Step Prepare(GroupCommand command, Recipient recipient, GroupSnapshot leader, Func<DetectedClient, GroupSnapshot> capture,
         Func<DetectedClient, int, string> partyKey, Func<DetectedClient, string?>? lastTargetKey, ObservedTarget? goal,
-        Func<DetectedClient, GroupHotbutton.SavedBindings> readButtons)
+        Func<DetectedClient, GroupHotbutton.SavedBindings> readButtons, Func<DetectedClient, TypeTextStep, CheckChat>? chatGuard)
     {
         var client = recipient.Client;
-        Step Skip(string message) => new(recipient, Problem: message);
+        LookupLog? lookup = null;
+        Step Skip(string message) => new(recipient, Problem: message, Lookup: lookup);
         try
         {
             if (recipient.WaitingFor == Stage.Target && Environment.TickCount64 >= recipient.Deadline)
@@ -253,6 +311,21 @@ internal static class GroupCommandRunner
                 return Skip("Group position or character changed.");
 
             recipient = recipient with { Slot = slot, SpawnId = current.Self.SpawnId };
+            // Once the slash is sent, never re-target, switch pages or replace a
+            // partial draft with a newly detected hotkey. Revalidate before Enter.
+            if (recipient.Text is { Index: > 0 } writing)
+            {
+                if (!current.Targets(leader.Self) ||
+                    writing.Index == writing.Keys.Length - 1 && readButtons(client).Find(command) != recipient.Detected)
+                    return Skip(AbilityCommandGuard.Message(AbilityCommandGuard.Result.Changed));
+                var check = writing.Check(writing.Index + 1, Environment.TickCount64);
+                return check switch
+                {
+                    AbilityCommandGuard.Result.Wait => new(recipient),
+                    AbilityCommandGuard.Result.Allow => new(recipient, writing.Keys[writing.Index]),
+                    _ => Skip(AbilityCommandGuard.Message(check))
+                };
+            }
             if (goal is not null && current.Target?.SpawnId == goal.SpawnId)
                 return SameTarget(current.Target, goal) ? new(recipient, Matched: true)
                     : Skip("Target readings disagree. Waiting for the next cycle.");
@@ -263,6 +336,11 @@ internal static class GroupCommandRunner
             {
                 var files = readButtons(client);
                 var detected = files.Find(command);
+                // Log only location and lookup failures, never the saved social or its commands.
+                var slotFound = detected.Slot;
+                bool type = detected.MissingHotkey && chatGuard != null;
+                lookup = new(client.ProcessId, command.Name, slotFound?.Bar, slotFound?.Button, slotFound?.Page,
+                    slotFound == null ? null : files.Pages?.Selected(slotFound.Bar), detected.Key == null && !type ? detected.Detail : null, type);
                 // Only retry a direct page selection if the unchanged original
                 // page and binding are still present after the deadline.
                 if (recipient.Detected is { Slot: { } destination, Switch: { } change } original)
@@ -279,13 +357,22 @@ internal static class GroupCommandRunner
                 }
                 else if (recipient.Detected != null && recipient.Detected != detected)
                     return Skip($"The EQ {command.Name} binding changed.");
-                if (detected.Key is null) return Skip(detected.Detail);
+                if (detected.Key is null)
+                {
+                    if (!type) return Skip(detected.Detail);
+                    var text = new TypeTextStep(command.Slash, true);
+                    var typing = recipient.Text ?? new Typing(text.Expand(Tap(client, "/")).ToArray(), chatGuard!(client, text));
+                    // Check even before F2–F6 so a busy chat cannot change the target.
+                    var check = typing.Check(1, Environment.TickCount64);
+                    if (check != AbilityCommandGuard.Result.Allow) return Skip(AbilityCommandGuard.Message(check));
+                    recipient = recipient with { Text = typing };
+                }
                 recipient = recipient with { Detected = recipient.Detected ?? detected };
                 if (detected.Switch is { } page)
                 {
                     if (recipient.WaitingFor != Stage.Command) return Skip("Hotbar page changed.");
                     if (selecting) _ = partyKey(client, slot); // Check that selection is possible before moving pages.
-                    return new(recipient with { WaitingFor = Stage.Page, PageSends = 1 }, Tap(client, page.SelectKey));
+                    return new(recipient with { WaitingFor = Stage.Page, PageSends = 1 }, Tap(client, page.SelectKey), Lookup: lookup);
                 }
                 hotkey = detected.Key;
             }
@@ -296,11 +383,10 @@ internal static class GroupCommandRunner
                 catch (Exception e) when (ReadFailure(e)) { /* Optional restore must never block Follow. */ }
                 recipient = recipient with { Previous = prior, Toggle = toggle == hotkey ? null : toggle };
             }
-            string chord = selecting ? partyKey(client, slot) : hotkey;
-            var tap = Tap(client, chord);
+            var tap = selecting ? Tap(client, partyKey(client, slot)) : recipient.Text?.Keys[0] ?? Tap(client, hotkey!);
             if (!selecting && tap.Modifiers == 0 && tap.Scan is >= 0x3b and <= 0x40)
                 return Skip($"Choose a {command.Name} key outside F1–F6.");
-            return new(recipient with { WaitingFor = selecting ? Stage.Target : Stage.Command }, tap);
+            return new(recipient with { WaitingFor = selecting ? Stage.Target : Stage.Command }, tap, Lookup: lookup);
         }
         catch (Exception error) when (ReadFailure(error))
         {
@@ -320,7 +406,7 @@ internal static class GroupCommandRunner
     private static async Task RestorePages(List<Recipient> switched, GroupSnapshot leader, Func<DetectedClient, GroupSnapshot> capture,
         Func<DetectedClient, GroupHotbutton.SavedBindings> readButtons, Func<RoutedTap[], long, Task<bool>?> send,
         Func<bool> active, Func<DetectedClient, bool>? inputReady, Func<DetectedClient, RoutedTap, string?>? inputBlock,
-        Action<PageRestoreLog>? log, List<string> issues, CancellationToken token)
+        Action<PageRestoreLog>? log, List<string> issues, CancellationToken token, DetectedClient? recheckLeader)
     {
         await Task.Delay(100, token);
         var pending = switched.Select(r => r with { PageSends = 0, Deadline = 0 }).ToList();
@@ -406,6 +492,12 @@ internal static class GroupCommandRunner
                 if (r.PageSends >= PageAttempts || now >= giveUp)
                     return new(r, Problem: $"Hotbar page restore unconfirmed. Check hotbar {slot.Bar}, page {page.OriginalPage}.");
                 if (inputReady != null && !inputReady(client)) return Wait("text input or focus unavailable");
+                if (recheckLeader != null)
+                {
+                    var currentLeader = capture(recheckLeader);
+                    if (currentLeader.Self != leader.Self || currentLeader.Zone != leader.Zone)
+                        return Skip("leader or zone changed");
+                }
                 var current = capture(client);
                 if (current.Zone != leader.Zone || current.Self.SpawnId != r.SpawnId || current.Slot(leader.Self) != r.Slot)
                     return Skip("group or zone changed");
@@ -443,6 +535,8 @@ internal static class GroupCommandRunner
                     return new Step(r, Problem: "target or group changed");
                 if (r.Toggle is null || lastTargetKey(r.Client) != r.Toggle)
                     return new Step(r, Problem: "check Toggle Last Two Targets in EQ");
+                if (r.Text is { } typed && typed.Check(1, Environment.TickCount64) != AbilityCommandGuard.Result.Allow)
+                    return new Step(r, Problem: "EQ chat is still open");
                 return new Step(r, Tap(r.Client, r.Toggle));
             }
             catch (Exception e) when (ReadFailure(e)) { return new Step(r, Problem: "EQ data unavailable"); }

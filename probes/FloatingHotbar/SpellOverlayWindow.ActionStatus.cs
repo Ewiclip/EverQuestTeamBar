@@ -11,8 +11,8 @@ internal sealed partial class SpellOverlayWindow
     private const string StopRepeatHint = "Repeating · click to stop";
 
     // A healthy sender says nothing about an individual spell's reuse timer.
-    private static string SenderFeedback(string message) => message == "Ready" ? "Input connected" :
-        message.StartsWith("Ready · ", StringComparison.Ordinal) ? "Input connected · Click once or hold to repeat" : message;
+    private static string SenderFeedback(string message) =>
+        message == "Ready" || message.StartsWith("Ready · ", StringComparison.Ordinal) ? "Input connected" : message;
 
     private ActionReading ActionReadingStatus()
     {
@@ -102,6 +102,8 @@ internal sealed partial class SpellOverlayWindow
                     repeating ? StopRepeatHint : dockError ?? (state.Blocked ? state.Message : rejected ? failure!.Message : "");
                 var hover = reason.Length > 0 ? reason : (entry.SingleClick ? "" : "Click once · hold to repeat\n")
                     + entry.Hint + RecipientHint(saved);
+                if (saved?.Cooldown is { } timer)
+                    hover += $"\n{timer.Character} · {timer.Name} · {AbilityAction.FormatCountdown(reuseSeconds?.GetValueOrDefault(timer))}";
                 Show(border, hover, reason);
                 border.Cursor = CanEdit ? I.Cursors.SizeAll : repeating || entry.Available && !state.Blocked ? I.Cursors.Hand : I.Cursors.Arrow;
             }

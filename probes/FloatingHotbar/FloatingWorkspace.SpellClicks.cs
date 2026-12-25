@@ -7,6 +7,7 @@ internal sealed partial class FloatingWorkspace
     private SpellOverlayInputPipe? spellInputPipe;
     private bool spellMouseSupported;
     private bool pendingSpellTap;
+    private (long Until, string Message)? commandNotice;
     private long spellRegistrationSequence;
     private readonly Dictionary<long, (int Process, string Overlay)> spellWindows = [];
     private readonly Dictionary<long, TaskCompletionSource<bool>> spellRegistrations = [];
@@ -105,7 +106,7 @@ internal sealed partial class FloatingWorkspace
         if (request.Kind == "stop-repeat") return WithRepeats(true, StopRepeating(actionKey) ? "Repeat stopped" : "Repeat already stopped");
         if (CheckSpellFocus(request, "received") is { } focusRejected) return focusRejected;
         if (StopRepeating(actionKey)) return WithRepeats(true, "Repeat stopped");
-        if (cancelInFlight || request.Kind != "dock-tap" && !CanStartSequence(request.Repeat)) return WithRepeats(false, "Previous request still finishing · click again");
+        if (cancelInFlight || request.Kind != "dock-tap" && !CanStartSequence(request.Repeat, actionKey)) return WithRepeats(false, "Previous request still finishing · click again");
         if (!CheckIdentities()) return SpellStatus();
         var library = ReadSpellLibrary();
         var sourceDefinition = library.Overlays.SingleOrDefault(d => d.Id == request.OverlayId);
@@ -171,11 +172,21 @@ internal sealed partial class FloatingWorkspace
             var result = DispatchGroupButton(button, (nint)request.Foreground, SourceUnchanged, request.Repeat, request.Window);
             return WithRepeats(result.Ok, result.Message);
         }
-        if (!CanStartSequence(request.Repeat))
+        if (!CanStartSequence(request.Repeat, actionKey))
             return WithRepeats(false, "Previous request still finishing · click again");
         // A watched row is tied to the clicked target even if it must wait for
         // another key's release. Saved buttons retain their configured guards.
         if (FilterSender(ref taps, request.Foreground, "dock") is { } blocked) return new(false, blocked, false);
+        commandNotice = null;
+        AbilityCommandGuard? command = null;
+        if (request.Kind == "tap" && taps is [{ TextStep: { PressEnter: true } text }])
+        {
+            // Return a useful error immediately. A queued action must still
+            // repeat this check on the destination just before its first key.
+            command = new(current.Single(c => c.ProcessId == request.ProcessId), text);
+            var check = command.Check(1, TapClock());
+            if (check != AbilityCommandGuard.Result.Allow) return WithRepeats(false, AbilityCommandGuard.Message(check));
+        }
         if (request.Kind == "tap" && (request.Repeat || busy))
         {
             if (clickedTarget is { Target: null } baseline)
@@ -197,7 +208,7 @@ internal sealed partial class FloatingWorkspace
         busy = true;
         try { BeginTapSequence(taps, spellChannel: request.Kind != "dock-tap", actionKey: actionKey, repeat: request.Repeat,
             sourceWindow: request.Window, sourceValid: SourceUnchanged, initialTarget: clickedTarget, beforeSend: verifyAbility,
-            spellTarget: request.Kind == "tap" ? request.Target : null); }
+            spellTarget: request.Kind == "tap" ? request.Target : null, command: command); }
         catch { busy = pendingSpellTap = false; FailSession("Spell click delivery failed · reconnect input controls"); throw; }
         Write("spell_click_requested", new { id = sequence, request.OverlayId, request.SpellId, request.GroupId, request.ButtonId, targets = taps.Select(t => new { t.Label, t.Key }) });
         return WithRepeats(true, (request.Repeat ? "Repeating · click to stop · " : "Requested ")
@@ -238,7 +249,8 @@ internal sealed partial class FloatingWorkspace
             RefreshCharactersRequired: identityMismatchWaiting)
         : AllClientsLoading ? new(false, IdentityWaitingMessage)
         : cancelInFlight ? new(false, "Input updating · wait for a new click")
-        : WithRepeats(true, assistRepeat != null ? AssistRepeatStatus : repeatingActionKey != null ? RepeatStatus : "Ready · click once; long click to repeat");
+        : commandNotice is { } notice && notice.Until > TapClock() ? WithRepeats(true, notice.Message)
+        : WithRepeats(true, assistRepeat != null ? AssistRepeatStatus : repeatingActionKey != null ? RepeatStatus : BuildEdition.ReadyHint);
     private void ReceiveSpellRegistration(JsonElement data)
     {
         if (data.TryGetProperty("id", out var id) && spellRegistrations.TryGetValue(id.GetInt64(), out var ack))

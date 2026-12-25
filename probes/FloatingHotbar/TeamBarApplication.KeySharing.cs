@@ -80,36 +80,61 @@ internal sealed partial class TeamBarApplication
         foreach (var setup in setups.Values) setup.ShowKeyboardShortcutStatus(message);
     }
 
-    private async Task SwitchCharacter(string action)
+    internal static DetectedClient? ReadSwitchSource(int pid, nint window, Func<int, DetectedClient> read)
     {
+        var source = read(pid);
+        return source is { UserAssigned: false, ClientChannel: "Live", StartedUtcTicks: > 0 } &&
+            window != 0 && source.Window == window.ToInt64() && source.ProcessId == pid ? source : null;
+    }
+
+    // Resolve by character name on each intentional switch, independently of
+    // any stale sender roster. Recheck the exact new session before activation.
+    internal static (DetectedClient? Target, ShortcutIgnoreReason? Problem) ResolveSwitchTarget(
+        string action, DetectedClient[] clients, Func<DetectedClient, DetectedClient> verify)
+    {
+        var target = KeySharing.FindCharacter(clients, action, out bool ambiguous);
+        if (target == null) return (null, ambiguous ? ShortcutIgnoreReason.AmbiguousTarget : ShortcutIgnoreReason.SwitchTarget);
+        var actual = verify(target);
+        if (actual.ProcessId <= 0 || actual.StartedUtcTicks <= 0 || actual.Window == 0 || !Identity.SameCharacterSession(target, actual))
+            return (null, ShortcutIgnoreReason.SwitchTarget);
+        return (actual, null);
+    }
+
+    private async Task SwitchCharacter(string action, Func<DetectedClient[]>? discover = null,
+        Func<DetectedClient, DetectedClient>? verify = null, Func<nint>? foreground = null,
+        Func<nint, int, bool>? activate = null)
+    {
+        foreground ??= Native.GetForegroundWindow;
+        activate ??= GameViewWindows.FocusForPreviewClick;
         int request = ++switchRequest, generation = shortcutGeneration;
-        var session = AppInputSession.Current;
-        if (session == null) return;
-        var target = KeySharing.FindCharacter(session.ShortcutClients, action);
-        if (target == null) { ReportKey("Connect one verified EQ window for this character."); return; }
-        nint original = Native.GetForegroundWindow();
-        if (target.Window == original.ToInt64())
-        {
-            session.NoteCharacterSelection(original, target.ProcessId);
-            return;
-        }
+        nint original = foreground();
         long started = Environment.TickCount64;
+        void Skip(ShortcutIgnoreReason reason)
+        {
+            if (disposed || exiting) return;
+            RecordIgnoredShortcut(action, reason);
+            if (request == switchRequest) ReportKey(IgnoreExplanation(reason));
+        }
         try
         {
-            var actual = await Task.Run(() => session.VerifyRecoveryClient(target));
-            if (disposed || exiting || generation != shortcutGeneration || request != switchRequest ||
-                original != Native.GetForegroundWindow() || Environment.TickCount64 - started > 1500 ||
-                session != AppInputSession.Current || !session.Ready || EqUiInputPause.Active) return;
-            if (!Identity.SameCharacterSession(target, actual) ||
-                KeySharing.FindCharacter(session.ShortcutClients, action) is not { } latest ||
-                !Identity.SameCharacterSession(latest, actual))
-            { ReportKey("Character changed. Wait for the connection to refresh."); return; }
-            bool focused = GameViewWindows.FocusForPreviewClick((nint)actual.Window, actual.ProcessId);
-            if (focused) session.NoteCharacterSelection((nint)actual.Window, actual.ProcessId);
-            ReportKey(focused ? "Switched to " + actual.Character.Name
-                : "Windows could not activate " + actual.Character.Name + ". Check for minimized windows or dialogs.");
+            var (actual, problem) = await Task.Run(() =>
+                ResolveSwitchTarget(action, discover?.Invoke() ?? Identity.Discover().Clients, verify ?? ClientSessions.Verify));
+            if (disposed || exiting || request != switchRequest) return;
+            if (generation != shortcutGeneration) { Skip(ShortcutIgnoreReason.Reconfigured); return; }
+            if (original == 0 || original != foreground()) { Skip(ShortcutIgnoreReason.FocusChanged); return; }
+            if (Environment.TickCount64 - started > 1500) { Skip(ShortcutIgnoreReason.TimedOut); return; }
+            if (EqUiInputPause.Active) { Skip(ShortcutIgnoreReason.LayoutChange); return; }
+            if (!GameDataAccess.IsEnabled(MemoryFeature.ScreenDetection)) { Skip(ShortcutIgnoreReason.NeedsDetection); return; }
+            if (actual == null) { Skip(problem ?? ShortcutIgnoreReason.SwitchTarget); return; }
+            if (original.ToInt64() != actual.Window && !activate((nint)actual.Window, actual.ProcessId))
+            { Skip(ShortcutIgnoreReason.ActivationFailed); return; }
+            var session = AppInputSession.Current;
+            if (session?.ShortcutClients.Any(c => Identity.SameCharacterSession(c, actual)) == true)
+                session.NoteCharacterSelection((nint)actual.Window, actual.ProcessId);
+            else AppInputSession.RequestShortcutRefresh();
+            ReportKey("Switched to " + actual.Character.Name);
         }
-        catch (Exception error) when (GroupCommandRunner.ReadFailure(error)) { ReportKey(error.Message); }
+        catch (Exception error) when (GroupCommandRunner.ReadFailure(error)) { Skip(ShortcutIgnoreReason.SwitchTarget); }
     }
 
     private bool SameSharingSession() =>

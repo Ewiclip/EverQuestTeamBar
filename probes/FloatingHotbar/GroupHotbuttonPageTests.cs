@@ -31,21 +31,36 @@ internal static class GroupHotbuttonPageTests
                 { Key: "Ctrl+Shift+Y", Slot.Button: 2, Switch.OriginalPage: 2 },
             "Follow and Assist use the social's hotbar page and preserve the original page and action key.");
         var active = GroupHotbutton.Resolve(follow, character, slots, pageOne);
-        check(active is { Key: "Ctrl+Shift+T", Switch: null } && planned.SameAction(active) &&
+        check(active is { Key: "Ctrl+Shift+T", Switch: null, MissingHotkey: false } && planned.SameAction(active) &&
             !planned.SameAction(GroupHotbutton.Resolve(follow, [.. character, "[Socials]", "Page2Button9Line2=/stand"], slots, pageOne)),
             "An already selected page needs no page keys. Rechecking the action tolerates the page switch but detects social edits.");
+        check(GroupHotbutton.Resolve(follow, [], slots, pageOne) is { Key: null, MissingHotkey: true } &&
+            GroupHotbutton.Resolve(follow, character[..3], slots, pageOne) is { Key: null, MissingHotkey: true, SocialName: "Follow" } &&
+            GroupHotbutton.Resolve(GroupCommand.Assist, character, [], pageOne) is { Key: null, MissingHotkey: true } &&
+            GroupHotbutton.Resolve(follow, [.. character, "[KeyMaps]", "KEYMAPPING_HOT2_1_1=0"], slots, pageOne)
+                is { Key: null, MissingHotkey: true, Slot.Button: 1 },
+            "Identify missing socials, unplaced socials and empty or explicitly cleared hotbutton assignments.");
+        string[] twoSlots = [.. character, "Page1Button3=E20,@-1,0,0,Follow too,"];
+        check(GroupHotbutton.Resolve(follow, twoSlots, [], pageOne).MissingHotkey &&
+            !GroupHotbutton.Resolve(follow, twoSlots, ["[KeyMaps]", "KEYMAPPING_HOT2_3_2=invalid"], pageOne).MissingHotkey &&
+            !GroupHotbutton.Resolve(follow, character, ["[KeyMaps]", "KEYMAPPING_HOT2_1_2=60"], pageOne).MissingHotkey &&
+            !GroupHotbutton.Resolve(follow, character, ["[KeyMaps]", "KEYMAPPING_HOT2_1_1=0", "KEYMAPPING_HOT2_1_1=0"], pageOne).MissingHotkey &&
+            !new GroupHotbutton.SavedBindings([], [], "Read failed").Find(follow).MissingHotkey,
+            "Every placement must be unbound. Invalid, reserved or duplicate keys and unreadable files remain errors.");
         string[] shared = [.. keys, "KEYMAPPING_HOTPAGE1_1_1=1073741826", "KEYMAPPING_HOTPAGE1_2_1=1073741827"];
         check(Inactive(shared) == planned && GroupHotbutton.Resolve(GroupCommand.Assist, character, shared, pageTwo)
             is { Key: "Ctrl+Shift+Y", Switch: { SelectKey: "Shift+1", RestoreKey: "Shift+2" } },
             "Follow and Assist accept shared page shortcuts in both directions.");
         var missing = Inactive([.. slots, select]);
-        check(missing.Key is null && missing.Detail.Contains(GroupHotbutton.MissingPageKey(2, 2)) &&
+        check(Inactive([]) is { Key: null, MissingHotkey: true, Switch: null },
+            "A slot without an assigned key can type the command without switching to its inactive page.");
+        check(missing is { Key: null, MissingHotkey: false } && missing.Detail.Contains(GroupHotbutton.MissingPageKey(2, 2)) &&
             Inactive([.. slots, restore]).Key is null && Inactive([.. keys, select]).Key is null,
             "Require a saved assignment for each needed page and reject duplicate definitions of the same INI field.");
-        check(Inactive([.. shared, "KEYMAPPING_HOT7_5_1=1610612756"]) is { Key: null } conflict &&
+        check(Inactive([.. shared, "KEYMAPPING_HOT7_5_1=1610612756"]) is { Key: null, MissingHotkey: false } conflict &&
             conflict.Detail.Contains(GroupHotbutton.MissingButtonKey(2, 1)),
             "Shared page shortcuts do not authorize a shared social button key.");
-        check(GroupHotbutton.Resolve(follow, character, keys, Pages(0, 1)).Key is null &&
+        check(GroupHotbutton.Resolve(follow, character, keys, Pages(0, 1)) is { Key: null, MissingHotkey: false } &&
             GroupHotbutton.Resolve(follow, character, keys, Pages(10, 10)).Key is null &&
             GroupHotbutton.Resolve(follow, character, keys).Key is null &&
             GroupHotbutton.Resolve(follow, [.. character, "Page1Button1=E763,@-1,0,0,,"], keys, pageTwo).Key is null,
@@ -70,7 +85,8 @@ internal static class GroupHotbuttonPageTests
         var combined = GroupHotbutton.Resolve(follow, [.. character, "Page2Button3=E0,@-1,0,0,Go,",
             "[Socials]", "Page1Button1Line1=/stand", "Page1Button1Line2=/follow"], secondSlot, pageTwo);
         check(equivalent is { Key: "Alt+H", Switch: null, Slot.Page: 2 } && combined.SameAction(planned) && combined.Switch != null &&
-            GroupHotbutton.Resolve(follow, [.. character, "Page1Button3=E20,@-1,0,0,Go,"], secondSlot, pageTwo).Key is null,
+            GroupHotbutton.Resolve(follow, [.. character, "Page1Button3=E20,@-1,0,0,Go,"], secondSlot, pageTwo)
+                is { Key: null, MissingHotkey: false },
             "Prefer plain socials, then the active page. Equally ranked inactive placements remain ambiguous.");
         CheckSequence(check, pageOne, Pages(2, 2));
     }
@@ -123,6 +139,64 @@ internal static class GroupHotbuttonPageTests
         RoutedTap[] together = [slots[0], OtherBar(3), slots[1], slots[2], OtherBar(1)];
         byte[] both = [2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         var bothThree = files with { Pages = HotbarPages.FromReadings(both, both) };
+        var auto = slots[..2].Select(t => t with { RestoreHotbarPages = true }).ToArray();
+        var planned = HotbarSequence.Evaluate(auto, 0, null, 0, files);
+        check(planned.Tap?.Key == "Shift+3" && planned.PreparedRoute is { Length: 3 } &&
+            planned.PreparedRoute[2] is { PageStep: { Bar: 2, Page: 1 }, ReturnPageKey: "Shift+1", PauseAfterMilliseconds: 0 },
+            "Automatic return captures the live page without persisting a fixed destination or copying the preceding pause.");
+        var route = planned.PreparedRoute!;
+        var waiting = new ScheduledTapSequence([auto[1], auto[1] with { ProcessId = 22 }]);
+        waiting.AssignTurns([pid], false);
+        check(waiting.Due(0).Single().ProcessId == 22 && waiting.HotbarChecks(0).Single().Steps[0].ProcessId == 22 &&
+            waiting.TakeReady(0, new() { [22] = auto[1] with { ProcessId = 22 } }).Single().ProcessId == 22,
+            "A queued receiver does not hold up the same button on an independent character.");
+        waiting.Acknowledge(1);
+        waiting.AssignTurns([], false);
+        check(waiting.Due(2).Single().ProcessId == pid, "Only the waiting recipient joins after the page reservation ends.");
+        var recovery = new ScheduledTapSequence(auto);
+        recovery.PrepareRoute(pid, route);
+        recovery.ObserveSelection(pid, 0, true);
+        recovery.TakeReady(500, new() { [pid] = HotbarSequence.Evaluate(route, 1, null, 500, switched).Tap! });
+        recovery.Acknowledge(501);
+        var returning = HotbarSequence.Evaluate(route, 2, null, 601, switched);
+        recovery.PreparePage(pid, returning.Attempt!);
+        recovery.TakeReady(601, new() { [pid] = returning.Tap! });
+        check(recovery.OnlyReturnsUndelivered() && recovery.DeferUnsent(602) && recovery.Count == 1,
+            "A late held-key rejection defers only the automatic return on a finite button.");
+        var rejectedReturn = recovery.HotbarChecks(1702).Single();
+        var again = HotbarSequence.Evaluate(route, rejectedReturn.Index, rejectedReturn.SentPage, 1702, switched);
+        check(again.Attempt?.Retry == true && again.Tap?.Key == "Shift+1",
+            "Check the original page again before retrying the return after a rejection.");
+        recovery.PreparePage(pid, again.Attempt!);
+        recovery.TakeReady(1702, new() { [pid] = again.Tap! });
+        check(recovery.DeferUndelivered(1703, new Dictionary<int, int> { [pid] = 3 }, finishManual: true) &&
+            HotbarSequence.Evaluate(route, 2, recovery.HotbarChecks(2803).Single().SentPage, 2803, switched)
+                is { Tap: null, Problem: not null }, "A second rejected return ends the retry without replaying the action.");
+        check(HotbarSequence.Evaluate(auto, 0, null, 0, files with { Settings = ["[KeyMaps]", select, button] })
+                is { Tap: null, Problem: { } message } && message == GroupHotbutton.MissingPageKey(2, 1) &&
+            HotbarSequence.Evaluate(auto, 0, null, 0, switched with { Settings = ["[KeyMaps]", button] })
+                is { PageConfirmed: true, PreparedRoute: null },
+            "Preflight requires an EQ return key only for a bar that needs to move.");
+        var alternate = files with { Settings = [.. files.Settings, "KEYMAPPING_HOTPAGE2_2_1=1073741827"],
+            Pages = HotbarPages.FromReadings([0,1,0,0,0,0,0,0,0,0,0], [0,1,0,0,0,0,0,0,0,0,0]) };
+        check(HotbarSequence.Evaluate(auto, 0, null, 0, alternate).PreparedRoute![2].ReturnPageKey == "Shift+2" &&
+            HotbarSequence.Evaluate(route, 2, null, 0, alternate) is { Tap: null, Problem: not null } &&
+            HotbarSequence.Evaluate(route, 2, null, 0, files) is { Tap: null, PageConfirmed: true },
+            "Each client uses its own starting page. A manual page change is never overwritten or repeated.");
+        var remapped = switched with { Settings = ["[KeyMaps]", select, button, "KEYMAPPING_HOTPAGE2_1_1=1073741829"] };
+        check(HotbarSequence.Evaluate(route, 2, null, 0, remapped) is { Tap: null, Problem: not null } &&
+            HotbarSequence.Evaluate(route, 2, null, 0, switched with { Pages = null }) is { Tap: null, RestoreWait: not null },
+            "A changed return binding fails closed and an unavailable live page waits without sending.");
+        var multi = together[..3].Select(t => t with { RestoreHotbarPages = true }).ToArray();
+        var combined = HotbarSequence.Evaluate(multi, 0, null, 0, files).PreparedRoute!;
+        check(combined.Length == 5 && HotbarSequence.Evaluate(combined, 3, null, 0, bothThree).Tap?.Key == "Shift+1" &&
+            HotbarSequence.Evaluate(combined, 4, null, 0, files) is { Tap: null, PageConfirmed: true },
+            "The first read captures both bar origins before a shared key moves them. One return can satisfy both.");
+        var revisit = new[] { auto[0], auto[1], slots[2], auto[0] };
+        check(HotbarSequence.Evaluate(revisit, 0, null, 0, files).PreparedRoute is { Length: 5 } &&
+            HotbarSequence.Evaluate([.. auto, slots[2]], 0, null, 0, files).PreparedRoute is { } explicitReturn &&
+            HotbarSequence.Evaluate(explicitReturn, 3, null, 0, files) is { Tap: null, PageConfirmed: true },
+            "Revisiting a bar restores it once, and an explicit return to its starting page needs no duplicate key.");
         check(HotbarSequence.Evaluate(together, 1, null, 0, bothThree) is { Tap: null, PageConfirmed: true } &&
             HotbarSequence.Evaluate(together, 2, null, 0, bothThree).Tap?.Key == "Ctrl+Shift+T" &&
             HotbarSequence.Evaluate(together, 3, null, 0, bothThree).Tap?.Key == "Shift+1" &&

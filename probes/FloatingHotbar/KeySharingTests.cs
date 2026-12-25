@@ -5,6 +5,7 @@ internal static class KeySharingTests
     internal static void Run(Action<bool, string> check)
     {
         KeyboardShortcutListener.TestGestures(check);
+        KeyboardShortcutListener.TestIgnoredShortcuts(check);
         var sharing = new KeySharing();
         check(!sharing.Bindings().Any() && sharing.Keys.SequenceEqual("1 2 3 4 5 6 7 8 9 0 - =".Split(' ')),
             "Number row defaults are opt-in.");
@@ -76,6 +77,96 @@ internal static class KeySharingTests
 
 internal sealed partial class KeyboardShortcutListener
 {
+    internal static void TestIgnoredShortcuts(Action<bool, string> check)
+    {
+        var follow = new ShortcutBinding(GroupCommand.Follow.Trigger, "Shift+F");
+        var swap = new ShortcutBinding(KeyboardShortcuts.SwitchTo("Elm"), "Shift+Alt+1");
+        var forward = new ShortcutBinding(KeyboardShortcuts.Forward + "W", "W");
+        var sharing = new KeySharing();
+        var ready = true;
+        var focus = Task.FromResult(ShortcutFocus.Game);
+        List<(ShortcutBinding Binding, nint Window, ShortcutIgnoreReason Reason)> ignored = [];
+        List<string> fired = [];
+        using var listener = new KeyboardShortcutListener(System.Windows.Threading.Dispatcher.CurrentDispatcher,
+            (_, _) => ready, b => fired.Add(b.Action), (_, _) => focus, sharing.AllowsShortcut,
+            (_, _, _) => { }, () => { }, () => { }, _ => { })
+        {
+            bindings = Index([follow, swap, forward]),
+            Ignored = (binding, window, reason) => ignored.Add((binding, window, reason))
+        };
+        void Edge(bool up, int mods = 1, int window = 7, bool held = false) =>
+            listener.Observe(new KeyEvent { Scan = (uint)InputKeys.Scan("F"), VirtualKey = 'F', Flags = up ? 0x80u : 0u },
+                window, mods, vk => held && vk == 'F');
+        void Tap() { Edge(false); Edge(true); }
+        void Drop(ShortcutIgnoreReason reason, string label)
+        {
+            listener.DispatchReleased(7, 0);
+            check(ignored.Count == 1 && ignored[0] == (follow, (nint)7, reason) && fired.Count == 0, label);
+            ignored.Clear();
+        }
+        ready = false;
+        Edge(false, 3); Edge(true, 3);
+        listener.Observe(new KeyEvent { Scan = (uint)InputKeys.Scan("W") }, 7, 0, _ => false);
+        Tap();
+        Drop(ShortcutIgnoreReason.Ineligible, "Only the exact configured trigger is reported while disconnected, excluding ordinary keys and pass-through.");
+        ready = true;
+        Tap(); ready = false;
+        Drop(ShortcutIgnoreReason.Ineligible, "Losing eligibility after a shortcut release is reported without replay.");
+        ready = true;
+        listener.DispatchReleased(7, 0);
+        check(fired.Count == 0 && ignored.Count == 0, "Recovery cannot replay a shortcut or duplicate its diagnostic.");
+        Edge(false); Edge(true, window: 8);
+        Drop(ShortcutIgnoreReason.FocusChanged, "Releasing in another window reports the original shortcut source.");
+        foreach (var (result, reason) in new[] { (ShortcutFocus.Chat, ShortcutIgnoreReason.Chat),
+            (ShortcutFocus.Loading, ShortcutIgnoreReason.Loading), (ShortcutFocus.Blocked, ShortcutIgnoreReason.FocusUnavailable) })
+        {
+            focus = Task.FromResult(result);
+            Tap();
+            Drop(reason, "An ignored command identifies its initial focus state of " + result);
+        }
+        focus = Task.FromResult(ShortcutFocus.Game);
+        Tap(); focus = Task.FromResult(ShortcutFocus.Chat);
+        Drop(ShortcutIgnoreReason.Chat, "Opening chat before dispatch reports why Follow did not run.");
+        var delayed = new TaskCompletionSource<ShortcutFocus>();
+        focus = delayed.Task;
+        Tap();
+        listener.pendingKeys[0] = (listener.pendingKeys[0].Press, Environment.TickCount64);
+        Drop(ShortcutIgnoreReason.TimedOut, "A slow focus check expires without replaying the gesture.");
+        Tap();
+        listener.Observe(new KeyEvent { Scan = (uint)InputKeys.Scan("Escape") }, 7, 0, _ => false);
+        Drop(ShortcutIgnoreReason.Cancelled, "An intervening chat boundary cancels a pending shortcut even while focus is unresolved.");
+        delayed.SetResult(ShortcutFocus.Game);
+        Edge(false); Edge(false, held: true); Edge(false, 0); Edge(true, 0);
+        Drop(ShortcutIgnoreReason.MissingRelease, "A lost release cannot turn a later unmodified key into Follow. A held key is not a fresh shortcut.");
+        Tap(); listener.DispatchReleased(7, 0);
+        check(fired.SequenceEqual([follow.Action]) && ignored.Count == 0, "A fresh Follow after recovery executes once without an ignored event.");
+        fired.Clear();
+        Tap();
+        listener.Observe(new KeyEvent { Scan = (uint)InputKeys.Scan("1") }, 7, 5, _ => false);
+        listener.SenderClosed();
+        listener.Observe(new KeyEvent { Scan = (uint)InputKeys.Scan("1"), Flags = 0x80 }, 7, 5, _ => false);
+        listener.DispatchReleased(7, 0);
+        check(fired.SequenceEqual([swap.Action]) && ignored.Count == 1 &&
+            ignored[0] == (follow, (nint)7, ShortcutIgnoreReason.SenderUnavailable),
+            "Sender recovery discards a queued group key and still allows an independent character switch.");
+        fired.Clear(); ignored.Clear();
+        Tap();
+        listener.Observe(new KeyEvent { Scan = (uint)InputKeys.Scan("1") }, 7, 5, _ => false);
+        listener.Configure([]);
+        listener.DispatchReleased(7, 0);
+        check(ignored.Count == 2 && ignored.All(item => item.Reason == ShortcutIgnoreReason.Reconfigured) &&
+            ignored.Any(item => item.Binding == swap) && ignored.Any(item => item.Binding == follow) && fired.Count == 0,
+            "Reloading shortcuts explains both held and queued commands without executing them.");
+        ignored.Clear();
+        listener.bindings = Index(KeyboardShortcuts.Change([], "", new(GroupCommand.Follow.Trigger, "="), []));
+        listener.Observe(new KeyEvent { Scan = 13, VirtualKey = 0xbb }, 7, 0, _ => false);
+        listener.DispatchReleased(7, 0);
+        check(fired.Count == 0, "An equals Follow shortcut waits for the physical key release.");
+        listener.Observe(new KeyEvent { Scan = 13, VirtualKey = 0xbb, Flags = 0x80 }, 7, 0, _ => false);
+        listener.DispatchReleased(7, 0);
+        check(fired.SequenceEqual([follow.Action]) && ignored.Count == 0, "Equals can initiate Follow once on release.");
+    }
+
     internal static void TestGestures(Action<bool, string> check)
     {
         List<string> fired = [];

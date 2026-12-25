@@ -74,9 +74,10 @@ public partial class SpellOverlayManagerWindow
         Screens = anchor.Screens, Scale = anchor.Scale, Locked = anchor.Locked };
     private void OpenColumnSpellSettings(string id, int spellId, SpellTargetKind target)
     {
+        if (floating.TryGetValue(id, out var owner) && !FlushPencilEdits(owner)) return;
         ReopenSettings();
         if (!LeaveAttached()) return;
-        SelectPreviewColumn(id, settings: false);
+        SelectPreviewColumn(id, ColumnView.Actions);
         if (selected?.Id != id) return;
         int index = Array.FindIndex(selected.Spells, r => r.SpellId == spellId && r.Target == target);
         if (index >= 0) { SelectRule(index, target == SpellTargetKind.Player ? "Player" : "NPC"); ShowConfigure(); }

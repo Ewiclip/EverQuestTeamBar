@@ -201,6 +201,41 @@ internal sealed partial class SpellOverlayWindow
             check(FloatingPainter.ActionHint(FloatingPainter.Samples[0], repeating: true).Contains("Repeating · click to stop")
                 && !FloatingPainter.ActionHint(FloatingPainter.Samples[0]).Contains("Repeating"),
                 "Floating button tooltips describe the active toggle only when the host marks it repeating.");
+
+            // A settings-only change must refresh the existing hit targets, including child effects.
+            replyKey = null;
+            var single = definition with { Spells = definition.Spells.Select(s => s with { AllowRepeat = false }).ToArray() };
+            display.Render(single, SpellOverlayRules.Evaluate(single, capture, catalog: catalog));
+            display.SetClickConnection(true, false, BuildEdition.ReadyHint, Send);
+            display.UpdateLayout();
+            var once = display.clickRows.Last(r => r.Parent.SpellId == spellRow.Parent.SpellId);
+            var point = Point(once.Border);
+            display.RoutedSpellMouse(0x201, point); now += RepeatHoldMilliseconds;
+            display.StartHeldSpellRepeat(); await Settle();
+            check(requests.Count == 14 && display.repeatHoldTimer?.IsEnabled != true && !once.Parent.AllowRepeat,
+                "A hold with repeat disabled never starts the timer or sends an early gesture.");
+            display.RoutedSpellMouse(0x202, point); await Settle();
+            check(requests.Count == 15 && requests[^1] is { Kind: "tap", Repeat: false } &&
+                requests[^1].SpellId == spellRow.Parent.SpellId,
+                "Releasing a held single-click spell sends exactly one tap for the parent spell.");
+
+            display.SetDockButtons(display.dockButtons.Select(b => b with { Value = b.Value with { AllowRepeat = false } }).ToArray(),
+                SpellDockTests.Clients());
+            display.Render(single, SpellOverlayRules.Evaluate(single, capture, catalog: catalog));
+            display.UpdateLayout();
+            foreach (var id in new[] { "invis", "assist" })
+            {
+                var button = display.dockRows.Single(r => r.Button.Id == id);
+                int before = requests.Count;
+                point = Point(button.Border);
+                display.RoutedSpellMouse(0x201, point); now += RepeatHoldMilliseconds;
+                display.StartHeldSpellRepeat(); await Settle();
+                check(button.Button.SingleClick && requests.Count == before && display.repeatHoldTimer?.IsEnabled != true,
+                    $"A disabled long press on {id} cannot start a repeat before release.");
+                display.RoutedSpellMouse(0x202, point); await Settle();
+                check(requests.Count == before + 1 && requests[^1] is { Kind: "dock-tap", Repeat: false } && requests[^1].ButtonId == id,
+                    $"Holding {id} with long-press repeat disabled sends one action on release.");
+            }
         }
         finally { display.Close(); }
     }

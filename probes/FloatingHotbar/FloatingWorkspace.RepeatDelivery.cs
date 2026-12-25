@@ -2,6 +2,14 @@ using System.Text.Json;
 
 internal sealed partial class FloatingWorkspace
 {
+    private void CheckUndeliveredReturn()
+    {
+        tapInFlight = false;
+        nextSequenceCheck = 0;
+        status = "Checking original hotbar page…";
+        Write("hotbar_restore_delivery_unconfirmed", new { id = sequence });
+    }
+
     private bool TryHandleUndelivered(JsonElement data)
     {
         if (cancelInFlight || userCancelledTap == sequence
@@ -13,7 +21,13 @@ internal sealed partial class FloatingWorkspace
                 || !target.TryGetProperty("result", out var result) || !result.TryGetInt32(out int code)
                 || !results.TryAdd(processId, code)) return false;
         bool repeating = activeRun == repeatRun && repeatingActionKey != null;
+        bool returning = remainingTaps.OnlyReturnsUndelivered(results);
         if (!remainingTaps.DeferUndelivered(TapClock(), results, finishManual: !repeating)) return false;
+        if (returning)
+        {
+            CheckUndeliveredReturn();
+            return true;
+        }
         tapInFlight = false;
         if (!repeating)
         {

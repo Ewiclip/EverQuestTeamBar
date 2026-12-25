@@ -42,13 +42,53 @@ internal static class HotbarSequence
 {
     internal sealed record PageAttempt(int FromPage, string Key, bool Retry, long Deadline = 0);
     internal sealed record Decision(RoutedTap? Tap = null, bool? PageConfirmed = null, string? Problem = null,
-        PageAttempt? Attempt = null);
+        PageAttempt? Attempt = null, RoutedTap[]? PreparedRoute = null, string? RestoreWait = null);
+
+    // Capture once per recipient and cycle, before the first key. A shared shortcut
+    // may move several bars, so waiting until each switch would lose their origins.
+    private static RoutedTap[]? AddReturns(RoutedTap[] steps, HotbarPages pages, (string Name, int Code)[] keys,
+        out string? problem)
+    {
+        problem = null;
+        var returns = new List<RoutedTap>();
+        foreach (var bar in steps.Where(t => t.PageStep != null).GroupBy(t => t.PageStep!.Bar).Reverse())
+        {
+            if (pages.Selected(bar.Key) is not int original)
+            {
+                problem = $"Cannot verify hotbar {bar.Key}.";
+                return null;
+            }
+            if (bar.All(t => t.PageStep!.Page == original)) continue;
+            string? key = GroupHotbutton.DirectPageKey(keys, bar.Key, original);
+            if (key == null)
+            {
+                problem = GroupHotbutton.MissingPageKey(bar.Key, original);
+                return null;
+            }
+            var page = new HotbarPageStep(bar.Key, original);
+            var owner = steps[0];
+            returns.Add(new(owner.ProcessId, owner.PersonaId, owner.Label, page.Key, 0)
+                { PageStep = page, ReturnPageKey = key });
+        }
+        return returns.Count == 0 ? null : [.. steps, .. returns];
+    }
+
     internal static Decision Evaluate(RoutedTap[] steps, int index, PageAttempt? sent, long now,
         GroupHotbutton.SavedBindings files)
     {
         var action = steps[index];
+        if (action.ReturnPageKey != null && (files.Problem != null || files.Pages?.Selected(action.PageStep!.Bar) == null))
+            return new(RestoreWait: "page reading unavailable");
         if (files.Problem is { } problem) return new(Problem: problem);
         if (files.Pages is not { } pages) return new(Problem: "Cannot verify EQ hotbar pages. Check Spell Bar Data and your Live build.");
+        (string Name, int Code)[]? keys = null;
+        RoutedTap[]? prepared = null;
+        if (index == 0 && sent == null && action.RestoreHotbarPages && steps[^1].ReturnPageKey == null)
+        {
+            prepared = AddReturns(steps, pages, keys = files.Keys, out var error);
+            if (error != null) return new(Problem: error);
+            steps = prepared ?? steps;
+        }
         if (sent != null && action.PageStep is { } pending)
         {
             int? current = pages.Selected(pending.Bar);
@@ -83,7 +123,6 @@ internal static class HotbarSequence
         // Check the rest of this route up front, including a requested return.
         // Missing page keys do not matter when no change would be needed.
         // Parse this snapshot at most once, even for long sequences.
-        (string Name, int Code)[]? keys = null;
         string? chord = null;
         PageAttempt? attempt = null;
         for (int i = index; i < steps.Length; i++)
@@ -95,6 +134,8 @@ internal static class HotbarSequence
                 if (from == move.Page) continue;
                 var key = GroupHotbutton.DirectPageKey(keys ??= files.Keys, move.Bar, move.Page);
                 if (key == null) return new(Problem: GroupHotbutton.MissingPageKey(move.Bar, move.Page));
+                if (steps[i].ReturnPageKey is { } captured && key != captured)
+                    return new(Problem: $"The EQ shortcut for {move.Key} changed. Automatic return skipped.");
                 expected[move.Bar] = move.Page;
                 if (i == index)
                 {
@@ -112,9 +153,9 @@ internal static class HotbarSequence
                 if (i == index) chord = key;
             }
         }
-        if (chord == null) return new(PageConfirmed: action.PageStep == null ? null : true);
+        if (chord == null) return new(PageConfirmed: action.PageStep == null ? null : true, PreparedRoute: prepared);
         var parsed = SpellOverlayKey.Parse(chord);
         return new(action with { Key = chord, Scan = parsed.Scan, Modifiers = parsed.Modifiers, PageStep = null, ButtonStep = null },
-            Attempt: attempt);
+            Attempt: attempt, PreparedRoute: prepared);
     }
 }

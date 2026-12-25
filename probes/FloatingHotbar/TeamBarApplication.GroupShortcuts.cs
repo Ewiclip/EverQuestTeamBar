@@ -30,34 +30,38 @@ internal sealed partial class TeamBarApplication
     internal (Task? Work, string Message) GroupShortcut(GroupCommand command, nint leaderWindow, Func<bool>? buttonValid = null,
         StandaloneButton? repeatedAssist = null)
     {
-        (Task?, string) Reject(string reason)
+        (Task?, string) Reject(string reason, ShortcutIgnoreReason problem)
         {
-            if (buttonValid == null) ReportGroup(command, reason);
+            if (buttonValid == null)
+            {
+                RecordIgnoredShortcut(command.Trigger, problem);
+                ReportGroup(command, reason);
+            }
             return (null, reason);
         }
 
         var prior = groupTask is { IsCompleted: false } ? groupTask : null;
         if (prior != null && repeatedAssist != null) return (null, "Group action in progress.");
         var session = AppInputSession.Current;
-        if (session is not { Ready: true }) return Reject("Wait for Action Buttons to reconnect.");
+        if (session is not { Ready: true }) return Reject("Wait for Action Buttons to reconnect.", ShortcutIgnoreReason.SenderUnavailable);
         if (!GameDataAccess.IsEnabled(MemoryFeature.SpellBarData))
-            return Reject("Enable Spell Bar Data in Settings → Memory Reading to verify group members and targets.");
+            return Reject("Enable Spell Bar Data in Settings → Memory Reading to verify group members and targets.", ShortcutIgnoreReason.NeedsSpellData);
         var roster = session.ShortcutClients;
         if (leaderWindow == 0 || roster.Where(c => c.Window == leaderWindow.ToInt64()).ToArray() is not [var origin] ||
             origin.UserAssigned || origin.ClientChannel != "Live")
-            return Reject("Select a verified Live character to lead.");
+            return Reject("Select a verified Live character to lead.", ShortcutIgnoreReason.NeedsGame);
 
         // Check focus against the initiating window, even when the last
         // character played is different. An automatic cycle is already pinned.
         var sender = command == GroupCommand.Assist && repeatedAssist == null ? session.AssistSelection(origin) : origin;
-        if (sender == null) return Reject(FloatingWorkspace.MissingAssistSelection);
+        if (sender == null) return Reject(FloatingWorkspace.MissingAssistSelection, ShortcutIgnoreReason.SenderUnavailable);
         var request = new GroupRequest(command, origin, sender, repeatedAssist != null);
         if (prior != null && runningGroup is { Automatic: false } current)
         {
             // A second click during the same selection, page restore or target
             // confirmation belongs to that Assist. Never replay the social.
             if (current.SameManualAssist(request)) return (prior, $"Already assisting {sender.Character.Name}.");
-            return Reject($"Wait for {current.Command.Name} to finish.");
+            return Reject($"Wait for {current.Command.Name} to finish.", ShortcutIgnoreReason.ActionBusy);
         }
         if (repeatedAssist != null) roster = AssistRecipients(roster, sender, repeatedAssist);
         runningGroup = request;
@@ -109,22 +113,43 @@ internal sealed partial class TeamBarApplication
             // Never spend the observation freshness budget waiting for a held
             // key or a background read that started before the shortcut.
             while (priority.Draining && Active()) await Task.Delay(12, token);
-            if (!Active()) return;
+            if (!Active())
+            {
+                if (buttonValid == null)
+                {
+                    var reason = !SessionValid() ? ShortcutIgnoreReason.GroupChanged : ShortcutIgnoreReason.FocusChanged;
+                    RecordIgnoredShortcut(command.Trigger, reason, updateGroup: true);
+                }
+                return;
+            }
+            bool anySent = false;
             var result = await GroupCommandRunner.Run(command, sender, roster, keys, GroupTargetReader.Capture,
                 GroupTargetReader.PartyKey, Send, Active, token, restore ? c => GroupHotbutton.Read(c).LastTargetKey() : null,
                 repeatAssist: repeatedAssist != null, waitForAssist: priority.RepeatsFor,
                 pageRestoreActive: PageRestoreActive, sendPageRestore: SendPageRestore, pageInputReady: PageInputReady,
                 inputBlock: InputBlock, pageInputBlock: ReturnBlock, pageLog: priority.RecordPageRestore,
-                confirmedAssist: repeatedAssist != null ? priority.ObserveAssist(sender) : null);
+                confirmedAssist: repeatedAssist != null ? priority.ObserveAssist(sender) : null,
+                lookupLog: priority.RecordLookup, deliverySummary: count => anySent = count > 0,
+                chatGuard: static (client, text) => new AbilityCommandGuard(client, text).Check);
+            if (buttonValid == null && !anySent)
+                RecordIgnoredShortcut(command.Trigger, roster.Length < 2 ? ShortcutIgnoreReason.NoReceiver : ShortcutIgnoreReason.GroupUnavailable);
             if (repeatedAssist == null || GroupStatus(command) != result) ReportGroup(command, result);
         }
-        catch (OperationCanceledException) { ReportGroup(command, $"{command.Name} stopped. Check the connected characters."); }
-        catch (Exception error) when (GroupCommandRunner.ReadFailure(error)) { ReportGroup(command, $"{command.Name} stopped · " + error.Message); }
+        catch (OperationCanceledException)
+        {
+            if (buttonValid == null) RecordIgnoredShortcut(command.Trigger, ShortcutIgnoreReason.GroupChanged);
+            ReportGroup(command, $"{command.Name} stopped. Check the connected characters.");
+        }
+        catch (Exception error) when (GroupCommandRunner.ReadFailure(error))
+        {
+            if (buttonValid == null) RecordIgnoredShortcut(command.Trigger, ShortcutIgnoreReason.ActionFailed);
+            ReportGroup(command, $"{command.Name} stopped · " + error.Message);
+        }
         finally { if (groupCancellation == cancellation) groupCancellation = null; }
     }
 
     // Called on the reader thread. Inspect focus only, never the chat draft.
-    private static bool PageInputReady(DetectedClient client)
+    internal static bool PageInputReady(DetectedClient client)
     {
         if (!GameDataAccess.IsEnabled(MemoryFeature.ScreenDetection))
             return GameViewWindows.InputRoot(Native.GetForegroundWindow().ToInt64()) != client.Window;

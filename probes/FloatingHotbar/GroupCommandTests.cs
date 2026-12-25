@@ -152,6 +152,7 @@ internal static class GroupCommandTests
             fixedAssist with { RepeatAssistCharacters = [leader.Character.Name] }).SequenceEqual([leader, first]),
             "A fixed leader is observed even outside the recipient list, and the initiating character can receive Assist.");
         await TestPageRouting(check, members, source, left, right, target);
+        await GroupTypingTests.Run(check, members, source, left, right, target, prior);
         check(TeamBarApplication.AssistRecipients(members, leader, auto).SequenceEqual(members) &&
             TeamBarApplication.AssistRecipients(members, leader, auto with { RepeatAssistCharacters = [first.Character.Name.ToUpperInvariant()] }).SequenceEqual([leader, first]) &&
             TeamBarApplication.AssistRecipients(members, leader, auto with { RepeatAssistCharacters = [] }).SequenceEqual([leader]),
@@ -228,6 +229,16 @@ internal static class GroupCommandTests
         byte[] selectedPages = new byte[11];
         selectedPages[5] = 2;
         var initial = HotbarPages.FromReadings(selectedPages, selectedPages);
+        var equalsBinding = new GroupHotbutton.SavedBindings(social, ["[KeyMaps]", "KEYMAPPING_HOT4_1_1=13"])
+            { Pages = initial };
+        var equalsTaps = new List<RoutedTap>();
+        await GroupCommandRunner.Run(GroupCommand.Follow, leader, [leader, first], [],
+            c => c == leader ? source : left with { Target = target }, SlotKey,
+            (taps, _) => { equalsTaps.AddRange(taps); return Task.FromResult(true); },
+            () => true, default, readButtons: _ => equalsBinding);
+        check(equalsTaps is [{ Key: "=", Scan: 13, Modifiers: 0, ProcessId: 2 }] &&
+            GroupHotbutton.Resolve(GroupCommand.Follow, social, [.. equalsBinding.Settings, "KEYMAPPING_HOT7_4_1=13"]).Key == null,
+            "The equals key activates one matched Follow social and is rejected if another hotbutton uses the same binding.");
         var nextPages = (byte[])selectedPages.Clone();
         nextPages[3] = 1;
         var pageTwo = HotbarPages.FromReadings(nextPages, nextPages);
@@ -421,12 +432,24 @@ internal static class GroupCommandTests
             File.WriteAllLines(ini, unbound);
             await GroupCommandRunner.Run(GroupCommand.Follow, leader, [leader, client], [], c => c == leader ? source : left,
                 GroupTargetReader.PartyKey, Send, () => true, default);
-            check(sent.Count == 0, "An initially unbound persona receives no target or Follow key.");
+            check(sent.Count == 0, "Without a chat guard, an unbound persona receives no target or Follow key.");
             File.WriteAllLines(characterPath, personal);
             await GroupCommandRunner.Run(GroupCommand.Follow, leader, [leader, client], [], c => c == leader ? source :
                 sent.Count == 0 ? left : left with { Target = target }, GroupTargetReader.PartyKey, Send, () => true, default);
             check(sent.Count == 2 && sent[0][0].Key == "F3" && sent[1][0].Key == "Ctrl+Shift+T",
                 "The next request discovers a new persona binding without reloading settings or restarting.");
+            sent.Clear();
+            var lookups = new List<GroupCommandRunner.LookupLog>();
+            var savedAt = File.GetLastWriteTimeUtc(characterPath);
+            Task<string> AttemptFollow() => GroupCommandRunner.Run(GroupCommand.Follow, leader, [leader, client], [],
+                c => c == leader ? source : left with { Target = target }, SlotKey, Send, () => true, default, lookupLog: lookups.Add);
+            using (File.Open(characterPath, FileMode.Open, FileAccess.Read, FileShare.None))
+                await AttemptFollow();
+            check(sent.Count == 0 && lookups is [{ Problem: not null }], "A locked persona INI cannot authorize a stale key.");
+            await AttemptFollow();
+            check(sent.Count == 1 && sent[0][0].Key == "Ctrl+Shift+T" && File.GetLastWriteTimeUtc(characterPath) == savedAt &&
+                lookups[^1] is { Bar: 4, SavedPage: 1, Button: 1, Problem: null },
+                "A new Follow request re-reads the same INI after a failed lookup without rewriting or moving a button.");
             sent.Clear();
             File.WriteAllLines(characterPath, [.. personal, "KEYMAPPING_PARTY2_1=0"]);
             await GroupCommandRunner.Run(GroupCommand.Follow, leader, [leader, client], [], c => c == leader ? source : left,
@@ -456,7 +479,7 @@ internal static class GroupCommandTests
             sent.Clear();
             await GroupCommandRunner.Run(assist, leader, [leader, client], keys, c => c == leader ? source : left,
                 SlotKey, Send, () => true, default);
-            check(sent.Count == 0, "Without an Assist binding, neither a Follow override nor a target key is sent.");
+            check(sent.Count == 0, "Without an Assist binding or chat guard, neither a Follow override nor a target key is sent.");
             using (File.Open(ini, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
                 check(true, "An absent Assist social leaves EQ's key file available for edits.");
             File.WriteAllLines(ini, assistMap);
@@ -615,7 +638,8 @@ internal static class GroupCommandTests
         GroupHotbutton.SavedBindings ReadRunning(DetectedClient c)
         {
             int returns = sent.Count(t => t.ProcessId == c.ProcessId && t.Key == "Shift+2");
-            return Buttons(follow, Sent("Shift+1") && returns < (c == first ? 2 : 1) ? 1 : 2);
+            bool selected = sent.Any(t => t.ProcessId == c.ProcessId && t.Key == "Shift+1");
+            return Buttons(follow, selected && returns < (c == first ? 2 : 1) ? 1 : 2);
         }
         result = await GroupCommandRunner.Run(follow, leader, members, [],
             c => c == leader ? source : (c == first ? left : right) with { Target = leaderTarget },
@@ -633,6 +657,52 @@ internal static class GroupCommandTests
             { ProcessId: 2, Bar: 2, FromPage: 1, ToPage: 2, Attempts: 2, Outcome: "confirmed", LastWait: "input or session changed before dispatch" }]
             && preflight == 3,
             "A late input conflict does not use up a page attempt. Diagnostics count only the two dispatches.");
+
+        sent.Clear();
+        bool rejected = false;
+        result = await GroupCommandRunner.Run(follow, leader, members, [],
+            c => c == leader ? source : (c == first ? left : right) with { Target = leaderTarget },
+            PartyKey, (taps, time) =>
+            {
+                if (taps.Any(t => t.ProcessId == second.ProcessId))
+                {
+                    rejected = true;
+                    return Task.FromResult(false);
+                }
+                return Send(taps, time);
+            }, () => true, default, readButtons: c => Buttons(follow,
+                c == first ? Sent("Shift+1") && !Sent("Shift+2") ? 1 : 2 : rejected ? 1 : 2));
+        check(rejected && result.Contains("selection unconfirmed") &&
+            sent is [{ ProcessId: 2, Key: "Shift+1" }, { ProcessId: 2, Key: "Shift+2" }],
+            "When a peer rejects its page selection, return only the acknowledged receiver. Never undo a manual page on the rejected peer.");
+
+        foreach (string mode in new[] { "recovered", "zoned", "manual page", "cancelled" })
+        {
+            sent.Clear();
+            using var cancel = new CancellationTokenSource();
+            bool failed = false;
+            GroupSnapshot ReadInterruptedLeader(DetectedClient c)
+            {
+                if (c != leader) return left with { Target = leaderTarget };
+                if (!Sent("Shift+1")) return source;
+                if (failed) return mode == "zoned" ? source with { Zone = source.Zone with { Id = 17 } } : source;
+                failed = true;
+                if (mode == "cancelled") cancel.Cancel();
+                throw new InvalidDataException("Temporary leader read failure.");
+            }
+            try
+            {
+                result = await GroupCommandRunner.Run(follow, leader, [leader, first], [],
+                    ReadInterruptedLeader, PartyKey, Send, () => true, cancel.Token, readButtons: _ =>
+                        Buttons(follow, !Sent("Shift+1") || Sent("Shift+2") ? 2 : mode == "manual page" ? 3 : 1));
+                check(mode != "cancelled" && result.Contains("Leader reading unavailable"),
+                    "Late leader read failure stops new actions · " + mode);
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+            string[] wanted = mode == "recovered" ? ["Shift+1", "Shift+2"] : ["Shift+1"];
+            check(failed && sent.Select(t => t.Key).SequenceEqual(wanted),
+                "After losing the leader reading, restore only a verified unchanged page and never replay Follow · " + mode);
+        }
 
         sent.Clear();
         GroupHotbutton.SavedBindings ReadMixed(DetectedClient c)

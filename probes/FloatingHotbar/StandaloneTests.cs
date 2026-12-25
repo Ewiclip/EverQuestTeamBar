@@ -78,7 +78,8 @@ internal static class StandaloneTests
     {
         var assist = button with { GroupAction = TeamBar.GroupCommand.Assist.Trigger, Rules = [] };
         var follow = assist with { GroupAction = TeamBar.GroupCommand.Follow.Trigger };
-        Check(assist.RepeatAssistLeader == null && assist.ReceivesRepeatedAssist("NewCharacter") && !follow.CanRepeat && assist.CanRepeat &&
+        Check(assist.RepeatAssistLeader == null && assist.ReceivesRepeatedAssist("NewCharacter") && !follow.CanRepeatOnHold && assist.CanRepeatOnHold &&
+            !follow.CanRepeat && assist.CanRepeat &&
             !StandaloneButtons.Display(assist, clients).SingleClick && StandaloneButtons.Display(follow, clients).SingleClick,
             "Legacy Assist includes future members and Follow remains single-use.");
         var chosen = assist with { RepeatAssistLeader = "Runa", RepeatAssistCharacters = ["Fellwort"], RepeatInterval = new(1500,3500) };
@@ -90,6 +91,9 @@ internal static class StandaloneTests
         Check(loaded.RepeatAssistLeader == "Runa" && StandaloneButtons.Display(loaded, clients).Targets is
             [{ Character: "Click", Key: "Assist the character you’re playing" }, { Character: "Hold", Key: "Assist Runa" }],
             "The saved repeat leader is distinct from the active character used for manual Assist.");
+        var singleClick = StandaloneButtons.Display(loaded with { AllowRepeat = false }, clients);
+        Check(singleClick.SingleClick && singleClick.Targets.All(t => t.Character != "Hold"),
+            "When long press is disabled, Assist omits the fixed leader hint for the hold gesture.");
         Check(loaded.ReceivesRepeatedAssist("fELLWORT") && !loaded.ReceivesRepeatedAssist("Runa") &&
             !loaded.ReceivesRepeatedAssist("NewCharacter") && roster.Length == clients.Length &&
             roster.All(t => t.RepeatInterval == chosen.RepeatInterval && t.GroupAction == chosen.GroupAction),
