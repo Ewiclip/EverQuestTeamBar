@@ -6,7 +6,7 @@ Team Bar has one Windows x64 package. It includes the desktop app, the .NET 10 r
 
 ### Development release numbering
 
-The next unpublished release is **0.1.0-beta.45**. Keep that version and file version **0.1.0.45** for every local test installer until the user explicitly asks to publish release 45. Revise the same release-history entry as the implementation changes, following the review below. Give each candidate its own output folder and fresh verification receipts. Keep the last verified candidate intact until its replacement passes verification, then follow [post-build cleanup](#post-build-cleanup).
+The next unpublished release is **0.1.0-beta.46**. Keep that version and file version **0.1.0.46** for every local test installer until the user explicitly asks to publish release 46. Revise the same release-history entry as the implementation changes, following the review below. Give each candidate its own output folder and fresh verification receipts. Keep the last verified candidate intact until its replacement passes verification, then follow [post-build cleanup](#post-build-cleanup).
 
 Advance the release number only after publication. Do not create public tags or GitHub releases for intermediate test builds, and do not replace an already published release. When publishing, use the exact source and installer from the approved candidate, then update this paragraph to the next unpublished number.
 
