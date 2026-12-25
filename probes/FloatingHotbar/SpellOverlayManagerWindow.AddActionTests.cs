@@ -267,13 +267,20 @@ public partial class SpellOverlayManagerWindow
             Capture("passive-inspector");
             PressMode(m.AbilityPanel.SendSpellKey);
             check(!m.AbilityPanel.ActiveOnly.IsVisible && m.selectedRule!.Rule.ShowWhenMissing, "Mapped spells remain available to cast when absent.");
+            // At narrow widths the three columns scale down enough to fit all 24
+            // rows. Give this scroll test a short viewport on every display.
+            m.Width = m.MinWidth;
             m.Height = m.MinHeight;
+            m.ActionScroll.MaxHeight = 200;
             var tall = Enumerable.Range(1, 24).Select(i => new SpellWatch(9000 + i, $"Spell {i}")).ToArray();
             m.Replace(m.selected with { Spells = tall, ActionOrder = null });
             m.RefreshRules(0);
             m.UpdateLayout();
             m.ActionScroll.ScrollToTop();
             m.UpdateLayout();
+            check(m.ActionScroll.VerticalOffset == 0 && m.ActionScroll.ScrollableHeight > 0 &&
+                m.previewTiles[^1].TranslatePoint(new W.Point(), m.ActionScroll).Y >= m.ActionScroll.ViewportHeight,
+                "The last spell starts below the visible part of the dock.");
             m.SelectRule(tall.Length - 1);
             m.Dispatcher.Invoke(W.Threading.DispatcherPriority.ContextIdle, new Action(() => { }));
             m.UpdateLayout();
@@ -281,7 +288,7 @@ public partial class SpellOverlayManagerWindow
                 m.DockLink.ActionTarget?.Tag is DockAction { Ability.SpellId: 9024 },
                 "Fit to width scrolls down to reveal a selected action and its connector in a tall dock.");
 
-            m.Width = m.MinWidth;
+            m.ActionScroll.ClearValue(W.FrameworkElement.MaxHeightProperty);
             m.ToggleZoom_Click(m.PreviewZoom, new());
             foreach (var theme in new[] { AppearanceTheme.Dark, AppearanceTheme.Light })
             {
