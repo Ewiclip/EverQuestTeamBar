@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
 
-internal sealed record GameViewLaunchPosition(int X, int ParkedY, int Width, int Height, int SafeY);
+// Existing journals describe captions displaced vertically. Only the scaled
+// renderer parked against a display corner needs a horizontal correction too.
+internal sealed record GameViewLaunchPosition(int X, int ParkedY, int Width, int Height, int SafeY, int? SafeX = null);
 
 internal static class EqLaunchPosition
 {
@@ -10,6 +12,15 @@ internal static class EqLaunchPosition
         "Defaults.WindowedModeXOffset", "Defaults.WindowedModeYOffset", "Defaults.Maximized",
         "VideoMode.WindowedWidth", "VideoMode.WindowedHeight", "VideoMode.Fullscreen"
     };
+
+    internal static bool TryResolve(IEnumerable<GameViewLaunchPosition> signatures, Point position, Size client, out Point safe)
+    {
+        var matches = signatures.Where(p => p.X == position.X && p.ParkedY == position.Y &&
+            p.Width == client.Width && p.Height == client.Height)
+            .Select(p => new Point(p.SafeX ?? p.X, p.SafeY)).Distinct().Take(2).ToArray();
+        safe = matches.Length == 1 ? matches[0] : position;
+        return safe.Y > position.Y && safe.X >= position.X;
+    }
 
     internal static bool Repair(string iniPath, IReadOnlyList<GameViewLaunchPosition> signatures)
     {
@@ -93,22 +104,26 @@ internal static class EqLaunchPosition
         }
         if (values.Count != Settings.Count || values["Defaults.Maximized"].Number != 0 || values["VideoMode.Fullscreen"].Number != 0)
             return false;
+        var x = values["Defaults.WindowedModeXOffset"];
         var y = values["Defaults.WindowedModeYOffset"];
-        var safeValues = signatures.Where(p => p.X == values["Defaults.WindowedModeXOffset"].Number && p.ParkedY == y.Number &&
-            p.Width == values["VideoMode.WindowedWidth"].Number && p.Height == values["VideoMode.WindowedHeight"].Number)
-            .Select(p => p.SafeY).Distinct().Take(2).ToArray();
-        if (safeValues.Length != 1 || safeValues[0] <= y.Number) return false;
+        var size = new Size(values["VideoMode.WindowedWidth"].Number, values["VideoMode.WindowedHeight"].Number);
+        if (!TryResolve(signatures, new Point(x.Number, y.Number), size, out var safe)) return false;
 
-        // The matched value consists exclusively of ASCII signs and digits. In
-        // UTF-16 files each code unit before it occupies exactly two bytes.
+        // Preserve every unrelated byte, including BOM, whitespace and an
+        // unchanged X token. The offsets can occur in either order.
         int unit = encoding.IsSingleByte ? 1 : 2;
-        int offset = bom + y.Start * unit;
-        int end = offset + y.Length * unit;
-        var replacement = encoding.GetBytes(safeValues[0].ToString(CultureInfo.InvariantCulture));
-        repaired = new byte[bytes.Length + replacement.Length - (end - offset)];
-        bytes.AsSpan(0, offset).CopyTo(repaired);
-        replacement.CopyTo(repaired, offset);
-        bytes.AsSpan(end).CopyTo(repaired.AsSpan(offset + replacement.Length));
+        int cursor = 0;
+        using var result = new MemoryStream(bytes.Length);
+        foreach (var (token, replacement) in new[] { (x, safe.X), (y, safe.Y) }.OrderBy(pair => pair.Item1.Start))
+        {
+            if (token.Number == replacement) continue;
+            int offset = bom + token.Start * unit;
+            result.Write(bytes.AsSpan(cursor, offset - cursor));
+            result.Write(encoding.GetBytes(replacement.ToString(CultureInfo.InvariantCulture)));
+            cursor = offset + token.Length * unit;
+        }
+        result.Write(bytes.AsSpan(cursor));
+        repaired = result.ToArray();
         return true;
     }
 }

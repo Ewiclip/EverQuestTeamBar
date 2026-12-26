@@ -10,7 +10,9 @@ Left/right clicks and held drags in the active included EQ window are mirrored t
 
 Use the Mouse Sharing switch or your configured shortcut to turn sharing off. Close the isolated mouse tester before using this feature.
 
-Positions scale proportionally between the actual game client areas. Arrange equivalent UI positions yourself. Relative camera movement follows mouse-device movement; different in-game sensitivities can produce different results. Mouse wheel and middle/side buttons are not shared. Scaled screen-preview thumbnails are not mouse-sharing sources; use an actual EQ window.
+With **Screens → Scale master** on, use the visible scaled game just like an ordinary EQ window. With Quick Swap on, clicking another preview selects the new master. With Quick Swap off, each interactive view can be a source. A click or drag that activates a view stays with that character. Start the next click or drag inside the game picture to share it.
+
+Positions scale proportionally between game client areas. Arrange equivalent UI positions yourself. The margins around a scaled picture do not send clicks. Relative camera movement follows mouse-device movement, so different in-game sensitivities can produce different results. Mouse wheel and middle or side buttons are not shared.
 
 Changing focus, moving/resizing/minimizing a game window, or losing its sender connection ends the current gesture. Release held buttons before starting again. Team Bar resumes when the saved included characters reconnect. A missing release, stale queue or expired input heartbeat cancels delivery instead of replaying old presses later.
 

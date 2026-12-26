@@ -61,7 +61,8 @@ internal sealed partial class GameViewSession
         if (trace is null) return;
         trace.Event("layout-change", $"{layout.Name}; hideTitleBars={layout.HideTitleBars}; " +
             $"matchMasterResolution={layout.MatchMasterResolution}; swapOnClick={layout.SwapOnClick}; " +
-            $"avoidTaskbar={layout.AvoidTaskbar}; master={layout.MasterIndex}; order={string.Join(',', order)}");
+            $"avoidTaskbar={layout.AvoidTaskbar}; master={layout.MasterIndex}; order={string.Join(',', order)}; " +
+            $"preserveCurrentUi={layout.PreserveCurrentUi} maintainAspectRatio={layout.MaintainAspectRatio}");
         for (int i = 0; i < slots.Length; i++)
             trace.Event("layout-slot", $"Slot {i + 1}; destination {slots[i]}; occupant home {order[i] + 1}.", clients[order[i]]?.Handle ?? 0);
     }

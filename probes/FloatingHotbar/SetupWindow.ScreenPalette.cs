@@ -28,7 +28,7 @@ public partial class SetupWindow
         InlineCharacterName.Clear();
     }
 
-    private void RefreshInlineRoster(GameSession[] windows)
+    private void RefreshInlineRoster(GameSession[] windows, bool redraw = true)
     {
         // WPF pumps timers during a drag. Keep the source and its target alive
         // until the pointer is released; the next roster tick can refresh them.
@@ -41,7 +41,7 @@ public partial class SetupWindow
         bool labelsChanged = inlineDraft is { } draft && draft.Screens.Any(screen =>
             screen.Windows.Where((w, i) => w is not null && screen.Characters[i].Length == 0)
                 .OfType<GameViewWindow>().Any(w => oldKeys.Contains(w) != keys.Contains(w)));
-        if (labelsChanged) DrawInlineEditor();
+        if (labelsChanged && redraw) DrawInlineEditor();
         else UpdateInlinePalette();
     }
 
@@ -80,8 +80,8 @@ public partial class SetupWindow
         inlineNames.UnionWith(names.Where(n => !string.IsNullOrWhiteSpace(n)));
         var entries = new List<InlineChip>
         {
-            new(GameViewMapToken.Star, "Swap destination", draft.TotalSlots >= 2
-                ? "Place the star on the master slot for swaps and resolution matching." : "Configure at least two slots to place the swap star.", draft.TotalSlots >= 2)
+            new(GameViewMapToken.Star, "Master slot", draft.TotalSlots >= 2
+                ? "Place the star on the master slot for scaling, swaps and resolution matching." : "With one slot, the master is automatic.", draft.TotalSlots >= 2)
         };
         entries.AddRange(inlineNames.Order(StringComparer.OrdinalIgnoreCase).Select(n => new InlineChip(new(n), n, $"Assign {n} to a slot.")));
         foreach (var session in inlineWindows)
@@ -94,6 +94,7 @@ public partial class SetupWindow
         InlineIdentifyWindows.IsEnabled = inlineWindows.Length > 0;
         if (entries.SequenceEqual(inlineChips)) return;
         inlineChips = entries.ToArray();
+        if (!loadingInline) UpdateSlotEditor();
         InlinePalette.Children.Clear();
         foreach (var entry in entries) InlinePalette.Children.Add(MakeInlineChip(entry));
         SelectInlineToken(entries.Any(e => e.Enabled && e.Token == inlineToken) ? inlineToken : null);

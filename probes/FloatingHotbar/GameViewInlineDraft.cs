@@ -51,13 +51,17 @@ internal sealed class GameViewInlineDraft
     private int chosenSeat;
     private bool swapping;
     private bool addSwapButton;
-    private bool UsesSwapTarget => swapping || addSwapButton;
+    private bool UsesMaster => swapping || addSwapButton || PreserveCurrentUi || ScaledMaster is not null;
+    internal bool ShowMaster => UsesMaster || MatchMasterResolution;
     internal GameViewSwapButtonStyle SwapButtonStyle { get; set; }
     internal string? SwapButtonText { get; set; }
     internal int TotalSlots => screens.Sum(s => s.Count);
     internal bool AvoidTaskbar { get; set; }
     internal bool AlwaysOnTop { get; set; }
     internal bool MatchMasterResolution { get; set; }
+    internal bool PreserveCurrentUi { get; set; }
+    internal bool MaintainAspectRatio { get; set; }
+    internal GameViewResolution? ScaledMaster { get; set; }
     internal bool HideTitleBars { get; set; }
     internal EqUiLayoutBinding[]? UiLayouts { get; set; }
 
@@ -65,7 +69,10 @@ internal sealed class GameViewInlineDraft
     {
         AvoidTaskbar = layout?.AvoidTaskbar ?? false;
         AlwaysOnTop = layout?.AlwaysOnTop ?? false;
-        MatchMasterResolution = layout?.MatchMasterResolution ?? true;
+        PreserveCurrentUi = layout?.PreserveCurrentUi ?? true;
+        MaintainAspectRatio = layout?.MaintainAspectRatio ?? true;
+        MatchMasterResolution = layout?.MatchMasterResolution == true;
+        ScaledMaster = layout?.ScaledMaster;
         HideTitleBars = layout?.HideTitleBars == true;
         UiLayouts = layout?.UiLayouts?.ToArray();
         if (layout is not null)
@@ -74,7 +81,7 @@ internal sealed class GameViewInlineDraft
             addSwapButton = layout.AddSwapButton;
             SwapButtonStyle = layout.SwapButtonStyle;
             SwapButtonText = layout.SwapButtonText;
-            int destination = layout.MasterSlot ?? layout.SwapTargetIndex;
+            int destination = layout.MasterSlot ?? layout.DisplayMasterIndex;
             int offset = 0;
             foreach (var plan in layout.ScreenPlans)
             {
@@ -135,7 +142,8 @@ internal sealed class GameViewInlineDraft
     {
         get
         {
-            if (chosenMaster is not null || !UsesSwapTarget) return chosenMaster;
+            if (chosenMaster is not null || !UsesMaster) return chosenMaster;
+            if (!swapping && !addSwapButton) return screens.FirstOrDefault(s => s.Count > 0);
             var automatic = GameViewMonitor.DefaultSwapScreen(screens.Where(s => s.Count > 0).Select(s => s.Display));
             return automatic is null ? null : screens.First(s => Equals(s.Display, automatic));
         }
@@ -183,7 +191,8 @@ internal sealed class GameViewInlineDraft
         // Resolve an automatic star before adding slots to another monitor.
         chosenMaster ??= MasterScreen;
         int newSeat = chosenMaster == screen ? Array.IndexOf(originalSeats, chosenSeat) : chosenSeat;
-        screen.Replace(plan with { Custom = custom with { Slots = custom.Slots.ToArray() } }, names[..plan.Count], windows.ToArray());
+        screen.Replace(plan with { Custom = custom with { Slots = custom.Slots.ToArray(), AspectRatios = custom.AspectRatios?.ToArray() } },
+            names[..plan.Count], windows.ToArray());
         UpdateMaster(newSeat);
     }
 
@@ -206,7 +215,7 @@ internal sealed class GameViewInlineDraft
         if (TotalSlots < 2) throw new InvalidOperationException("Configure at least two slots to enable swapping.");
         chosenMaster = screen;
         chosenSeat = slot;
-        if (!UsesSwapTarget) swapping = true;
+        if (!ShowMaster) swapping = true;
     }
 
     private void RequireScreen(Screen screen)
@@ -275,13 +284,17 @@ internal sealed class GameViewInlineDraft
         }
     }
 
-    internal GameViewMapSlot[] PreviewSlots(Screen screen, Func<GameViewWindow, string>? windowLabel = null)
+    internal GameViewMapSlot[] PreviewSlots(Screen screen, Func<GameViewWindow, string>? windowLabel = null,
+        GameViewClientResolution[]? clients = null)
     {
         if (screen.Count == 0) return [];
         Rectangle area = screen.Display is { } display ? (AvoidTaskbar ? display.WorkArea : display.Bounds)
             : new(0, 0, screen.Plan.Custom?.Width ?? 1920, screen.Plan.Custom?.Height ?? 1080);
-        var bounds = GameViewGeometry.Slots(screen.Plan, area);
-        int star = UsesSwapTarget && MasterScreen == screen ? chosenSeat : -1;
+        int star = ShowMaster && MasterScreen == screen ? chosenSeat : -1;
+        var bounds = GameViewGeometry.Slots(screen.Plan, area, ScaledMaster, MatchMasterResolution, star, HideTitleBars);
+        if (PreserveCurrentUi && MaintainAspectRatio && clients is { Length: > 0 })
+            GameViewSourceUi.FitPreview(screen.Plan, bounds, HideTitleBars,
+                i => GameViewClientResolution.ForSlot(clients, screen.Characters[i], screen.Windows[i]));
         return bounds.Select((rect, i) =>
         {
             string name = screen.Characters[i];
@@ -297,7 +310,7 @@ internal sealed class GameViewInlineDraft
         var active = screens.Where(s => s.Count > 0).ToArray();
         if (active.Length == 0) throw new InvalidOperationException("Choose at least one character slot on a screen.");
         var master = MasterScreen;
-        if (UsesSwapTarget && master is null) throw new InvalidOperationException("Place the star on a slot to choose the swap destination.");
+        if (UsesMaster && master is null) throw new InvalidOperationException("Place the star on a slot to choose the master.");
         var first = active[0].Plan;
         var windows = active.SelectMany(s => s.Windows).ToArray();
         return GameViewLayouts.Normalize(new(name, first.Kind, first.Monitor, swapping, active.SelectMany(s => s.Characters).ToArray())
@@ -307,7 +320,9 @@ internal sealed class GameViewInlineDraft
             MasterSlot = master is null ? null : active.TakeWhile(s => s != master).Sum(s => s.Count) + chosenSeat,
             Windows = windows.Any(w => w is not null) ? windows : null,
             AvoidTaskbar = AvoidTaskbar, AlwaysOnTop = AlwaysOnTop,
-            MatchMasterResolution = MatchMasterResolution, HideTitleBars = HideTitleBars,
+            MatchMasterResolution = MatchMasterResolution, ScaledMaster = ScaledMaster, PreserveCurrentUi = PreserveCurrentUi,
+            MaintainAspectRatio = MaintainAspectRatio,
+            HideTitleBars = HideTitleBars,
             AddSwapButton = AddSwapButton, SwapButtonStyle = SwapButtonStyle, SwapButtonText = SwapButtonText,
             UiLayouts = UiLayouts?.ToArray()
         });

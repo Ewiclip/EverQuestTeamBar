@@ -40,6 +40,20 @@ internal static class GameViewPictureProbeTests
         mostlyDark[0] = 0x008080;
         Expect(mostlyDark, GameViewPictureKind.PartialDark,
             "A small colored patch opposite full dark halves is diagnostic, never proof of failure.");
+        Check(GameViewPictureProbe.ClassifyGrid(mostlyDark, 0xfffe) is { Kind: GameViewPictureKind.Dark, Samples: 15 },
+            "A colored overlay covering one sample cannot make a dark tile appear healthy.");
+        Check(GameViewPictureProbe.ClassifyGrid(Grid((row, _) => row == 0), 0xfff0)
+                is { Kind: GameViewPictureKind.Content, Samples: 12 },
+            "A covered top row does not count as black or obscure the three visible rows.");
+        Check(GameViewPictureProbe.ClassifyGrid(Grid((_, column) => column < 2), 0xaaaa)
+                is { Kind: GameViewPictureKind.PartialDark, Samples: 8 },
+            "An evenly distributed half-grid can identify a partial redraw using the original coordinates.");
+        foreach (uint mask in new uint[] { 0, 0x00ff, 0xaaa8, 0xffcc })
+            Check(GameViewPictureProbe.ClassifyGrid(new uint[16], mask) is { Kind: GameViewPictureKind.Unknown, Samples: 0 },
+                $"Sparse or uneven coverage remains inconclusive ({mask:x4}).");
+        Check(!GameViewPictureProbe.ReliableCoverage(0xfffe, tile: false) &&
+            GameViewPictureProbe.ReliableCoverage(0xffff, tile: false),
+            "Native games still require all sixteen samples to be unobstructed.");
         bool rejected = false;
         try { GameViewPictureProbe.ClassifyGrid(new uint[15]); }
         catch (ArgumentException) { rejected = true; }

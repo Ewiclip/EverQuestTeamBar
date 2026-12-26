@@ -686,6 +686,20 @@ internal static partial class GameViewRuntimeTests
             if (!value) throw new InvalidOperationException(text);
             checks.Add(text);
         }
+        if (Environment.GetEnvironmentVariable("TEAMBAR_GAME_VIEW_FIXTURE_CASE") == "scaled-picture")
+        {
+            TestScaledPicture(Check);
+            CollectorFormat.WriteNew(output, new { passed = true, checks, gameInputSent = false, processMemoryRead = false });
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("TEAMBAR_GAME_VIEW_FIXTURE_CASE") == "scaled-master")
+        {
+            TestInteractiveViews(Check);
+            TestPreserveCurrentUi(Check);
+            TestScaledTaskbar(output, Check);
+            CollectorFormat.WriteNew(output, new { passed = true, checks, gameInputSent = false, processMemoryRead = false });
+            return;
+        }
         if (multiScreenOnly)
         {
             var primary = Screen.PrimaryScreen ?? throw new InvalidOperationException("Interactive display required.");
@@ -1162,6 +1176,128 @@ internal static partial class GameViewRuntimeTests
         CollectorFormat.WriteNew(output, new { passed = true, checks, gameInputSent = false, processMemoryRead = false });
     }
 
+    private static void TestScaledTaskbar(string output, Action<bool, string> check)
+    {
+        var origin = Screen.PrimaryScreen!.WorkingArea.Location + new Size(10, 10);
+        var layout = new GameViewLayout("Scaled taskbar", GameViewKind.Corner, "Fixture", false, ["A", "B", "C"])
+            { HideTitleBars = true, MasterSlot = 0, PreserveCurrentUi = true, AvoidTaskbar = false, AlwaysOnTop = false, AddSwapButton = true };
+        Rectangle[] cells = [new(origin, new Size(640, 320)), new(origin.X, origin.Y + 320, 320, 160),
+            new(origin.X + 320, origin.Y + 320, 320, 160)];
+        using var one = new Source(Color.SeaGreen, origin, showInactive: true);
+        using var two = new Source(Color.SteelBlue, origin, showInactive: true);
+        using var three = new Source(Color.RosyBrown, origin, showInactive: true);
+        Source[] games = [one, two, three];
+        foreach (var game in games)
+        {
+            game.Open();
+            game.ClientSize = new(800, 400);
+        }
+        var handles = games.Select(g => g.Handle).ToArray();
+        var original = games.Select(g => g.Bounds).ToArray();
+        using var bar = new Source(Color.DimGray, origin, passive: true) { TopMost = true };
+        bar.Open();
+        bar.Bounds = new(origin.X, cells[1].Bottom - 24, 640, 24);
+        using var icon = new PassThroughIcon(new(101, 23, 17, 0, new("Fixture", 10, 130)), output + ".icon",
+            _ => { }, message => throw new InvalidOperationException(message));
+        var foreground = Native.GetForegroundWindow();
+        using (var session = GameViewSession.StartForTest(layout, cells, handles,
+            controlFilter: w => Control.FromHandle(w) == icon, taskbars: () => [bar.Handle], background: true))
+        {
+            session.PauseLayoutMonitorForTest();
+            var views = session.SurfaceHandles;
+            bool SmallViewsCoverTaskbar()
+            {
+                var current = session.SurfaceHandles;
+                var order = GameViewStacking.WindowOrder();
+                int taskbar = order.IndexOf(bar.Handle);
+                return !GameViewStacking.IsTopmost(current[0]) && current.Skip(1).All(h =>
+                    GameViewStacking.IsTopmost(h) && order.IndexOf(h) >= 0 && order.IndexOf(h) < taskbar);
+            }
+            bool SwapButtonsAboveViews()
+            {
+                var current = session.SurfaceHandles;
+                var order = GameViewStacking.WindowOrder();
+                return Enumerable.Range(0, current.Length).All(i =>
+                    session.SwapButtonAt(i) is { Visible: true } button &&
+                    FixtureGetWindow(button.Handle, 4) == current[i] &&
+                    GameViewStacking.IsTopmost(button.Handle) == GameViewStacking.IsTopmost(current[i]) &&
+                    order.IndexOf(button.Handle) >= 0 && order.IndexOf(button.Handle) < order.IndexOf(current[i]));
+            }
+            void CheckRaisedSlot(int slot)
+            {
+                var surface = session.SurfaceHandles[slot];
+                bool pinned = GameViewStacking.IsTopmost(surface);
+                icon.Present(icon.Place(new("Fixture", "Fixture", cells[slot]), surface), pinned: false);
+                bool IconAbove()
+                {
+                    var order = GameViewStacking.WindowOrder();
+                    return icon.Visible && FixtureGetWindow(icon.Handle, 4) == surface &&
+                        GameViewStacking.IsTopmost(icon.Handle) == pinned &&
+                        TeamBarApplication.AboveIcon(order, icon.Handle, surface);
+                }
+                string State(nint h)
+                    => $"{h:X} at {GameViewStacking.WindowOrder().IndexOf(h)}, pinned={GameViewStacking.IsTopmost(h)}, owner={FixtureGetWindow(h, 4):X}";
+                if (!IconAbove()) throw new InvalidOperationException($"Slot {slot} on show: {State(surface)}, icon {State(icon.Handle)}");
+                check(Native.SetWindowPos(surface, pinned ? -1 : 0, 0, 0, 0, 0, 0x0213),
+                    $"Windows can raise slot {slot} without activation.");
+                if (!IconAbove() || !SwapButtonsAboveViews())
+                {
+                    throw new InvalidOperationException($"Order after raising {slot}, icon {State(icon.Handle)}: " +
+                        string.Join(" / ", session.SurfaceHandles.Select((h, i) => $"{State(h)} -> {State(session.SwapButtonAt(i)!.Handle)}")));
+                }
+                check(Native.GetForegroundWindow() == foreground, $"Raising slot {slot} keeps both controls above it without a timer tick or focus change.");
+            }
+            check(views.All(h => Control.FromHandle(h) is GameViewTile { Interactive: true }) &&
+                SmallViewsCoverTaskbar() && !handles.Any(GameViewStacking.IsTopmost) &&
+                !GameViewStacking.IsTopmost(session.BackdropForTest),
+                "Only the two interactive views intersecting the taskbar are pinned, leaving their renderers behind.");
+            CheckRaisedSlot(0);
+            icon.Present(false, false);
+            check(icon.Owner == null && !icon.Visible, "A hidden keyboard icon detaches from its old view.");
+            CheckRaisedSlot(1);
+            check(Native.SetWindowPos(bar.Handle, -1, 0, 0, 0, 0, 0x0213) && !SmallViewsCoverTaskbar(),
+                "The fixture taskbar can rise above the scaled views.");
+            session.CheckWindowsForTest();
+            session.CheckWindowsForTest();
+            check(session.IsActive && session.SurfaceHandles.SequenceEqual(views) && SmallViewsCoverTaskbar() &&
+                views.Select(GameViewPlacements.Bounds).SequenceEqual(cells) && Native.GetForegroundWindow() == foreground,
+                "Idle monitoring restores both scaled views above the taskbar without moving, replacing or focusing them.");
+            check(SwapButtonsAboveViews(), "Taskbar recovery leaves each swap button above its own scaled view.");
+            nint activated = 0;
+            session.ActivateSurfaceForTest = h => { activated = h; return true; };
+            check(session.FocusScaledSlot(two.Handle, Environment.ProcessId) == true && activated == views[1] &&
+                session.SourceHandles.SequenceEqual(handles), "Ordinary focus leaves an interactive small view in place.");
+            var swap = session.CaptureSwapButtonClickForTest(1);
+            swap();
+            check(session.SourceHandles[0] == two.Handle && activated == session.SurfaceHandles[0] && SmallViewsCoverTaskbar() &&
+                session.TryGetTileGeometry(one.Handle, out var owner, out var visible, out var display) &&
+                owner == session.SurfaceHandles[1] && visible == Rectangle.Intersect(display, cells[1]) &&
+                session.SwapButtonAt(1) is { Visible: true } widget && visible.Contains(widget.Bounds),
+                "A swap keeps taskbar coverage with the slots and the button inside the same picture used for pointer mapping.");
+            check(SwapButtonsAboveViews(), "Swapping two characters keeps all three swap buttons above the new occupants.");
+            check(!icon.IsDisposed && icon.Owner == null, "Replacing the small view preserves its reusable keyboard icon.");
+            CheckRaisedSlot(0);
+            swap();
+            check(session.SourceHandles[0] == two.Handle && session.SelectCharacterSlot(one.Handle, Environment.ProcessId) == true &&
+                session.SourceHandles.SequenceEqual(handles) && SmallViewsCoverTaskbar(),
+                "A stale swap button is ignored and character selection swaps back using the current slot order.");
+            var off = layout with { AvoidTaskbar = true };
+            session.ApplyForTest(off, cells, handles, background: true);
+            check(!session.SurfaceHandles.Any(GameViewStacking.IsTopmost) && SwapButtonsAboveViews(),
+                "Disabling overlap releases the two smaller views and their swap buttons together.");
+            session.ApplyForTest(off with { AlwaysOnTop = true }, cells, handles, background: true);
+            check(session.SurfaceHandles.All(GameViewStacking.IsTopmost) && !handles.Any(GameViewStacking.IsTopmost),
+                "Always on Top independently pins all three interactive views.");
+            session.ApplyForTest(layout, cells, handles, background: true);
+            check(SmallViewsCoverTaskbar(), "Re-enabling overlap alone pins just the two smaller views again.");
+            CheckRaisedSlot(2);
+        }
+        check(!icon.IsDisposed && icon.Owner == null, "Ending the layout leaves the keyboard icon available for native windows.");
+        check(games.Select(g => g.Bounds).SequenceEqual(original) && !handles.Any(GameViewStacking.IsTopmost) &&
+            GameViewStacking.IsTopmost(bar.Handle) && Native.GetForegroundWindow() == foreground,
+            "Ending a scaled layout restores all native frames and preserves the original taskbar and focus.");
+    }
+
     private static void TestStacking(Rectangle area, Action<bool, string> check)
     {
         // A fixture stands in for Explorer's topmost taskbar. Nothing reorders
@@ -1193,9 +1329,13 @@ internal static partial class GameViewRuntimeTests
             desktop.Bounds = slots[1];
             AcquireFixtureFocus(desktop);
             session.ApplyForTest(overlap, slots, games, background: true);
+            check(!GameViewStacking.IsTopmost(left.Handle) && GameViewStacking.IsTopmost(right.Handle) &&
+                OwnerAt(taskbarPoint) == right.Handle && Native.GetForegroundWindow() == desktop.Handle,
+                "An ordinary app keeps focus while the intersecting game stays above the taskbar.");
+            session.ApplyForTest(layout, slots, games, background: true);
             check(!GameViewStacking.IsTopmost(right.Handle) && OwnerAt(taskbarPoint) == taskbar.Handle &&
                 OwnerAt(Center(slots[1])) == desktop.Handle && Native.GetForegroundWindow() == desktop.Handle,
-                "Switching to an ordinary app reveals it and the taskbar without stealing focus.");
+                "Turning off taskbar overlap reveals the foreground app and the taskbar without stealing focus.");
             left.ResizeTrace = [];
             right.ResizeTrace = [];
             var frames = new[] { left.Bounds, right.Bounds };

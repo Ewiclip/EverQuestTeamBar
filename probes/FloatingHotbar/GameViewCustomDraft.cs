@@ -7,16 +7,19 @@ internal sealed class GameViewCustomDraft
     internal const string Option = "Custom";
     internal const int Limit = 6;
     internal static object[] Capacities => [.. Enumerable.Range(0, Limit + 1).Cast<object>(), Option];
-    internal sealed record Seat(Rectangle Bounds, string Character, GameViewWindow? Window, int Original, int Color);
+    internal sealed record Seat(Rectangle Bounds, string Character, GameViewWindow? Window, int Original, int Color,
+        GameViewResolution? AspectRatio = null);
     private sealed record State(Seat[] Seats, int[] Order);
     private State state;
     private readonly Stack<State> undo = [], redo = [];
     private State? dragStart;
+    private Rectangle? linkedStart;
     private readonly GameViewCustom? original;
     private readonly GameViewCustom initial;
 
     internal int Width { get; }
     internal int Height { get; }
+    internal Rectangle? Area { get; }
     internal Seat[] Seats => state.Seats;
     internal int[] Order => state.Order;
     internal int Selected => Order[^1];
@@ -26,19 +29,24 @@ internal sealed class GameViewCustomDraft
     internal int[] OriginalSeats => Seats.Select(s => s.Original).ToArray();
     internal string[] Characters => Seats.Select(s => s.Character).ToArray();
     internal GameViewWindow?[] Windows => Seats.Select(s => s.Window).ToArray();
-    internal GameViewCustom Geometry => new(Width, Height, Seats.Select(s => s.Bounds).ToArray());
+    internal GameViewCustom Geometry => new(Width, Height, Seats.Select(s => s.Bounds).ToArray())
+    {
+        AspectRatios = Seats.Any(s => s.AspectRatio != null) ? Seats.Select(s => s.AspectRatio).ToArray() : null
+    };
     // Reopening a layout on a different monitor can round each scaled edge.
     // Changing only an assignment must not bake that rounding into the file.
     internal GameViewCustom GeometryToSave => original is not null && initial.Equals(Geometry) ? original : Geometry;
 
     internal GameViewCustomDraft(GameViewScreen screen, Rectangle? area, string[] characters, GameViewWindow?[] windows, int selected)
     {
+        Area = area;
         Width = area?.Width ?? screen.Custom?.Width ?? 1920;
         Height = area?.Height ?? screen.Custom?.Height ?? 1080;
         var bounds = new Rectangle(0, 0, Width, Height);
         if (Width <= 0 || Height <= 0) throw new InvalidDataException("This screen has no usable area.");
         var seats = screen.Count == 0 ? [new Seat(bounds, "", null, -1, 0)]
-            : GameViewGeometry.Slots(screen, bounds).Select((r, i) => new Seat(r, characters[i] ?? "", windows[i], i, i)).ToArray();
+            : GameViewGeometry.Slots(screen, bounds).Select((r, i) =>
+                new Seat(r, characters[i] ?? "", windows[i], i, i, screen.Custom?.AspectRatios?[i])).ToArray();
         state = new(seats, Enumerable.Range(0, seats.Length).ToArray());
         original = screen.Custom;
         initial = Geometry;
@@ -110,12 +118,44 @@ internal sealed class GameViewCustomDraft
         Replace(Current with { Character = character, Window = window });
     }
 
-    internal void Resize(Rectangle rect, bool finished)
+    internal void SetAspectRatio(GameViewResolution? ratio)
     {
-        dragStart ??= state;
-        if (Current.Bounds != rect) Replace(Current with { Bounds = rect });
+        if (Current.AspectRatio == ratio) return;
+        var rect = Current.Bounds;
+        if (ratio != null)
+        {
+            var fitted = GameViewCustomAspect.Fit(rect, ratio);
+            if (fitted != rect)
+            {
+                var canvas = new Size(Width, Height);
+                bool byWidth = fitted.Width == rect.Width;
+                var size = GameViewCustomAspect.Resize(rect.Size, canvas, ratio, byWidth, byWidth ? rect.Width : rect.Height);
+                rect = GameViewCustomAspect.Place(rect, size, canvas);
+            }
+        }
+        Commit(state);
+        Replace(Current with { Bounds = rect, AspectRatio = ratio });
+    }
+
+    internal void Resize(Rectangle rect, bool finished, Rectangle? linkedBounds = null)
+    {
+        if (dragStart is null)
+        {
+            dragStart = state;
+            linkedStart = linkedBounds;
+        }
+        // A live fit can be smaller than the saved rectangle. Cancel and
+        // unchanged edits must keep that original rectangle and its lock.
+        var previous = dragStart.Seats[Selected];
+        if (rect == (linkedStart ?? previous.Bounds)) Replace(previous);
+        else if (Current.Bounds != rect) Replace(Current with
+        {
+            Bounds = rect,
+            AspectRatio = linkedStart.HasValue ? null : previous.AspectRatio
+        });
         if (!finished) return;
-        if (dragStart.Seats[Selected].Bounds != rect) Commit(dragStart);
+        if (previous != Current) Commit(dragStart);
         dragStart = null;
+        linkedStart = null;
     }
 }

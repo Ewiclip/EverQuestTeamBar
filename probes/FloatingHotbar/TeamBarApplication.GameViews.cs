@@ -129,7 +129,11 @@ internal sealed partial class TeamBarApplication
         if (activeGameView is not { } view) return;
         detail ??= layoutUiStatus;
         string status = $"{view.Layout.Name} is active · {view.Session.OccupiedCount} of {view.Layout.Characters.Length} slots occupied.";
-        if (view.Session.StationaryPreviewClicks && !view.Layout.SwapOnClick && view.Layout.MatchMasterResolution)
+        if (view.Layout.PreserveCurrentUi)
+            status += " Preserving each character’s original EQ resolution and window mode.";
+        else if (view.Layout.ScaledMaster is { } resolution)
+            status += $" Scaled from {resolution}. The focused view uses your pass-through settings.";
+        else if (view.Session.StationaryPreviewClicks && !view.Layout.SwapOnClick && view.Layout.MatchMasterResolution)
             status += " Testing stationary clicks with game focus.";
         if (view.Session.RestoredProfileFallbacks is { Length: > 0 } restored)
             status += $" EQ kept the restored UI layout for {string.Join(", ", restored)} when focused.";

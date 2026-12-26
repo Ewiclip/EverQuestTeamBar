@@ -58,7 +58,7 @@ public partial class GameViewLayoutWindow
         ScreenDraft? master = null;
         if (layout is not null)
         {
-            int savedMaster = layout.MasterSlot ?? layout.SwapTargetIndex;
+            int savedMaster = layout.MasterSlot ?? layout.DisplayMasterIndex;
             foreach (var plan in layout.ScreenPlans)
             {
                 var screen = new ScreenDraft(plan);
@@ -112,7 +112,8 @@ public partial class GameViewLayoutWindow
             }
         }
         var automatic = GameViewMonitor.DefaultSwapScreen(choices.Select(s => s.Display));
-        var master = explicitSwapTarget ? previous : choices.FirstOrDefault(s => s.Display is not null && s.Display == automatic);
+        var master = explicitSwapTarget ? previous : !UsesSwapTarget && ScaledMaster.Scaled ?
+            choices.FirstOrDefault() : choices.FirstOrDefault(s => s.Display is not null && s.Display == automatic);
         MasterScreen.ItemsSource = choices;
         MasterScreen.SelectedItem = master;
         SetMasterSeats(master, master == previous && !removed ? local : 0);
@@ -181,9 +182,14 @@ public partial class GameViewLayoutWindow
         if (screen.Count == 0) return [];
         bool current = screen == editing;
         var plan = current ? screen.Plan with { Kind = Kind, Edge = StripEdge } : screen.Plan;
-        var areas = GameViewGeometry.Slots(plan, SlotArea(screen));
+        int target = (UsesMaster || (ScaledMaster.MatchMasterResolution && explicitSwapTarget)) &&
+            MasterScreen.SelectedItem == screen ? MasterSeat.SelectedIndex : -1;
+        var areas = GameViewGeometry.Slots(plan, SlotArea(screen), ScaledMaster.Value,
+            ScaledMaster.MatchMasterResolution, target, HideTitleBars.IsChecked == true);
+        if (ScaledMaster.PreserveCurrentUi && ScaledMaster.MaintainAspectRatio && ScaledMaster.CurrentClients?.Invoke() is { Length: > 0 } clients)
+            GameViewSourceUi.FitPreview(plan, areas, HideTitleBars.IsChecked == true, i => GameViewClientResolution.ForSlot(clients,
+                current ? SlotRows[i].Character.Text.Trim() : screen.Characters[i], current ? ChosenWindow(SlotRows[i]) : screen.Windows[i]));
         var slots = new GameViewMapSlot[areas.Length];
-        int target = UsesSwapTarget && MasterScreen.SelectedItem == screen ? MasterSeat.SelectedIndex : -1;
         for (int i = 0; i < areas.Length; i++)
         {
             string label = (current ? SlotRows[i].Character.Text : screen.Characters[i])?.Trim() ?? "";
@@ -201,7 +207,7 @@ public partial class GameViewLayoutWindow
 
     private void DrawScreenMap(GameViewMapSlot[] selectedSlots)
     {
-        bool needsTarget = UsesSwapTarget && MasterScreen.SelectedItem is null;
+        bool needsTarget = UsesMaster && MasterScreen.SelectedItem is null;
         SwapTargetHint.Visibility = needsTarget ? W.Visibility.Visible : W.Visibility.Collapsed;
         ScreenMap.Update(displays, editing?.Display?.Device, device =>
         {
@@ -236,10 +242,12 @@ public partial class GameViewLayoutWindow
         UpdateSlots();
     }
 
-    private void Swap_Changed(object sender, W.RoutedEventArgs e)
+    private void Swap_Changed(object sender, W.RoutedEventArgs e) => RefreshMasterChoices();
+
+    private void RefreshMasterChoices()
     {
         if (updating || editing is null) return;
-        if (UsesSwapTarget)
+        if (UsesMaster)
         {
             updating = true;
             try { SetMasterChoices((ScreenDraft?)MasterScreen.SelectedItem, MasterSeat.SelectedIndex); }
@@ -299,16 +307,16 @@ public partial class GameViewLayoutWindow
         var windows = active.SelectMany(s => s.Windows.Take(s.Count)).ToArray();
         int? masterIndex = null;
         bool swapping = SwapOnClick.IsChecked == true;
-        if ((UsesSwapTarget || explicitSwapTarget) && MasterScreen.SelectedItem is ScreenDraft master &&
+        if ((UsesMaster || explicitSwapTarget) && MasterScreen.SelectedItem is ScreenDraft master &&
             active.Contains(master) && MasterSeat.SelectedIndex >= 0 && MasterSeat.SelectedIndex < master.Count)
         {
             masterIndex = active.TakeWhile(s => s != master).Sum(s => s.Count) + MasterSeat.SelectedIndex;
         }
-        else if (UsesSwapTarget)
+        else if (UsesMaster)
         {
             DesignStep.IsChecked = true;
             MasterScreen.Focus();
-            throw new InvalidOperationException("Choose a swap screen and slot.");
+            throw new InvalidOperationException("Choose a master screen and slot.");
         }
         var first = plans[0];
         return new(name, first.Kind, first.Monitor, swapping, characters)
@@ -321,7 +329,10 @@ public partial class GameViewLayoutWindow
             Windows = windows.Any(w => w is not null) ? windows : null,
             Edge = first.Edge,
             AvoidTaskbar = OverlapTaskbar.IsChecked != true,
-            MatchMasterResolution = MatchMasterResolution.IsChecked == true,
+            MatchMasterResolution = ScaledMaster.MatchMasterResolution,
+            PreserveCurrentUi = ScaledMaster.PreserveCurrentUi,
+            MaintainAspectRatio = ScaledMaster.MaintainAspectRatio,
+            ScaledMaster = ScaledMaster.Value,
             HideTitleBars = HideTitleBars.IsChecked == true,
             AlwaysOnTop = AlwaysOnTop.IsChecked == true,
             UiLayouts = uiLayouts?.ToArray()

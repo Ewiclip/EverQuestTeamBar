@@ -55,7 +55,6 @@ internal sealed partial class TeamBarApplication
         if (sharingIndicator != null) sharingIndicator.Topmost = pinned;
         AppInputSession.Current?.SetOverlayTopmost(pinned);
         SpellOverlayManagerWindow.CurrentManager?.SetOverlayTopmost(pinned);
-        if (!pinned) ActiveGameViewSession?.UnpinSwapButtons();
     }
 
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint owner);

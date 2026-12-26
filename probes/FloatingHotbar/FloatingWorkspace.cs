@@ -155,9 +155,14 @@ internal sealed partial class FloatingWorkspace : Form
     internal void SetOverlayTopmost(bool pinned)
     {
         overlayPinned = pinned;
-        if (Visible && (!pinned || !GameViewStacking.IsTopmost(Handle)))
+        if (!Visible) return;
+        pinned |= GameViewStacking.PinnedBySlot(Handle);
+        if (!pinned || !GameViewStacking.IsTopmost(Handle))
             GameViewStacking.SetBand(Handle, pinned);
     }
+
+    // Our window spans the virtual desktop. Only visible buttons occupy it.
+    internal bool OverlapsSlot(Rectangle slot) => surfaces.Any(s => s.Visible && slot.IntersectsWith(s.Bounds));
 
     protected override CreateParams CreateParams
     { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80 | (overlayPinned ? 0x8 : 0); p.ExStyle &= ~0x40000; return p; } } // NOACTIVATE | TOOLWINDOW | TOPMOST

@@ -14,6 +14,8 @@ public sealed class GameViewCustomCanvas : W.FrameworkElement
     private string[] labels = [];
     private int[] colorIds = [], order = [];
     private bool preview, snap, hideTitleBars;
+    private GameViewResolution? selectedRatio;
+    private Size selectedFrame;
     internal event Action<int>? Selected;
     internal event Action<int, Rectangle, bool>? Changed;
 
@@ -25,7 +27,8 @@ public sealed class GameViewCustomCanvas : W.FrameworkElement
     }
 
     internal void Present(int width, int height, Rectangle[] slots, string[] labels, int[] colorIds,
-        int[] order, bool preview, bool snap, int grid, bool hideTitleBars)
+        int[] order, bool preview, bool snap, int grid, bool hideTitleBars, GameViewResolution? selectedRatio,
+        Size selectedFrame = default)
     {
         if (this.preview != preview || this.width != width || this.height != height || this.slots.Length != slots.Length)
         {
@@ -42,6 +45,8 @@ public sealed class GameViewCustomCanvas : W.FrameworkElement
         this.snap = snap;
         this.grid = Math.Max(1, grid);
         this.hideTitleBars = hideTitleBars;
+        this.selectedRatio = selectedRatio;
+        this.selectedFrame = selectedFrame;
         InvalidateVisual();
     }
 
@@ -153,11 +158,27 @@ public sealed class GameViewCustomCanvas : W.FrameworkElement
         else
         {
             int w = Math.Min(320, r.Width), h = Math.Min(240, r.Height);
+            bool left = d.Edge.HasFlag(Edge.Left), top = d.Edge.HasFlag(Edge.Top);
+            bool right = d.Edge.HasFlag(Edge.Right), bottom = d.Edge.HasFlag(Edge.Bottom);
             r = Rectangle.FromLTRB(
-                d.Edge.HasFlag(Edge.Left) ? Position(r.Left, dx, 0, r.Right - w) : r.Left,
-                d.Edge.HasFlag(Edge.Top) ? Position(r.Top, dy, 0, r.Bottom - h) : r.Top,
-                d.Edge.HasFlag(Edge.Right) ? Position(r.Right, dx, r.Left + w, width) : r.Right,
-                d.Edge.HasFlag(Edge.Bottom) ? Position(r.Bottom, dy, r.Top + h, height) : r.Bottom);
+                left ? Position(r.Left, dx, 0, r.Right - w) : r.Left,
+                top ? Position(r.Top, dy, 0, r.Bottom - h) : r.Top,
+                right ? Position(r.Right, dx, r.Left + w, width) : r.Right,
+                bottom ? Position(r.Bottom, dy, r.Top + h, height) : r.Bottom);
+            if (selectedRatio is { } ratio && r != d.Original)
+            {
+                // A corner follows the axis with the larger relative change.
+                // Anchor its opposite corner even when the canvas limits growth.
+                var origin = d.Original;
+                bool byWidth = (left || right) && ((!top && !bottom) ||
+                    Math.Abs(dx) * ratio.Height >= Math.Abs(dy) * ratio.Width);
+                var available = new Size(left ? origin.Right : width - origin.Left,
+                    top ? origin.Bottom : height - origin.Top);
+                var size = GameViewCustomAspect.Resize(origin.Size, available, ratio, byWidth, byWidth ? r.Width : r.Height,
+                    selectedFrame);
+                r = new Rectangle(left ? origin.Right - size.Width : origin.Left,
+                    top ? origin.Bottom - size.Height : origin.Top, size.Width, size.Height);
+            }
         }
         if (d.Last == r) return;
         d.Last = r;

@@ -1,6 +1,5 @@
 using W = System.Windows;
 using C = System.Windows.Controls;
-using D = System.Windows.Documents;
 
 namespace TeamBar;
 
@@ -22,6 +21,7 @@ public partial class SetupWindow
         ScreenFolderPath.Text = offline ? "Waiting for EverQuest Live" : string.Join(Environment.NewLine,
             running.OrderBy(i => i.Directory, StringComparer.OrdinalIgnoreCase)
                 .Select(i => $"{i.Channel} · {i.Directory}"));
+        ScreenFolderPath.Visibility = offline ? W.Visibility.Visible : W.Visibility.Collapsed;
         var files = offline && !review ? EqDesktopShortcuts.Offline(settings) : null;
         ScreenFolderNotice.Text = files is null ? "" : $"Offline files · {files.Channel} · {files.Directory}";
         ScreenFolderNotice.Visibility = files is null ? W.Visibility.Collapsed : W.Visibility.Visible;
@@ -53,7 +53,7 @@ public partial class SetupWindow
     private void IdentifyScreens_Click(object sender, W.RoutedEventArgs e)
     {
         monitorNumbers?.Dispose();
-        monitorNumbers = new MonitorIdentification(GameViewMonitor.Connected(),
+        monitorNumbers = new MonitorIdentification(ScreenMonitors(),
             message => ScreenFeedback(message));
     }
 
@@ -88,6 +88,7 @@ public partial class SetupWindow
             ScreenLayoutPicker.ItemsSource = saved;
             ScreenLayoutPicker.SelectedItem = saved.FirstOrDefault(layout => layout.Name.Equals(preferred, StringComparison.OrdinalIgnoreCase)) ??
                 saved.FirstOrDefault();
+            ScreenPresetActions.Visibility = saved.Length > 0 && inlineDraft is null ? W.Visibility.Visible : W.Visibility.Collapsed;
             EmptyScreenLayouts.Visibility = saved.Length == 0 && inlineDraft is null ? W.Visibility.Visible : W.Visibility.Collapsed;
             SavedScreenLayoutsPanel.Visibility = saved.Length == 0 && inlineDraft is null ? W.Visibility.Collapsed : W.Visibility.Visible;
             NewScreenLayout.IsEnabled = screensHost is not null;
@@ -95,6 +96,7 @@ public partial class SetupWindow
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             ScreenLayoutPicker.ItemsSource = null;
+            ScreenPresetActions.Visibility = W.Visibility.Collapsed;
             EmptyScreenLayouts.Visibility = SavedScreenLayoutsPanel.Visibility = W.Visibility.Collapsed;
             NewScreenLayout.IsEnabled = false;
             ScreenFeedback(error.Message, error: true);
@@ -113,7 +115,7 @@ public partial class SetupWindow
         if (ScreenUiAssignments is not null && ScreenUiSummary is not null)
         {
             int count = (ScreenLayoutPicker.SelectedItem as GameViewLayout)?.UiLayouts?.Length ?? 0;
-            ScreenUiAssignments.Visibility = count > 0 ? W.Visibility.Visible : W.Visibility.Collapsed;
+            ScreenUiAssignments.Visibility = inlineDraft is null && count > 0 ? W.Visibility.Visible : W.Visibility.Collapsed;
             ScreenUiSummary.Text = count > 0 ? $"{count} saved UI {(count == 1 ? "assignment" : "assignments")} · Applied after resizing. End layout loads synced copies." : "";
         }
         ShowSelectedScreenLayout();
@@ -172,166 +174,53 @@ public partial class SetupWindow
         ScreenWindowedWarning.Visibility = message.Length == 0 ? W.Visibility.Collapsed : W.Visibility.Visible;
     }
 
-    private static GameViewMonitor?[] MatchScreenPlans(GameViewScreen[] screens, GameViewMonitor[] connected)
-    {
-        // A renumbered panel can also match a legacy name-only entry. Give its
-        // physical ID first claim so the preview shows each real display once.
-        var monitors = new GameViewMonitor?[screens.Length];
-        var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (int group in Enumerable.Range(0, screens.Length).OrderByDescending(i => screens[i].MonitorId is not null))
-        {
-            if (GameViewMonitor.Find(screens[group], connected) is { } match && claimed.Add(match.Device))
-                monitors[group] = match;
-        }
-        return monitors;
-    }
-
     private void ShowSelectedScreenLayout()
     {
         if (inlineDraft is not null || ScreenLayoutPicker.SelectedItem is not GameViewLayout layout) return;
         if (fixedSlotOffer is not null && !layout.Name.Equals(fixedSlotOffer, StringComparison.OrdinalIgnoreCase))
             ScreenFeedback("");
-        var screens = layout.ScreenPlans;
-        bool multiple = screens.Length > 1;
-        var connected = GameViewMonitor.Connected();
-        var monitors = MatchScreenPlans(screens, connected);
-        var labels = screens.Select((screen, group) => monitors[group] is { } current
-            ? MonitorIdentification.Label(current.Device)
-            : $"{MonitorIdentification.Label(screen.Monitor)} (disconnected)").ToArray();
-        var preview = new Dictionary<string, GameViewMapSlot[]>(StringComparer.OrdinalIgnoreCase);
-        string ScreenHeading(int index) =>
-            $"{GameViewGeometry.Label(screens[index].Kind, screens[index].Count)}   ·   {labels[index]}";
-        ScreenLayoutDescription.Text = multiple
-            ? $"{screens.Length} screens   ·   {layout.Characters.Length} slots" : ScreenHeading(0);
-        ScreenLayoutSlots.Inlines.Clear();
-        int index = 0;
-        for (int group = 0; group < screens.Length; group++)
-        {
-            var screen = screens[group];
-            if (index > 0) { ScreenLayoutSlots.Inlines.Add(new D.LineBreak()); ScreenLayoutSlots.Inlines.Add(new D.LineBreak()); }
-            if (multiple) ScreenLayoutSlots.Inlines.Add(new D.Bold(new D.Run(ScreenHeading(group))));
-            var lines = new string[screen.Count];
-            var monitor = monitors[group];
-            Rectangle[] rectangles = monitor is null ? [] : GameViewGeometry.Slots(screen,
-                layout.AvoidTaskbar ? monitor.WorkArea : monitor.Bounds);
-            var cells = new GameViewMapSlot[rectangles.Length];
-            for (int slot = 1; slot <= screen.Count; slot++, index++)
-            {
-                string assignment = layout.Characters[index];
-                if (assignment.Length == 0 && layout.Windows?[index] is { } window)
-                    assignment = $"EQ window {window.ProcessId}";
-                if (cells.Length > 0)
-                    cells[slot - 1] = new(rectangles[slot - 1], assignment, index == layout.SwapTargetIndex);
-                lines[slot - 1] = $"{slot}   {(assignment.Length > 0 ? assignment : "Unassigned")}";
-            }
-            if (monitor is not null) preview.Add(monitor.Device, cells);
-            string assignments = string.Join(Environment.NewLine, lines);
-            if (multiple)
-            {
-                ScreenLayoutSlots.Inlines.Add(new D.LineBreak());
-                ScreenLayoutSlots.Inlines.Add(new D.Run(assignments));
-            }
-            else ScreenLayoutSlots.Text = assignments;
-        }
-        SavedScreenMap.Update(connected, null, device => preview.TryGetValue(device, out var cells) ? cells : []);
-        loadingScreenOptions = true;
-        try
-        {
-            ScreenSwappingSwitch.IsChecked = layout.SwapOnClick;
-            ScreenAddSwapButton.IsChecked = layout.AddSwapButton;
-            ScreenButtonAppearance.Load(layout.SwapButtonStyle, layout.SwapButtonText ?? "");
-            ScreenButtonAppearance.Visibility = layout.AddSwapButton ? W.Visibility.Visible : W.Visibility.Collapsed;
-            ScreenMatchMasterResolutionSwitch.IsChecked = layout.MatchMasterResolution;
-            ScreenMasterResolutionClickNotice.Tag = screens.Any(s => s.Custom?.HasOverlap == true) ? "Overlap" : null;
-            ScreenHideTitleBarsSwitch.IsChecked = layout.HideTitleBars;
-            ScreenOverlapTaskbarSwitch.IsChecked = !layout.AvoidTaskbar;
-            ScreenAlwaysOnTopSwitch.IsChecked = layout.AlwaysOnTop;
-        }
-        finally { loadingScreenOptions = false; }
+        var restore = string.Equals(previewName, layout.Name, StringComparison.OrdinalIgnoreCase);
+        var previous = restore ? inlineScreen?.Device : null;
+        previewName = layout.Name;
+        previewDraft = new GameViewInlineDraft(layout, ScreenMonitors());
+        inlineScreen = StartingScreen(previewDraft, previous);
+        inlineSeat = -1;
+        if (!restore) AllScreensView.IsChecked = layout.ScreenPlans.Length > 1;
+        ScreenButtonAppearance.Load(layout.SwapButtonStyle, layout.SwapButtonText ?? "");
+        SetInlineMode(false);
+        DrawInlineEditor();
         ScreenSwitches.IsEnabled = screensHost is not null;
-        ScreenSwappingSwitch.IsEnabled = layout.Characters.Length > 1 || layout.SwapOnClick;
-        ScreenAddSwapButton.IsEnabled = layout.Characters.Length > 1 || layout.AddSwapButton;
-        ScreenSwappingSwitch.ToolTip = ScreenSwappingSwitch.IsEnabled
-            ? "Click a preview to swap that game into the starred slot."
-            : "Add another slot in Edit layout to enable swapping.";
         EditScreenLayout.IsEnabled = ApplyScreenLayout.IsEnabled = screensHost is not null;
-    }
-
-    private static int DefaultSwapSlot(GameViewLayout layout)
-    {
-        var screens = layout.ScreenPlans;
-        if (screens.Length == 1) return 0;
-        var matches = MatchScreenPlans(screens, GameViewMonitor.Connected());
-        var target = GameViewMonitor.DefaultSwapScreen(matches) ?? throw new InvalidOperationException(
-            "Choose the edit pencil and place the swap star on a slot.");
-        return screens.Take(Array.IndexOf(matches, target)).Sum(screen => screen.Count);
     }
 
     private void ScreenOption_Changed(object sender, W.RoutedEventArgs e)
     {
-        if (loadingScreenOptions || screensHost is not { } host || sender is not C.CheckBox toggle) return;
+        if (loadingScreenOptions || sender is not C.CheckBox toggle) return;
         bool enabled = toggle.IsChecked == true;
-        if (inlineDraft is not null)
-        {
-            if (toggle == ScreenSwappingSwitch) inlineDraft.SwapOnClick = enabled;
-            else if (toggle == ScreenAddSwapButton) inlineDraft.AddSwapButton = enabled;
-            else if (toggle == ScreenMatchMasterResolutionSwitch) inlineDraft.MatchMasterResolution = enabled;
-            else if (toggle == ScreenHideTitleBarsSwitch) inlineDraft.HideTitleBars = enabled;
-            else if (toggle == ScreenOverlapTaskbarSwitch) inlineDraft.AvoidTaskbar = !enabled;
-            else if (toggle == ScreenAlwaysOnTopSwitch) inlineDraft.AlwaysOnTop = enabled;
-            DrawInlineEditor();
-            return;
-        }
-        ChangeSelectedScreenLayout(host, layout =>
-        {
-            if (toggle == ScreenSwappingSwitch || toggle == ScreenAddSwapButton)
-            {
-                int? destination = layout.MasterSlot;
-                if (layout.SwapTargetIndex >= 0) destination = layout.SwapTargetIndex;
-                else if (enabled) destination ??= DefaultSwapSlot(layout);
-                return toggle == ScreenSwappingSwitch ? layout with { MasterSlot = destination, SwapOnClick = enabled }
-                    : layout with { MasterSlot = destination, AddSwapButton = enabled };
-            }
-            if (toggle == ScreenMatchMasterResolutionSwitch) return layout with { MatchMasterResolution = enabled };
-            if (toggle == ScreenHideTitleBarsSwitch) return layout with { HideTitleBars = enabled };
-            if (toggle == ScreenOverlapTaskbarSwitch) return layout with { AvoidTaskbar = !enabled };
-            return layout with { AlwaysOnTop = enabled };
-        });
+        if (EditCurrentPreview() is not { } draft) return;
+        if (toggle == ScreenSwappingSwitch) draft.SwapOnClick = enabled;
+        else if (toggle == ScreenAddSwapButton) draft.AddSwapButton = enabled;
+        else if (toggle == ScreenHideTitleBarsSwitch) draft.HideTitleBars = enabled;
+        else if (toggle == ScreenOverlapTaskbarSwitch) draft.AvoidTaskbar = !enabled;
+        else if (toggle == ScreenAlwaysOnTopSwitch) draft.AlwaysOnTop = enabled;
+        DrawInlineEditor();
+    }
+
+    private void ScreenScaledMaster_Changed(object? sender, EventArgs e)
+    {
+        if (loadingScreenOptions || EditCurrentPreview() is not { } draft) return;
+        draft.PreserveCurrentUi = ScreenScaledMaster.PreserveCurrentUi;
+        draft.MaintainAspectRatio = ScreenScaledMaster.MaintainAspectRatio;
+        draft.MatchMasterResolution = ScreenScaledMaster.MatchMasterResolution;
+        draft.ScaledMaster = ScreenScaledMaster.Value;
+        DrawInlineEditor();
     }
 
     private void ScreenButtonAppearance_Changed(object? sender, EventArgs e)
     {
-        if (loadingScreenOptions || screensHost is not { } host) return;
-        var style = ScreenButtonAppearance.ButtonStyle;
-        string text = ScreenButtonAppearance.ButtonText;
-        if (inlineDraft is { } draft)
-        {
-            draft.SwapButtonStyle = style;
-            draft.SwapButtonText = text;
-            return;
-        }
-        ChangeSelectedScreenLayout(host, layout => layout with { SwapButtonStyle = style, SwapButtonText = text });
-    }
-
-    private void ChangeSelectedScreenLayout(TeamBarApplication host, Func<GameViewLayout, GameViewLayout> change)
-    {
-        if (ScreenLayoutPicker.SelectedItem is not GameViewLayout selected) return;
-        ScreenFeedback("");
-        try
-        {
-            var previous = selected;
-            var updated = GameViewLayouts.Update(profilePath, selected.Name, layout =>
-            {
-                previous = layout;
-                return change(layout);
-            });
-            ApplySavedScreenChange(host, previous, updated);
-        }
-        catch (Exception error)
-        {
-            ScreenApplyError(error);
-        }
-        LoadScreenLayouts();
+        if (loadingScreenOptions || EditCurrentPreview() is not { } draft) return;
+        draft.SwapButtonStyle = ScreenButtonAppearance.ButtonStyle;
+        draft.SwapButtonText = ScreenButtonAppearance.ButtonText;
     }
 
     private void ApplySavedScreenChange(TeamBarApplication host, GameViewLayout previous, GameViewLayout updated)
@@ -355,6 +244,7 @@ public partial class SetupWindow
 
     private void RefreshScreenLayoutStatus()
     {
+        UpdateSaveLayoutLabel();
         ScreenLayoutStatus.Text = string.IsNullOrWhiteSpace(screensHost?.GameViewStatus) ? "No active layout" : screensHost.GameViewStatus;
         EndScreenLayout.Visibility = screensHost?.ActiveGameViewName is null ? W.Visibility.Collapsed : W.Visibility.Visible;
     }
@@ -393,7 +283,7 @@ public partial class SetupWindow
         ScreenFeedback("");
         try
         {
-            var fixedSlots = selected with { SwapOnClick = false, MatchMasterResolution = false };
+            var fixedSlots = selected with { SwapOnClick = false, MatchMasterResolution = false, ScaledMaster = null, PreserveCurrentUi = false };
             // Save only after the runtime has accepted both switches together.
             // If the preset changed concurrently, reapply its latest saved settings.
             host.ApplyProfileLayout(profilePath, fixedSlots, layoutWindows, layoutRoster, keepFocus: true);

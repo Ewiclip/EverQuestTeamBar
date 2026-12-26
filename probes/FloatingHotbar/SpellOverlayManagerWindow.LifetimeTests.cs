@@ -250,34 +250,9 @@ public partial class SpellOverlayManagerWindow
                     foreground(settingsWindow);
                     check(reopened.IsVisible && IsPinned(reopened) && IsPinned(reopened.LayoutLock!) && reopened.ColumnBounds == beforeRepin,
                         "Returning repins the same overlay and its lock in place.");
-                    var area = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
-                    var gameSlot = new Rectangle(area.X + 40, area.Y + 40, 320, 200);
-                    using var game = new System.Windows.Forms.Form { ShowInTaskbar = false, StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = gameSlot };
-                    using var taskbar = new System.Windows.Forms.Form { FormBorderStyle = System.Windows.Forms.FormBorderStyle.None, ShowInTaskbar = false, TopMost = true,
-                        StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = new(gameSlot.Left + 20, gameSlot.Bottom - 30, 120, 20) };
-                    game.Show(); taskbar.Show();
-                    nint dock = new System.Windows.Interop.WindowInteropHelper(reopened).Handle, lockWindow = new System.Windows.Interop.WindowInteropHelper(reopened.LayoutLock!).Handle;
-                    nint layoutForeground = game.Handle;
-                    var placements = new GameViewPlacements(false);
-                    try
-                    {
-                        placements.PrepareSources([(game.Handle, Environment.ProcessId)], ["Fixture"], [gameSlot]);
-                        using var stacking = new GameViewStacking(placements, w => w == dock || w == lockWindow, () => [taskbar.Handle], () => layoutForeground);
-                        var layout = new GameViewLayout("Overlay fixture", GameViewKind.Grid, System.Windows.Forms.Screen.FromHandle(game.Handle).DeviceName, true, ["Fixture"])
-                            { AvoidTaskbar = false };
-                        GameViewStacking.Seat[] seats = [new(game.Handle, Environment.ProcessId, game.Handle, gameSlot)];
-                        stacking.Apply(layout, seats, 0);
-                        check(GameViewStacking.IsTopmost(game.Handle) && IsPinned(reopened) && IsPinned(reopened.LayoutLock!),
-                            "A layout covering the taskbar pins its game while the overlay and lock stay pinned.");
-                        layoutForeground = cover.Handle;
-                        GameViewStacking.ActiveWindow = () => cover.Handle;
-                        try { foreground(0); stacking.Apply(layout, seats, 0); }
-                        finally { GameViewStacking.ActiveWindow = Native.GetForegroundWindow; }
-                        check(!GameViewStacking.IsTopmost(game.Handle) && !IsPinned(reopened) && !IsPinned(reopened.LayoutLock!) &&
-                            Covered(reopened) && Covered(reopened.LayoutLock!),
-                            "Releasing a taskbar layout after switching apps leaves the unpinned overlay and lock below the active app.");
-                    }
-                    finally { placements.Restore(); }
+                    TestPinnedSlotControls(reopened, profile, foreground, cover.Handle, check);
+                    check(!IsPinned(reopened) && !IsPinned(reopened.LayoutLock!) && Covered(reopened) && Covered(reopened.LayoutLock!),
+                        "Ending the layout while inactive restores both the dock and lock below the foreground app.");
                     foreground(settingsWindow);
                     second.Hide_Click(second, new());
                     foreground(0);
@@ -293,6 +268,85 @@ public partial class SpellOverlayManagerWindow
             finally { if (!second.closed) await second.ExitOverlays(); }
         }
         finally { if (!first.closed) await first.ExitOverlays(); }
+    }
+
+    private static void TestPinnedSlotControls(SpellOverlayWindow overlay, string fixturePath,
+        Action<nint> foreground, nint otherApp, Action<bool, string> check)
+    {
+        nint dock = new System.Windows.Interop.WindowInteropHelper(overlay).Handle;
+        nint corner = new System.Windows.Interop.WindowInteropHelper(overlay.LayoutLock!).Handle;
+        var area = Screen.FromHandle(dock).WorkingArea;
+        var bounds = GameViewPlacements.Bounds(dock);
+        // Only the lower part of this dock extends into a slot covering the taskbar.
+        var slot = new Rectangle(Math.Clamp(bounds.Left, area.Left, area.Right - 320),
+            Math.Clamp(bounds.Bottom - 60, area.Top, area.Bottom - 200), 320, 200);
+        using var game = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Bounds = slot };
+        using var taskbar = new Form { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, TopMost = true,
+            StartPosition = FormStartPosition.Manual, Bounds = new(slot.Left + 20, slot.Bottom - 30, 120, 20) };
+        using var swap = new GameViewSwapButton(() => { }, _ => { });
+        using var icon = new PassThroughIcon(new(101, 23, 17, 0, new("Fixture", 10, 130)), fixturePath + ".icon",
+            _ => { }, message => throw new InvalidOperationException(message));
+        var separate = new SpellOverlayWindow(FloatingThemes.Presets[1]) { Width = 110, Height = 80 };
+        var placements = new GameViewPlacements(false);
+        try
+        {
+            game.Show(); taskbar.Show();
+            placements.PrepareSources([(game.Handle, Environment.ProcessId)], ["Fixture"], [slot]);
+            swap.Present(slot, "Fixture", "Fixture", null);
+            icon.Place(new("Fixture", "Fixture", slot), game.Handle);
+            icon.Present(true, true);
+            separate.Show();
+            nint away = new System.Windows.Interop.WindowInteropHelper(separate).Handle;
+            int x = slot.Left + slot.Width / 2 < area.Left + area.Width / 2 ? area.Right - 125 : area.Left + 10;
+            check(Native.SetWindowPos(away, 0, x, area.Top + 10, 110, 80, 0x14) &&
+                slot.IntersectsWith(bounds) && !slot.IntersectsWith(GameViewPlacements.Bounds(away)),
+                "Only one of the two visible dock windows intersects the taskbar slot.");
+            nint active = game.Handle;
+            using var stacking = new GameViewStacking(placements, w => w == dock || w == corner || w == away || w == icon.Handle,
+                () => [taskbar.Handle], () => active);
+            var layout = new GameViewLayout("Overlay fixture", GameViewKind.Grid, Screen.FromHandle(game.Handle).DeviceName, true, ["Fixture"])
+                { AvoidTaskbar = false, AddSwapButton = true };
+            GameViewStacking.Seat[] seats = [new(game.Handle, Environment.ProcessId, game.Handle, slot, swap.Handle)];
+            bool ControlsAboveGame()
+            {
+                var order = GameViewStacking.WindowOrder();
+                int gameIndex = order.IndexOf(game.Handle);
+                return GameViewStacking.IsTopmost(game.Handle) && gameIndex < order.IndexOf(taskbar.Handle) &&
+                    new[] { dock, corner, swap.Handle, icon.Handle }.All(h =>
+                        GameViewStacking.IsTopmost(h) && order.IndexOf(h) >= 0 && order.IndexOf(h) < gameIndex);
+            }
+            stacking.Apply(layout, seats, 0);
+            check(ControlsAboveGame() && GameViewStacking.IsTopmost(away),
+                "With the game active the action dock, lock, swap button and keyboard icon stay above the game.");
+            active = otherApp;
+            GameViewStacking.ActiveWindow = () => otherApp;
+            foreground(0);
+            GameViewStacking.SetOverlayBand(false, separate);
+            icon.Present(true, false);
+            stacking.Apply(layout, seats, 0);
+            check(ControlsAboveGame() && !GameViewStacking.IsTopmost(away),
+                "An inactive layout keeps the intersecting dock family and slot controls above the game while the separate dock unpins.");
+            check(Native.SetWindowPos(away, 0, slot.Left + 70, slot.Top + 30, 110, 80, 0x14),
+                "The separate dock moves onto the pinned game without activation.");
+            stacking.Apply(layout, seats, 0);
+            check(GameViewStacking.IsTopmost(away) && Native.SetWindowPos(away, 0, x, area.Top + 10, 110, 80, 0x14),
+                "The separate dock borrows a pin as it crosses the game and can move back off it.");
+            stacking.Apply(layout, seats, 0);
+            check(!GameViewStacking.IsTopmost(away) && ControlsAboveGame(),
+                "Moving off the pinned slot releases only that dock's temporary pin.");
+            stacking.Apply(layout with { AvoidTaskbar = true }, seats, 0);
+            check(new[] { game.Handle, dock, corner, swap.Handle, icon.Handle, away }.All(h => !GameViewStacking.IsTopmost(h)),
+                "Turning off taskbar overlap releases borrowed pins while another app is active.");
+            stacking.Apply(layout, seats, 0);
+            check(ControlsAboveGame() && !GameViewStacking.IsTopmost(away),
+                "Enabling overlap while inactive restores only the controls needed above the pinned slot.");
+        }
+        finally
+        {
+            GameViewStacking.ActiveWindow = Native.GetForegroundWindow;
+            separate.Close();
+            placements.Restore();
+        }
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindow")]

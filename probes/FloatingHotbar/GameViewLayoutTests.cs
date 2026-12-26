@@ -121,6 +121,10 @@ internal static class GameViewLayoutTests
         {
             var panel = new GameViewMonitor("Custom", offset, offset with { Y = offset.Y + 40, Height = offset.Height - 40 }, true);
             var draft = new TeamBar.GameViewInlineDraft(null, [panel]) { AlwaysOnTop = true, HideTitleBars = true };
+            Check(draft.PreserveCurrentUi && !draft.MatchMasterResolution && draft.ScaledMaster == null,
+                "New inline layouts preserve the individual UI resolution of each window.");
+            draft.PreserveCurrentUi = false;
+            draft.MatchMasterResolution = true;
             var screen = draft.Screens.Single();
             var geometry = new GameViewCustom(1920, 1080, [new(0, 0, 960, 1080), new(960, 0, 960, 1080), new(960, 0, 960, 1080)]);
             var owner = new GameViewWindow(11, 1001, 91);
@@ -144,6 +148,26 @@ internal static class GameViewLayoutTests
             Reject<InvalidDataException>(() => GameViewGeometry.Slots(plan with { Count = 2 }, offset), "Custom position counts must match their screen.");
             Reject<InvalidDataException>(() => GameViewGeometry.Slots(plan with { Kind = GameViewKind.Rows }, offset), "Standard presets reject stray custom positions.");
             Reject<InvalidDataException>(() => GameViewGeometry.Slots(plan with { Custom = custom with { Width = 0 } }, offset), "Empty custom reference sizes are rejected.");
+            var wide = new TeamBar.GameViewResolution(3440, 1440);
+            var locked = custom with { AspectRatios = [wide, null, null] };
+            var screenWithLock = plan with { Custom = locked };
+            var layoutWithLock = reloaded with { Screens = [screenWithLock] };
+            var aspectPath = Path.Combine(root, "aspect.json");
+            GameViewLayouts.Save(aspectPath, layoutWithLock);
+            var restored = GameViewLayouts.Load(aspectPath).Single();
+            Check(locked != custom && GameViewLayouts.FileVersion([restored]) == 7 && restored.ScreenPlans.Single() == screenWithLock,
+                "Aspect locks belong to individual windows and retain the reference resolution on save and reload.");
+            Reject<InvalidDataException>(() => GameViewLayouts.Normalize(layoutWithLock, 6), "Older layout formats cannot silently lose aspect locks.");
+            Reject<InvalidDataException>(() => GameViewGeometry.ValidateScreen(plan with { Custom = custom with { AspectRatios = [wide] } }),
+                "Custom aspect ratio counts must match their window count.");
+            Reject<InvalidDataException>(() => GameViewGeometry.ValidateScreen(plan with { Custom = custom with { AspectRatios = [null, new(0, 1), null] } }),
+                "Zero aspect ratio dimensions are rejected.");
+            var changed = GameViewGeometry.Slots(screenWithLock, new(-3440, -1080, 3440, 1080));
+            Check(changed[0] == new Rectangle(-3440, -900, 1720, 720) && changed[1] == new Rectangle(-1720, -1080, 1720, 1080),
+                "On a different monitor shape, only locked slots fit the saved ratio inside their allocated space.");
+            var resized = TeamBar.GameViewCustomAspect.Resize(new Size(1720, 720), new Size(1920, 900), wide, false, 900);
+            Check(resized == new Size(1920, 804) && TeamBar.GameViewCustomAspect.Fit(new Rectangle(0, 0, 959, 401), wide).Width == 959,
+                "An aspect-constrained size fits the canvas and a saved rounded width survives reopening.");
             foreach (var invalid in new Rectangle[] { new(-1, 0, 100, 100), new(0, 0, 0, 1), new(0, 2, 100, 1080), new(int.MaxValue, 0, 10, 10) })
                 Reject<InvalidDataException>(() => GameViewGeometry.Slots(plan with { Count = 1, Custom = custom with { Slots = [invalid] } }, offset),
                     $"Invalid custom slot {invalid} is rejected before scaling.");
@@ -196,11 +220,95 @@ internal static class GameViewLayoutTests
         Reject<ArgumentOutOfRangeException>(() => GameViewGeometry.Slots(GameViewKind.Rows, new Rectangle(0, 0, 100, 2), 6),
             "A monitor too short to fit a row for each character is rejected.");
 
+        ScaledPresets(Check);
+        ScaledRendererAreas(Check);
+        Reject<InvalidOperationException>(() => TeamBar.GameViewRendererArea.Resolve(new(2560, 1440), new(100, 40, 900, 500),
+            [new(-1920, 0, 1920, 1080), new(0, 0, 1920, 1080), new(1920, 0, 1920, 1080)]),
+            "A wider renderer on a middle screen cannot cover either neighboring monitor.");
         string profile = Path.Combine(root, "profiles", "team.json");
         string unrelated = Path.Combine(root, "other-team.json");
         string sidecar = GameViewLayouts.PathFor(profile);
         var original = new GameViewLayout("Raid", GameViewKind.Corner, "Display 1", true, ["Tank", "Cleric"]);
         var second = new GameViewLayout("Duo", GameViewKind.EqualSplit, "Display 2", false, ["Druid", "Bard"]);
+        {
+            var scaledMonitor = new GameViewMonitor("Display 2", new(0, 0, 3440, 1440), new(0, 0, 3440, 1392));
+            var draft = new TeamBar.GameViewInlineDraft(second, [scaledMonitor])
+                { ScaledMaster = new(3440, 1440), MatchMasterResolution = false };
+            var screen = draft.Screens.Single();
+            draft.SetMaster(screen, 1);
+            var scaled = draft.Build("Scaled duo");
+            var scaledPath = Path.Combine(root, "scaled.json");
+            GameViewLayouts.Save(scaledPath, scaled);
+            var restored = GameViewLayouts.Load(scaledPath).Single();
+            Check(GameViewLayouts.FileVersion([restored]) == 7 &&
+                restored.ScaledMaster == draft.ScaledMaster && restored.MasterSlot == 1 && restored.DisplayMasterIndex == 1 &&
+                restored.SwapTargetIndex == -1 && restored.MasterIndex == -1 && !restored.MatchMasterResolution &&
+                draft.PreviewSlots(screen)[1].SwapTarget,
+                "A scaled fixed master keeps its own dimensions and visible star without enabling Quick Swap, swap buttons or matching.");
+            var again = new TeamBar.GameViewInlineDraft(restored, [scaledMonitor]);
+            Check(again.ScaledMaster == draft.ScaledMaster && again.MasterSeat == 1,
+                "Reopening the inline editor restores the master and scaled client size.");
+            var preservePath = Path.Combine(root, "preserve.json");
+            var preserve = restored with { PreserveCurrentUi = true, ScaledMaster = null };
+            GameViewLayouts.Save(preservePath, preserve);
+            var preserved = GameViewLayouts.Load(preservePath).Single();
+            var reopened = new TeamBar.GameViewInlineDraft(preserved, [scaledMonitor]);
+            Check(GameViewLayouts.FileVersion([preserved]) == 8 &&
+                reopened.Build("Preserved") is { PreserveCurrentUi: true, DisplayMasterIndex: 1,
+                    SwapTargetIndex: -1, MatchMasterResolution: false, ScaledMaster: null } &&
+                reopened.PreviewSlots(reopened.Screens.Single())[1].SwapTarget,
+                "A preserved UI layout round-trips its star separately from swapping and custom scaling.");
+            var previewScreen = reopened.Screens.Single();
+            reopened.HideTitleBars = true;
+            var assignedWindow = new GameViewWindow(10, 100, 200);
+            TeamBar.GameViewClientResolution[] liveSizes = [
+                new("DRUID", scaledMonitor.Bounds, new(1920, 1080)) { Window = assignedWindow },
+                new("Bard", scaledMonitor.Bounds, new(1600, 1200))
+            ];
+            var unfitted = reopened.PreviewSlots(previewScreen).Select(slot => slot.Bounds).ToArray();
+            var linked = reopened.PreviewSlots(previewScreen, clients: liveSizes).Select(slot => slot.Bounds).ToArray();
+            Check(reopened.MaintainAspectRatio && linked[0].Width == linked[1].Width && linked[0].Height < linked[1].Height &&
+                linked.SequenceEqual(TeamBar.GameViewSourceUi.FitViews(reopened.Build("Fit"), unfitted,
+                    [new TeamBar.GameViewSourceUi(new(1920, 1080), false), new TeamBar.GameViewSourceUi(new(1600, 1200), false)])),
+                "Preserve fits each assigned character by default and uses runtime geometry in the overview.");
+            Check(TeamBar.GameViewClientResolution.ForSlot(liveSizes, "", assignedWindow) == liveSizes[0].Size &&
+                TeamBar.GameViewClientResolution.ForSlot([liveSizes[0] with { PreservedSize = new(3440, 1440) }], "Druid", null)
+                    is { Width: 3440, Height: 1440 } &&
+                TeamBar.GameViewClientResolution.ForSlot(liveSizes, "Absent", null) == null &&
+                TeamBar.GameViewClientResolution.ForSlot([liveSizes[0], liveSizes[0] with { Window = null }], "Druid", null) == null,
+                "Explicit window assignments resolve without guessing the size of an offline or ambiguous character.");
+            reopened.MaintainAspectRatio = false;
+            var stretchPath = Path.Combine(root, "stretch.json");
+            GameViewLayouts.Save(stretchPath, reopened.Build("Stretch"));
+            var stretch = GameViewLayouts.Load(stretchPath).Single();
+            Check(GameViewLayouts.FileVersion([stretch]) == 9 && stretch.PreserveCurrentUi &&
+                !new TeamBar.GameViewInlineDraft(stretch, [scaledMonitor]).MaintainAspectRatio &&
+                reopened.PreviewSlots(previewScreen, clients: liveSizes).Select(s => s.Bounds).SequenceEqual(unfitted),
+                "Turning off the ratio fills every slot without changing the saved source resolutions.");
+            Reject<InvalidDataException>(() => GameViewLayouts.Normalize(stretch, 8),
+                "A file that predates stretch mode cannot silently enable it.");
+            var fixedMatch = new TeamBar.GameViewInlineDraft(restored with { ScaledMaster = null, MatchMasterResolution = true }, [scaledMonitor]);
+            Check(fixedMatch.PreviewSlots(fixedMatch.Screens.Single())[1].SwapTarget &&
+                fixedMatch.Build("Fixed") is { DisplayMasterIndex: 1, MasterIndex: -1, SwapTargetIndex: -1 },
+                "An existing Match master remains starred even with both swap controls disabled.");
+            Reject<InvalidDataException>(() => GameViewLayouts.Normalize(preserve, 7),
+                "Earlier layout file versions cannot silently lose the individual UI preference.");
+            Reject<InvalidDataException>(() => GameViewLayouts.Normalize(preserve with { MatchMasterResolution = true }),
+                "Preserve current UI cannot also force matching the master.");
+            Reject<InvalidDataException>(() => GameViewLayouts.Normalize(preserve with { ScaledMaster = new(1920, 1080) }),
+                "Preserve current UI cannot also request a custom size.");
+            Reject<InvalidDataException>(() => GameViewLayouts.Normalize(restored, 6),
+                "Older screen files cannot silently acquire scaled masters.");
+            foreach (var invalid in new TeamBar.GameViewResolution[] { new(0, 1080), new(1920, 359), new(8193, 1080), new(1920, int.MaxValue) })
+                Reject<InvalidDataException>(() => GameViewLayouts.Save(scaledPath, scaled with { ScaledMaster = invalid }),
+                    $"Invalid master resolution {invalid} is rejected.");
+            Check(GameViewLayouts.Load(scaledPath).Single().ScaledMaster == draft.ScaledMaster,
+                "Invalid dimensions leave the last saved resolution intact.");
+            GameViewLayouts.Save(scaledPath, restored with { ScaledMaster = null });
+            Check(GameViewLayouts.FileVersion(GameViewLayouts.Load(scaledPath)) == 3 &&
+                !File.ReadAllText(GameViewLayouts.PathFor(scaledPath)).Contains("ScaledMaster"),
+                "Turning off scaling preserves the stored master destination and drops the unused setting.");
+        }
         Check(GameViewLayouts.Load(profile).Length == 0, "An existing profile without layouts opens with an empty list.");
         GameViewLayouts.Save(profile, original);
         GameViewLayouts.Save(profile, second);
@@ -336,13 +444,13 @@ internal static class GameViewLayoutTests
         Check(party.Resolve([bard, druid], twins)[0] is null && party.Resolve([bard, druid], twins, both)[0] == bard,
             "A name shared by two games needs a manual selection unless the same game already holds that slot.");
 
-        long clock = 2000;
-        var cache = new GameViewRosterCache(party, () => clock);
+        bool detectionEnabled = true;
+        var cache = new GameViewRosterCache(party, () => detectionEnabled);
         GameSession[] opened = [bard, druid];
         Discovery identified = new([Identity(bard, "Bard"), Identity(druid, "Druid")], []);
         Discovery UnexpectedScan() => throw new InvalidOperationException("This seat assignment does not need identity discovery.");
-        var namedPin = new GameViewRosterCache(party with { Windows = [GameViewWindow.From(bard), null, null, null, null] });
-        Check(new GameViewRosterCache(empty).ResolveOpenWindows(opened, UnexpectedScan, []).All(c => c is null) &&
+        var namedPin = new GameViewRosterCache(party with { Windows = [GameViewWindow.From(bard), null, null, null, null] }, () => true);
+        Check(new GameViewRosterCache(empty, () => true).ResolveOpenWindows(opened, UnexpectedScan, []).All(c => c is null) &&
             namedPin.ResolveOpenWindows([bard], UnexpectedScan, [])[0] == bard &&
             cache.ResolveOpenWindows([], UnexpectedScan, []).All(c => c is null),
             "Empty layouts, empty rosters, and fully claimed live windows skip character discovery.");
@@ -350,23 +458,41 @@ internal static class GameViewLayoutTests
             namedPin.ResolveOpenWindows([samePidNewProcess], () => new([Identity(samePidNewProcess, "Bard")], []), [])[0] == samePidNewProcess,
             "An available window still resolves a name after another client leaves or an explicit window's process restarts.");
         Discovery interrupted = new([Identity(druid, "Druid")], ["Character identity unavailable"]);
-        var initialSeats = cache.Resolve(opened, identified, both);
-        clock += GameViewRosterCache.GraceMilliseconds - 1;
-        Check(cache.Resolve(opened, interrupted, initialSeats).SequenceEqual(initialSeats),
-            "A transient discovery error keeps a recently verified character in its exact open window and preserves its neighbors.");
-        clock++;
-        Check(cache.Resolve(opened, interrupted, initialSeats)[0] is null,
-            "Consecutive errors do not extend the grace period beyond the last confirmed identity.");
-        cache.Resolve(opened, identified, initialSeats);
+        Discovery loading = new([], []);
+        var initialSeats = cache.ResolveOpenWindows(opened, () => identified, []);
+        var zoning = initialSeats;
+        for (int pass = 0; pass < 30; pass++)
+            zoning = cache.ResolveOpenWindows(opened, () => pass % 2 == 0 ? interrupted : loading, zoning);
+        Check(zoning.SequenceEqual(both) && cache.ResolveOpenWindows(opened, () => identified, zoning).SequenceEqual(both),
+            "Long zoning with read errors, clean empty scans and returning identities keeps both occupied slots in place.");
+        var movedBard = bard with { Left = bard.Left + 12 };
+        Check(cache.Resolve([movedBard, druid], interrupted, zoning)[0] == movedBard,
+            "During zoning the assignment uses the latest live window data, never a cached session snapshot.");
         Check(cache.Resolve([druid, samePidNewProcess], interrupted, initialSeats)[0] is null,
-            "An exact window leaving invalidates roster grace immediately even when its PID is reused.");
+            "A restarted process cannot inherit an assignment from the old PID.");
+        cache.Resolve(opened, identified, initialSeats);
+        Check(cache.Resolve([bard with { Window = 999 }, druid], interrupted, initialSeats)[0] is null,
+            "A new HWND needs a fresh character identification even in the same process.");
+        cache.Resolve(opened, identified, initialSeats);
+        Check(cache.ResolveOpenWindows([druid], () => interrupted, initialSeats).SequenceEqual(alone) &&
+            cache.Resolve(opened, interrupted, initialSeats)[0] is null,
+            "A closed window immediately loses its slot and cannot reclaim it on stale information.");
         cache.Resolve(opened, identified, initialSeats);
         Check(cache.Resolve(opened, new([Identity(bard, "Warrior")], ["Unrelated read failure"]), initialSeats)[0] is null,
             "A positively identified different character immediately vacates the former character's seat.");
         cache.Resolve(opened, identified, initialSeats);
-        Check(cache.Resolve(opened, new([], []), initialSeats)[0] is null,
-            "A completed discovery without an error clears a missing character without grace.");
-        Check(new GameViewRosterCache(party).Resolve(opened, interrupted, initialSeats)[0] is null,
+        Check(cache.Resolve(opened, new([Identity(druid, "Bard")], []), initialSeats)
+            .SequenceEqual(new GameSession?[] { druid, null, null, null, null }),
+            "A character identified on a different window immediately takes its assigned slot without duplicating a window.");
+        cache.Resolve(opened, identified, initialSeats);
+        detectionEnabled = false;
+        Check(cache.Resolve(opened, loading, initialSeats).All(c => c is null),
+            "Disabling character detection clears automatic placements.");
+        detectionEnabled = true;
+        Check(cache.Resolve(opened, new([Identity(bard, "Bard") with { UserAssigned = true }], []), initialSeats)[0] == bard &&
+            cache.Resolve(opened, loading, initialSeats)[0] is null,
+            "Revoking a manual character assignment does not leave it cached as a zoning character.");
+        Check(new GameViewRosterCache(party, () => true).Resolve(opened, interrupted, initialSeats)[0] is null,
             "The cache cannot assign a previously unseen character from a stale previous-seat hint.");
 
         string oldProfile = Path.Combine(root, "original.json");
@@ -374,7 +500,8 @@ internal static class GameViewLayoutTests
         var originalBytes = """{"Version":1,"Layouts":[{"Name":"Original","Kind":"EqualSplit","Monitor":"Display 1","SwapOnClick":true,"Characters":["Warrior","Druid"],"Windows":[{"ProcessId":11,"StartedUtcTicks":1001,"Window":91},null]}]}""";
         File.WriteAllText(oldSidecar, originalBytes);
         var legacy = GameViewLayouts.Load(oldProfile).Single();
-        Check(legacy.MatchMasterResolution, "Presets without a resolution preference default to matching the master.");
+        Check(legacy.MatchMasterResolution && !legacy.PreserveCurrentUi,
+            "Legacy presets without a resolution preference keep matching the master.");
         Check(File.ReadAllText(oldSidecar) == originalBytes && legacy.Windows?[0] == GameViewWindow.From(bard) &&
             legacy.Characters.SequenceEqual(["Warrior", "Druid"]) && legacy.SwapOnClick && !legacy.AvoidTaskbar && !legacy.AlwaysOnTop &&
             GameViewGeometry.Slots(legacy.Kind, offset, legacy.Characters.Length, legacy.Edge).SequenceEqual(halves),
@@ -436,5 +563,118 @@ internal static class GameViewLayoutTests
         GameViewLaunchGuardTests.Run(root, Check);
         using var result = File.Open(output, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         JsonSerializer.Serialize(result, new { passed = true, checks });
+    }
+
+    private static void ScaledRendererAreas(Action<bool, string> check)
+    {
+        var panel = new Rectangle(0, 0, 3440, 1440);
+        var upper = new Rectangle(14, -1440, 3440, 1440);
+        var left = new Rectangle(-1920, 0, 1920, 1080);
+        var right = new Rectangle(3440, 0, 1920, 1080);
+        var master = new Rectangle(627, 0, 2185, 947);
+        var upperRight = new Rectangle(3454, -1440, 3440, 1440);
+        var clientSize = new Size(3440, 1369);
+        var normal = new TeamBar.GameViewSourceUi(clientSize, false);
+        var a = new TeamBar.GameViewSourceUi(clientSize, true,
+            TeamBar.GameViewSourceUi.MeasureInset(new(14, -1417), upper.Location));
+        var b = new TeamBar.GameViewSourceUi(clientSize, true,
+            TeamBar.GameViewSourceUi.MeasureInset(new(3454, -1417), upperRight.Location));
+        TeamBar.GameViewSourceUi?[] sources = [normal, a, b];
+        var parking = TeamBar.GameViewRendererArea.Resolve(new(3440, 1369), new(514, 0, 2412, 960),
+            [panel, upper, upperRight], sources, panel.Location);
+        check(parking == new Rectangle(0, 23, 3440, 1369) &&
+            sources.All(s => s?.Inside(parking, panel.Location) == parking),
+            "Two maximized clients from offset upper screens keep the 23 px caption inset on the starred display.");
+        check(TeamBar.GameViewRendererArea.Resolve(new(3440, 1369), upper, [panel, upper, upperRight],
+            [b, normal, a], upper.Location) == new Rectangle(14, -1417, 3440, 1369),
+            "Reordering preserved sources keeps the anchor relative to the destination, including negative coordinates.");
+        var inset = TeamBar.GameViewSourceUi.MeasureInset(new(55, -1403), new(55, -1440));
+        var framed = new TeamBar.GameViewSourceUi(new(3200, 1300), true, inset);
+        var work = new Point(0, 48);
+        var envelope = TeamBar.GameViewRendererArea.Resolve(new(3440, 1440), master,
+            [panel], [framed, new TeamBar.GameViewSourceUi(panel.Size, false)], work);
+        check(envelope == panel && framed.Inside(envelope, work) == new Rectangle(0, 85, 3200, 1300),
+            "A different caption inset and a top taskbar are respected inside a larger preserved area.");
+        check(TeamBar.GameViewRendererArea.Resolve(new(3440, 1440), master, [upper, right, panel, left]) == panel,
+            "The full ultrawide EQ renderer stays on the starred display despite an offset monitor above it.");
+        check(TeamBar.GameViewRendererArea.Resolve(new(1280, 720), new(-1000, 700, 1100, 380), [panel, left]) ==
+            new Rectangle(-1280, 360, 1280, 720),
+            "A slot crossing screens keeps its entire renderer on the display with the largest overlap.");
+        check(TeamBar.GameViewRendererArea.Resolve(new(1280, 720), new(3800, 1400, 700, 300), [panel, right]) ==
+            new Rectangle(3510, 360, 1280, 720),
+            "An outlying slot uses the nearest connected display.");
+        check(TeamBar.GameViewRendererArea.Resolve(new(3840, 2160), master, [left, upper, panel]) ==
+            new Rectangle(0, 0, 3840, 2160),
+            "An oversized renderer extends into unused desktop space while its upper left stays reachable.");
+        check(TeamBar.GameViewRendererArea.Resolve(new(3840, 2160), master, [upper, panel, right]) ==
+            new Rectangle(-400, 0, 3840, 2160),
+            "An oversized renderer keeps full display coverage and avoids the right monitor.");
+        var lowerRight = new Rectangle(3440, 1000, 1920, 1080);
+        check(TeamBar.GameViewRendererArea.Resolve(new(3840, 1440), master, [left, panel, lowerRight]) ==
+            new Rectangle(0, -440, 3840, 1440),
+            "An offset neighboring display limits overscan without leaving only a corner of the renderer on screen.");
+    }
+
+    private static void ScaledPresets(Action<bool, string> check)
+    {
+        var panel = new GameViewMonitor("Wide", new(0, 0, 3440, 1440), new(0, 0, 3440, 1392), true);
+        var layout = new GameViewLayout("Scaled strip", GameViewKind.MainStrip, panel.Device, false,
+            ["Cleric", "Ranger", "Bard"]) { ScaledMaster = new(3440, 1440) };
+        var source = panel.Bounds.Size;
+        bool Fills(Rectangle slot, Size frame)
+        {
+            var client = new Rectangle(Point.Empty, slot.Size - frame);
+            return !client.IsEmpty && TeamBar.InteractiveView.Fit(source, client) == client;
+        }
+        var actual = GameViewGeometry.Slots(layout, [panel]);
+        var frame = GameViewScaledPreset.CaptionFrame(panel.Bounds);
+        var draft = new TeamBar.GameViewInlineDraft(layout, [panel]);
+        check(actual.All(r => Fills(r, frame)) && frame.Height > frame.Width &&
+            actual[0].Bottom == actual[1].Top && actual[1].Right == actual[2].Left &&
+            Math.Abs(actual[0].Left + actual[0].Right - panel.Bounds.Width) <= 1 &&
+            Math.Abs(actual[1].Left + actual[2].Right - panel.Bounds.Width) <= 1 &&
+            draft.PreviewSlots(draft.Screens.Single()).Select(s => s.Bounds).SequenceEqual(actual),
+            "The captioned ultrawide preset centers both rows, with tight client fits and identical preview and applied geometry.");
+        var packed = GameViewGeometry.Slots(layout with { HideTitleBars = true }, [panel]);
+        check(packed.SequenceEqual([new(573, 0, 2293, 960), new(573, 960, 1147, 480), new(1720, 960, 1147, 480)]),
+            "The 3440 × 1440 borderless strip uses the full height without painting black bars on either side of the master.");
+
+        var odd = new GameViewMonitor("Side", new(-1919, -241, 1919, 1079), new(-1919, -241, 1919, 1031));
+        foreach (var edge in Enum.GetValues<GameViewEdge>())
+        {
+            var strip = layout with { Monitor = odd.Device, Edge = edge, HideTitleBars = true, AvoidTaskbar = true,
+                SwapOnClick = true, MasterSlot = 0 };
+            var cells = GameViewGeometry.Slots(strip, [odd]);
+            bool aligned = edge switch
+            {
+                GameViewEdge.Top => cells[1].Bottom == cells[0].Top && cells[1].Right == cells[2].Left,
+                GameViewEdge.Bottom => cells[1].Top == cells[0].Bottom && cells[1].Right == cells[2].Left,
+                GameViewEdge.Left => cells[1].Right == cells[0].Left && cells[1].Bottom == cells[2].Top,
+                _ => cells[1].Left == cells[0].Right && cells[1].Bottom == cells[2].Top
+            };
+            check(aligned && cells.All(c => odd.WorkArea.Contains(c) && Fills(c, Size.Empty)),
+                $"The scaled {edge} strip stays packed at negative coordinates, leaving the taskbar clear with Quick Swap enabled.");
+        }
+
+        var tall = GameViewGeometry.Slots(new GameViewScreen("Tall", GameViewKind.MainStrip, 2),
+            new(0, 0, 1920, 1800), new(1920, 1080), hideTitleBars: true);
+        check(tall.SequenceEqual([new(0, 0, 1920, 1080), new(320, 1080, 1280, 720)]),
+            "A width-limited master gives its unused height to the preview row.");
+        var grid = GameViewGeometry.Slots(new GameViewScreen("Tall", GameViewKind.Grid, 5),
+            new(0, 0, 1920, 1800), new(1920, 1080), hideTitleBars: true);
+        check(grid[0].Size == new Size(960, 540) && grid[0].Right == grid[1].Left &&
+            grid[2].Top == grid[0].Bottom && grid[4].Left == 480,
+            "A tall scaled grid uses two columns for larger views and centers the final row.");
+
+        var mixed = layout with { MatchMasterResolution = false, HideTitleBars = true, MasterSlot = 2,
+            Kind = GameViewKind.EqualSplit, Screens = [new(odd.Device, GameViewKind.Rows, 1), new(panel.Device, GameViewKind.EqualSplit, 2)] };
+        var native = GameViewGeometry.Slots(mixed with { ScaledMaster = null }, [odd, panel]);
+        var fitted = GameViewGeometry.Slots(mixed, [odd, panel]);
+        check(fitted[0] == native[0] && fitted[1] == native[1] && fitted[2] == new Rectangle(1720, 360, 1720, 720),
+            "With matching off, only the chosen master on the second display is fitted.");
+        var custom = new GameViewScreen("Wide", GameViewKind.Custom, 2)
+            { Custom = new(3440, 1440, [new(0, 0, 2000, 1250), new(800, 80, 1800, 1110)]) };
+        check(GameViewGeometry.Slots(custom, panel.Bounds, layout.ScaledMaster).SequenceEqual(custom.Custom!.Slots),
+            "Scaled presets leave overlapping custom window sizes and positions untouched.");
     }
 }

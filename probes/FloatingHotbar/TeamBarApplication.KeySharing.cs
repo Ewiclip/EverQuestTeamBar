@@ -10,7 +10,7 @@ internal sealed partial class TeamBarApplication
     private int shortcutGeneration, switchRequest;
     private W.Window? sharingIndicator;
     private AppInputSession? sharingSession;
-    private nint sharingWindow;
+    private KeySharingSource sharingSource;
     private DetectedClient[] sharingRoster = [];
     private readonly Dictionary<int, RoutedTap[]> heldRecipients = [];
     internal bool HasHeldSharedKeys => heldRecipients.Count != 0;
@@ -105,7 +105,7 @@ internal sealed partial class TeamBarApplication
         Func<nint, int, bool>? activate = null)
     {
         foreground ??= Native.GetForegroundWindow;
-        activate ??= GameViewWindows.FocusForPreviewClick;
+        activate ??= GameViewSession.SelectCharacter;
         int request = ++switchRequest, generation = shortcutGeneration;
         nint original = foreground();
         long started = Environment.TickCount64;
@@ -126,7 +126,8 @@ internal sealed partial class TeamBarApplication
             if (EqUiInputPause.Active) { Skip(ShortcutIgnoreReason.LayoutChange); return; }
             if (!GameDataAccess.IsEnabled(MemoryFeature.ScreenDetection)) { Skip(ShortcutIgnoreReason.NeedsDetection); return; }
             if (actual == null) { Skip(problem ?? ShortcutIgnoreReason.SwitchTarget); return; }
-            if (original.ToInt64() != actual.Window && !activate((nint)actual.Window, actual.ProcessId))
+            // The foreground game may still occupy a secondary slot.
+            if (!activate((nint)actual.Window, actual.ProcessId))
             { Skip(ShortcutIgnoreReason.ActivationFailed); return; }
             var session = AppInputSession.Current;
             if (session?.ShortcutClients.Any(c => Identity.SameCharacterSession(c, actual)) == true)
@@ -141,14 +142,21 @@ internal sealed partial class TeamBarApplication
         sharingSession is { SharingReady: true } session && session == AppInputSession.Current &&
         !disposed && !exiting && !EqUiInputPause.Active && keyboardShortcutsEnabled && keySharing.Enabled &&
         GameDataAccess.IsEnabled(MemoryFeature.ScreenDetection) &&
-        sharingWindow == Native.GetForegroundWindow() &&
+        sharingSource.Matches(Native.GetForegroundWindow(), GameViewWindows.InteractiveSource(sharingSource.Foreground),
+            session.ActiveViewToken(sharingSource.Foreground, sharingSource.Game)) &&
         sharingRoster.Length == session.ShortcutClients.Length &&
         sharingRoster.All(c => session.ShortcutClients.Any(next => Identity.SameCharacterSession(c, next)));
 
+    internal void EndViewKeySharing(nint viewer)
+    {
+        if (sharingSource.Foreground == viewer && sharingSource.Token != 0) shortcutListener?.ResetSharing();
+    }
+
     private void StopSharedKeys()
     {
-        sharingSession?.SendSharedCommand("share-stop");
+        sharingSession?.SendSharedCommand(sharingSource.Command("share-stop"));
         sharingSession = null;
+        sharingSource = default;
         sharingRoster = [];
         heldRecipients.Clear();
     }
@@ -156,7 +164,7 @@ internal sealed partial class TeamBarApplication
     private void ReleaseSharedModifiers(int modifiers)
     {
         if (heldRecipients.Count == 0) return;
-        if (!SameSharingSession() || !sharingSession!.SendSharedCommand("share-modifiers " + modifiers))
+        if (!SameSharingSession() || !sharingSession!.SendSharedCommand(sharingSource.Command("share-modifiers " + modifiers)))
         {
             StopSharedKeys();
             return;
@@ -176,7 +184,7 @@ internal sealed partial class TeamBarApplication
 
     private void PulseSharedKeys()
     {
-        if (heldRecipients.Count > 0 && (!SameSharingSession() || !sharingSession!.SendSharedCommand("share-live")))
+        if (heldRecipients.Count > 0 && (!SameSharingSession() || !sharingSession!.SendSharedCommand(sharingSource.Command("share-live"))))
             StopSharedKeys();
     }
 
@@ -186,31 +194,35 @@ internal sealed partial class TeamBarApplication
         if (sharingSession == null)
         {
             if (!down || AppInputSession.Current is not { SharingReady: true } session) return;
-            sharingWindow = window;
+            var game = GameViewWindows.InteractiveSource(window);
+            // The first key can arrive before the newly activated view's first
+            // timer tick. Open on the dispatcher, never on the keyboard hook.
+            if (game != window && (game == 0 || Control.FromHandle(window) is not GameViewTile tile || !tile.EnsureKeyboardInput())) return;
+            sharingSource = new(window, game, session.ActiveViewToken(window, game));
             sharingSession = session;
             sharingRoster = session.ShortcutClients.ToArray();
         }
-        if (!SameSharingSession() || window != sharingWindow) { StopSharedKeys(); return; }
+        if (!SameSharingSession() || window != sharingSource.Foreground) { StopSharedKeys(); return; }
         var key = SpellOverlayKey.Parse(binding.Chord);
         RoutedTap[] recipients;
         if (down)
         {
-            var plan = keySharing.Plan(sharingRoster, window.ToInt64(), binding.Chord);
+            var plan = keySharing.Plan(sharingRoster, sharingSource.Game.ToInt64(), binding.Chord);
             if (plan.Taps.Length == 0) { ReportKey(plan.Status); return; }
             recipients = plan.Taps;
             heldRecipients[key.Scan] = recipients;
         }
         else if (!heldRecipients.Remove(key.Scan, out recipients!)) return;
 
-        int source = sharingRoster.Single(c => c.Window == window.ToInt64()).ProcessId;
+        int source = sharingRoster.Single(c => c.Window == sharingSource.Game.ToInt64()).ProcessId;
         string command = FormattableString.Invariant($"share {source} {key.Scan} {key.Modifiers} {(down ? 1 : 0)} ") +
             string.Join(" ", recipients.Select(t => t.ProcessId));
-        if (!sharingSession.SendSharedCommand(command))
+        if (!sharingSession.SendSharedCommand(sharingSource.Command(command)))
         {
             StopSharedKeys();
             ReportKey("Key pass-through interrupted · check the sender connection.");
             return;
         }
-        if (down) FlashCharacterIcons(sharingRoster, window, recipients);
+        if (down) FlashCharacterIcons(sharingRoster, sharingSource.Game, recipients);
     }
 }

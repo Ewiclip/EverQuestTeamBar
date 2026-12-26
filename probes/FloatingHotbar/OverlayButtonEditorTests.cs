@@ -102,6 +102,10 @@ internal partial class OverlayButtonEditor
         bool canceled = false;
         GroupCommand? created = null;
         picked = null;
+        var groups = GroupCommand.All.Select(command => new SavedButton(command.Name,
+            new StandaloneButton(1, command.Name, "Saved " + command.Name, characters, personas, [], [])
+                { GroupAction = command.Trigger, Icon = command.ButtonIcon, AllowRepeat = false }, [])).ToArray();
+        saved = [.. saved, .. groups];
         library.HostPicker(new AddActionPicker("", Options(), command => created = command,
             null, _ => [], () => canceled = true, manageLibrary: true));
         try
@@ -116,9 +120,22 @@ internal partial class OverlayButtonEditor
             search.Text = "follow";
             Click(library, "Follow Oak");
             check(picked == saved[1], "Managing a saved action opens its definition directly without placing it.");
+            search.Clear();
+            filter.SelectedItem = "Group commands";
+            Layout(library);
+            check(Descendants(library.PanelRoot).OfType<C.Button>().Count(b => b.Tag is ReusableAction) == groups.Length,
+                "The group filter excludes key sequences with Follow or Assist in their names.");
+            foreach (var group in groups)
+            {
+                Click(library, group.Value.Label);
+                check(picked == group, $"The group filter opens the saved {group.Value.Preset!.Name} action.");
+            }
             Click(library, "Create new");
-            Click(library, GroupCommand.Assist.ButtonLabel);
-            check(created == GroupCommand.Assist, "Creation in the library shares the same group command choices.");
+            foreach (var command in GroupCommand.All)
+            {
+                Click(library, command.ButtonLabel);
+                check(created == command, $"The library can create a {command.Name} action.");
+            }
             var source = Interop.HwndSource.FromHwnd(new Interop.WindowInteropHelper(library).EnsureHandle());
             var escape = new I.KeyEventArgs(I.Keyboard.PrimaryDevice, source, 0, I.Key.Escape) { RoutedEvent = I.Keyboard.KeyDownEvent };
             search.RaiseEvent(escape);
@@ -141,7 +158,7 @@ internal partial class OverlayButtonEditor
             var labels = fields.OfType<C.TextBlock>().Where(t => t.Visibility == W.Visibility.Visible)
                 .Select(t => t.Text).ToArray();
             check(details.Visibility == W.Visibility.Visible && labels.Contains("When clicked") &&
-                labels.Any(t => t.Contains(command.Slash)) &&
+                labels.Any(t => t.Contains(command.DeliveryHint)) &&
                 labels.Any(t => t.Contains("Settings → Keyboard Shortcuts → " + command.Title)) &&
                 !fields.OfType<C.Button>().Any(b => b.Visibility == W.Visibility.Visible),
                 "The pencil explains the group action and points to its shared settings without navigating away.");
@@ -150,31 +167,41 @@ internal partial class OverlayButtonEditor
             var keys = fields.OfType<C.Expander>().Single();
             var rows = (C.StackPanel)keys.Content;
             check(!keys.IsExpanded && rows.Children.Count == 0, "Opening a preset does not look up EQ keys.");
+            if (command == GroupCommand.Invite)
+            {
+                check(keys.Visibility == W.Visibility.Collapsed, "Invite hides social detection and overrides in the pencil.");
+                return;
+            }
             keys.IsExpanded = true;
             Layout(panel);
             check(rows.Children.OfType<C.TextBlock>().Any(t => t.Text.Contains("Connect a Live character")),
                 "The offline pencil explains why it cannot show character bindings.");
         }
 
-        StandaloneButton? groupSaved = null;
-        var preset = value with { GroupAction = GroupCommand.Follow.Trigger, Rules = [], Label = "Follow me",
+        var preset = value with { Rules = [], AllowRepeat = false,
             TargetRequirement = TargetRequirement.Any, StopOnTargetChange = false, RepeatInterval = null };
-        StandaloneButtons.Validate(preset);
-        var groupEditor = (OverlayButtonEditor)CreateEditor(theme, preset, false, 1, b => groupSaved = b);
-        try
+        foreach (var command in new[] { GroupCommand.Follow, GroupCommand.Invite })
         {
-            Layout(groupEditor);
-            check(!Descendants(groupEditor.PanelRoot).OfType<ButtonSequenceEditor>().Any(),
-                "Preset pencil editing keeps the shared command without showing custom sequences.");
-            Find<C.TextBox>(groupEditor, "Button name").Text = "Gather up";
-            CheckPresetDetails(groupEditor, GroupCommand.Follow);
-            check(groupSaved is null, "Inspecting Follow bindings keeps the edited button pending.");
-            Click(groupEditor, "Done");
-            check(groupSaved is { Label: "Gather up", Rules.Length: 0 } && groupSaved.Preset == GroupCommand.Follow,
-                "A renamed pencil preset retains the follow command.");
+            var singlePreset = preset with { GroupAction = command.Trigger, Label = command.ButtonLabel, Icon = command.ButtonIcon };
+            StandaloneButtons.Validate(singlePreset);
+            StandaloneButton? groupSaved = null;
+            var groupEditor = (OverlayButtonEditor)CreateEditor(theme, singlePreset, false, 1, b => groupSaved = b,
+                advanced: _ => new C.TextBlock { Text = "Fixture shortcuts" });
+            try
+            {
+                Find<C.TextBox>(groupEditor, "Button name").Text = "Gather up";
+                CheckPresetDetails(groupEditor, command);
+                var fields = Descendants(groupEditor.PanelRoot).OfType<SequenceActionEditor>().Single();
+                check(fields is { Repeat: null, Advanced: null } && !Descendants(groupEditor.PanelRoot).OfType<ButtonSequenceEditor>().Any(),
+                    $"The {command.Name} pencil omits repeat, saved-button shortcuts and custom sequences.");
+                check(groupSaved is null, $"Inspecting {command.Name} keeps the edited label pending.");
+                Click(groupEditor, "Done");
+                check(groupSaved is { Label: "Gather up", Rules.Length: 0, CanRepeat: false } && groupSaved.Preset == command,
+                    $"A renamed pencil preset retains the {command.Name} command.");
+            }
+            finally { groupEditor.Close(); }
         }
-        finally { groupEditor.Close(); }
-        var assistPreset = preset with { GroupAction = GroupCommand.Assist.Trigger, Label = "Assist me" };
+        var assistPreset = preset with { GroupAction = GroupCommand.Assist.Trigger, Label = "Assist me", AllowRepeat = true };
         StandaloneButton? assistSaved = null;
         var assistEditor = (OverlayButtonEditor)CreateEditor(theme, assistPreset, false, 1, b => assistSaved = b,
             advanced: _ => new C.TextBlock { Text = "Fixture shortcuts" });

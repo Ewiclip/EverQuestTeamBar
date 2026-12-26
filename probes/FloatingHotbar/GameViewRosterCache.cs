@@ -1,9 +1,8 @@
-// Discovery can temporarily lose a character during zoning. Retain only a
-// recent positive identification for an already occupied, still-open window.
-internal sealed class GameViewRosterCache(GameViewLayout layout, Func<long>? clockMilliseconds = null)
+// Zoning can outlast any fixed grace period. Keep only the window assignment
+// verified in this layout. Input and character discovery have their own checks.
+internal sealed class GameViewRosterCache(GameViewLayout layout, Func<bool> detectionEnabled)
 {
-    internal const int GraceMilliseconds = 10_000;
-    private readonly (GameViewWindow Key, long ConfirmedAt)?[] verified = new (GameViewWindow, long)?[layout.Characters.Length];
+    private readonly (GameViewWindow Key, string Name)?[] verified = new (GameViewWindow, string)?[layout.Characters.Length];
 
     internal GameSession?[] ResolveOpenWindows(GameSession[] windows, Func<Discovery> discover, IReadOnlyList<GameSession?> previous)
     {
@@ -21,7 +20,7 @@ internal sealed class GameViewRosterCache(GameViewLayout layout, Func<long>? clo
     {
         var resolved = layout.Resolve(windows, discovery.Clients, previous);
         var occupied = resolved.OfType<GameSession>().Select(GameViewWindow.From).ToHashSet();
-        long now = clockMilliseconds?.Invoke() ?? Environment.TickCount64;
+        bool detecting = detectionEnabled();
         for (int i = 0; i < resolved.Length; i++)
         {
             string name = layout.Characters[i];
@@ -29,12 +28,18 @@ internal sealed class GameViewRosterCache(GameViewLayout layout, Func<long>? clo
             if (resolved[i] is { } found)
             {
                 var key = GameViewWindow.From(found);
-                verified[i] = discovery.Clients.Any(c => key.Matches(c) && SameName(c)) ? (key, now) : null;
+                // Explicit assignments are resolved afresh. Removing one must
+                // not turn it into an automatic assignment on the next scan.
+                verified[i] = detecting && discovery.Clients.Any(c => !c.UserAssigned && key.Matches(c) && SameName(c))
+                    ? (key, name) : null;
                 continue;
             }
-            if (discovery.Errors.Length != 0 && verified[i] is { } last && now - last.ConfirmedAt < GraceMilliseconds &&
+            // Both a failed read and a scan with no player can occur while
+            // loading. Require the exact live PID, process start and HWND on
+            // every pass, and yield immediately to any conflicting identity.
+            if (detecting && verified[i] is { } last && string.Equals(last.Name, name, StringComparison.OrdinalIgnoreCase) &&
                 previous.Count == resolved.Length && previous[i] is { } prior && GameViewWindow.From(prior) == last.Key &&
-                !discovery.Clients.Any(c => last.Key.Matches(c) || SameName(c)) &&
+                !discovery.Clients.Any(c => c.ProcessId == last.Key.ProcessId || SameName(c)) &&
                 windows.FirstOrDefault(w => GameViewWindow.From(w) == last.Key) is { } live && occupied.Add(last.Key))
             {
                 resolved[i] = live;

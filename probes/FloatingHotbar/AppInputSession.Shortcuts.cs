@@ -19,7 +19,7 @@ internal sealed partial class AppInputSession
     }
     internal Task<bool> SendGroupStep(GroupCommand command, RoutedTap[] taps, Func<bool> valid) =>
         Ready ? workspace.SendGroupStep(command, taps, valid) : Task.FromResult(false);
-    internal FloatingWorkspace.GroupReservation ReserveGroupInput() => workspace.ReserveGroupInput();
+    internal FloatingWorkspace.GroupReservation ReserveGroupInput(GroupCommand command) => workspace.ReserveGroupInput(command);
     internal bool SendSharedCommand(string command) => !IsClosed && workspace.SendSharedCommand(command);
     internal void CancelShortcutRepeats() { if (!IsClosed) workspace.CancelShortcutRepeats(); }
     internal string RunButtonShortcut(string action, Action<ShortcutIgnoreReason>? ignored = null)
@@ -41,12 +41,13 @@ internal sealed partial class FloatingWorkspace
     internal bool SendSharedCommand(string command)
     {
         if (!connected || backend == null || !sharedKeysSupported) return false;
-        if (command != "share-stop" && !SharingReady) return false;
+        if (!SharingReady && command != "share-stop" &&
+            !(command.StartsWith("share-view ", StringComparison.Ordinal) && command.EndsWith(" share-stop", StringComparison.Ordinal))) return false;
         try { backend.Send(command); return true; }
         catch (InvalidOperationException) { return false; }
     }
 
-    internal sealed class GroupReservation(FloatingWorkspace owner, long revision) : IDisposable
+    internal sealed class GroupReservation(FloatingWorkspace owner, long revision, bool pausesQueue) : IDisposable
     {
         private bool released;
         internal bool Valid => !released && owner.inputRevision == revision && owner.Ready && !owner.cancelInFlight;
@@ -64,6 +65,8 @@ internal sealed partial class FloatingWorkspace
         {
             if (released) return;
             released = true;
+            if (pausesQueue && --owner.inviteReservations == 0)
+                owner.queuePausedMilliseconds += owner.TapClock() - owner.queuePausedAt;
             if (--owner.groupReservations == 0 && owner.Ready)
             {
                 owner.nextSequenceCheck = 0;
@@ -72,11 +75,13 @@ internal sealed partial class FloatingWorkspace
         }
     }
 
-    internal GroupReservation ReserveGroupInput()
+    internal GroupReservation ReserveGroupInput(GroupCommand? command = null)
     {
+        bool pausesQueue = command == GroupCommand.Invite;
+        if (pausesQueue && ++inviteReservations == 1) queuePausedAt = TapClock();
         groupReservations++;
         priorityRevision++;
-        return new(this, inputRevision);
+        return new(this, inputRevision, pausesQueue);
     }
 
     internal Task<bool> SendGroupStep(GroupCommand command, RoutedTap[] taps, Func<bool> valid)
@@ -87,7 +92,7 @@ internal sealed partial class FloatingWorkspace
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         busy = true;
         BeginTapSequence(taps, sourceValid: valid, stepCompletion: completion);
-        Write(command == GroupCommand.Assist ? "assist_step" : "follow_step", new { clients = taps.Select(t => t.ProcessId) });
+        Write(command.Name.ToLowerInvariant() + "_step", new { clients = taps.Select(t => t.ProcessId) });
         return completion.Task;
     }
     internal bool OwnsShortcutWindow(nint window, uint pid) =>

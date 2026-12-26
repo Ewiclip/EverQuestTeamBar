@@ -1,5 +1,18 @@
 # Team Bar release history
 
+## 0.1.0-beta.46
+
+- Close EverQuest before installing this update so each client loads the updated input components.
+- Keep repeats running on background characters while you hold Shift, Ctrl or Alt on the active character. Each background window uses only the modifiers in its own actions and keys you share with it.
+- Invite your connected characters with the Invite team button or the Invite all to sender shortcut. Keep EQ chat clear. Team Bar checks the pending inviter in EQ before accepting, skips unrelated invitations and leaves unverified invitations for manual acceptance. Game logging is optional. Thanks to @fadwen for PR #23.
+- Screens now shows every connected monitor, including unused ones. Select one to edit it or choose All screens for the full layout. Assign characters and the master directly in the preview, compare swap button styles and review changes before applying.
+- New layouts use Preserve current UI to keep each character’s EQ resolution and windowed or maximized layout. Maintain aspect ratio fits each view without stretching. Turn it off to fill the slot, or choose Resize EQ windows to let EQ resize its UI.
+- Existing layouts keep their settings. Advanced scaling includes Match master and Custom resolution, with sizes from a display, a character, a saved UI preview or your own dimensions.
+- In Preserve current UI and Custom resolution, leave Quick Swap off to control scaled views directly or turn it on to promote a preview. Clicks and drags work across the full picture, including both edges. Key and mouse pass-through respect your settings, and the activating click stays with that character. Mouse wheel support is experimental and local to the focused view.
+- Use windowed EQ with a connected sender for interactive scaling. The full-size games sit behind a shared background on the starred display. If there is no room, choose a smaller custom resolution.
+- Switch to Character shortcuts and class badges bring the selected character forward and swap it into the master slot when one is assigned. Characters keep their screen slots while zoning.
+- Keyboard icons and swap buttons stay above their scaled views as you switch focus or swap characters. Overlap Taskbar keeps affected views and their controls above the taskbar, including docks and floating buttons. Pinned views and controls can also cover other apps.
+
 ## 0.1.0-beta.45
 
 - Close EverQuest and Team Bar before installing this update so Setup can replace the keyboard sender.

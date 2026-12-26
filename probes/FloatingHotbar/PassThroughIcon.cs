@@ -169,10 +169,19 @@ internal sealed class PassThroughIcon : Form
         {
             CancelPress();
             if (Visible) Hide();
+            Owner = null;
             return;
         }
+        // A tile may already be pinned when this icon first appears, before
+        // stacking has seen it. Never attach a popup to an external EQ window.
+        var tile = surface != 0 ? Control.FromHandle(surface) as GameViewTile : null;
+        bool attaching = Owner != tile || !Visible;
+        if (Owner != tile) Owner = tile;
         if (!Visible) Show();
+        // The marker can still describe the previous slot during a swap.
+        pinned |= tile != null ? GameViewStacking.IsTopmost(surface) : GameViewStacking.PinnedBySlot(Handle);
         if (GameViewStacking.IsTopmost(Handle) != pinned) GameViewStacking.SetBand(Handle, pinned);
+        if (attaching && tile != null) GameViewStacking.KeepSlotControlsAbove(tile);
     }
 
     protected override void OnMouseDown(MouseEventArgs e)

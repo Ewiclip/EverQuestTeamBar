@@ -55,6 +55,11 @@ internal sealed partial class TeamBarApplication
         await SwitchCharacter(name, () => [replacement], c => c, () => ++reads == 1 ? 111 : 222,
             (_, _) => throw new InvalidOperationException("No switch after focus changed."));
         check(IgnoredShortcuts[0].Contains("Focus changed"), "Changing focus during verification cancels the switch.");
+        bool selected = false;
+        await SwitchCharacter(name, () => [replacement], c => c, () => (nint)replacement.Window,
+            (window, pid) => selected = window == replacement.Window && pid == replacement.ProcessId);
+        check(selected && IgnoredShortcuts.Count == 4,
+            "A switch still selects the already focused EQ character so its secondary slot can be promoted.");
         RecordIgnoredShortcut(name, ShortcutIgnoreReason.Chat);
         RecordIgnoredShortcut(name, ShortcutIgnoreReason.Chat);
         check(IgnoredShortcuts.Count == 5 && IgnoredShortcuts[0].Contains("EQ chat") &&

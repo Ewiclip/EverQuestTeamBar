@@ -59,7 +59,8 @@ internal sealed class GameViewLaunchGuard(string journalPath, Func<int, long, bo
     }
 
     private bool Valid(Claim? c) => c?.Position is { } p && c.Pid > 0 && c.Started > 0 &&
-        p.Width > 0 && p.Height > 0 && p.ParkedY < p.SafeY && Path.IsPathFullyQualified(c.Ini) &&
+        p.Width > 0 && p.Height > 0 && p.ParkedY < p.SafeY && (p.SafeX is null || p.SafeX > p.X) &&
+        Path.IsPathFullyQualified(c.Ini) &&
         string.Equals(Path.GetFileName(c.Ini), "eqclient.ini", StringComparison.OrdinalIgnoreCase) &&
         (!installationScoped || (EqIconInstallation.IsLocalPath(c.Ini) &&
             string.Equals(Path.GetFileName(journalPath), ScreenInstallation.RecoveryName(journalName, Path.GetDirectoryName(c.Ini)!),
@@ -94,14 +95,9 @@ internal sealed class GameViewLaunchGuard(string journalPath, Func<int, long, bo
         stamps.Remove(claim.Ini);
     }
 
-    internal bool TryFind(string ini, Rectangle frame, Size client, out int safeTop)
-    {
-        var tops = Load().Where(c => string.Equals(c.Ini, ini, StringComparison.OrdinalIgnoreCase))
-            .Select(c => c.Position).Where(p => p.X == frame.X && p.ParkedY == frame.Y &&
-                p.Width == client.Width && p.Height == client.Height).Select(p => p.SafeY).Distinct().Take(2).ToArray();
-        safeTop = tops.Length == 1 ? tops[0] : frame.Top;
-        return tops.Length == 1;
-    }
+    internal bool TryFind(string ini, Rectangle frame, Size client, out Point safe) =>
+        EqLaunchPosition.TryResolve(Load().Where(c => string.Equals(c.Ini, ini, StringComparison.OrdinalIgnoreCase))
+            .Select(c => c.Position), frame.Location, client, out safe);
 
     internal void Poll(bool force = false)
     {

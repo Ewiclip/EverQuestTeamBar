@@ -69,6 +69,12 @@ internal sealed partial class Backend
             Check(first.RawMouse(25,-12,1,false) && first.TickMouse()==0 && !first.ReadMouse(101,out _),
                 "Disabled mouse packets cannot produce receiver snapshots.");
             Check(first.ConfigureMouse(false,[]),"Mouse stop is idempotent and independent of keyboard commands.");
+            Check(System.Runtime.InteropServices.Marshal.SizeOf<ViewPacket>() == 56 && first.nativeHost?.HasViewExport == true,
+                "The native controller must expose the interactive view ABI.");
+            foreach (ViewOperation operation in Enum.GetValues<ViewOperation>())
+                Check(!first.ViewInput(new() { Token = 1, Op = operation, Viewer = 1, Target = 2, Pid = 101, X = 1720, Y = 720 }),
+                    "An input-free host cannot acquire or control a view with " + operation);
+            Check(first.TickMouse() == 0, "A rejected view left the mouse relay active.");
 
 
             using (var competing = new Backend(library))
@@ -95,6 +101,7 @@ internal sealed partial class Backend
                 "Periodic native status was not delivered through the managed reader.");
             first.Dispose();
             await Stopped().ConfigureAwait(false);
+            Check(!first.ViewInput(new() { Token = 1, Op = ViewOperation.Pulse }), "A stopped host renewed a viewer.");
             Reject(() => first.Send("cancel"), "A disposed backend accepted a command.");
             int afterStop = firstMessages.History.Count;
             await Task.Delay(75).ConfigureAwait(false);
@@ -165,6 +172,11 @@ internal sealed partial class Backend
     private static void ForceNativeTestCollection()
     {
         GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+    }
+
+    private sealed partial class NativeHost
+    {
+        internal bool HasViewExport => sendView != null;
     }
 
     private sealed class NativeTestMessages

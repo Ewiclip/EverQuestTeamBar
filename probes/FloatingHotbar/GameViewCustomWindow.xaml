@@ -88,6 +88,9 @@
         </StackPanel>
        </Grid>
        <TextBlock x:Name="FieldHint" Style="{DynamicResource Hint}" Margin="0,6,0,0" Visibility="Collapsed"/>
+       <CheckBox x:Name="MaintainAspectRatio" Content="Maintain Aspect Ratio" Margin="0,12,0,0"
+                 Style="{DynamicResource FloatingToggle}" Click="MaintainAspectRatio_Click"/>
+       <TextBlock x:Name="AspectHint" Style="{DynamicResource Hint}" Margin="0,4,0,0" TextWrapping="Wrap"/>
        <Button x:Name="RemoveWindow" Content="Remove window" Style="{DynamicResource Quiet}" HorizontalAlignment="Left"
                Foreground="{DynamicResource WarningText}" Margin="0,8,0,0" Padding="4,6" Click="Remove_Click"/>
       </StackPanel>

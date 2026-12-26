@@ -13,6 +13,8 @@ internal sealed partial class GameViewPlacements
     private sealed record Request(nint Handle, int Pid, long Started, string Character, Rectangle Target, bool Maximized,
         bool HideTitleBars, bool PreserveMaximizedHud)
     {
+        internal bool PreserveCurrentUi { get; init; }
+
         internal bool Owns(Entry entry) => entry.Window == Handle.ToInt64() && entry.Pid == Pid && entry.Started == Started;
 
         internal void VerifySession()
@@ -58,6 +60,7 @@ internal sealed partial class GameViewPlacements
     internal bool MatchesActiveSlot(nint window, Rectangle target)
     {
         if (!current.TryGetValue(window, out var request) || request.Target != target) return false;
+        if (request.PreserveCurrentUi && IsZoomed(window) != request.Maximized) return false;
         if (!nativeMaxima.TryGetValue(request, out var maximum)) return OccupiesSlot(window, target) &&
             (!request.HideTitleBars || ClientBounds(window, request.Pid) == target);
         return IsZoomed(window) && OccupiesSlot(window, maximum.Painted) && ClientBounds(window, request.Pid) == maximum.Client;
@@ -65,7 +68,8 @@ internal sealed partial class GameViewPlacements
 
     internal Rectangle[] PrepareSources((nint Handle, int Pid)[] sources, string[] characters, Rectangle[] targets,
         nint maximizedSource = 0, Rectangle[]? screenSurfaces = null, bool hideTitleBars = false,
-        bool overlapRendererRefreshes = false, bool preserveWholeMasterHud = false)
+        bool overlapRendererRefreshes = false, bool preserveWholeMasterHud = false, bool[]? projected = null,
+        GameViewSourceUi[]? preserved = null)
     {
         if (sources.Length != targets.Length || sources.Length != characters.Length ||
             sources.Select(s => s.Handle).Distinct().Count() != sources.Length || targets.Any(r => r.Width <= 0 || r.Height <= 0))
@@ -80,9 +84,11 @@ internal sealed partial class GameViewPlacements
             GameViewWindows.SourceSize(h, pid);
             using var process = Process.GetProcessById(pid);
             var screen = Screen.FromRectangle(targets[i]);
-            bool maximize = h == maximizedSource && ClientSessions.IsEverQuestWindow(h);
-            var request = new Request(h, pid, process.StartTime.ToUniversalTime().Ticks, characters[i], targets[i], maximize, hideTitleBars,
-                maximize && preserveWholeMasterHud && (targets[i] == screen.Bounds || targets[i] == screen.WorkingArea));
+            bool maximize = preserved != null ? preserved[i].Maximized :
+                h == maximizedSource && ClientSessions.IsEverQuestWindow(h);
+            var request = new Request(h, pid, process.StartTime.ToUniversalTime().Ticks, characters[i], targets[i], maximize, hideTitleBars || projected?[i] == true,
+                maximize && preserveWholeMasterHud && (targets[i] == screen.Bounds || targets[i] == screen.WorkingArea))
+                { PreserveCurrentUi = preserved != null };
             if (!entries.Any(request.Owns) && !HasDefaultRegion(h, pid, ReadRegion(h)))
                 throw new InvalidOperationException($"{request.Character} already has a custom window shape. Restore its normal window before applying a layout.");
             next[i] = request;
@@ -200,6 +206,25 @@ internal sealed partial class GameViewPlacements
         }).ToArray();
     }
 
+    // EQ writes the outer frame origin and the client dimensions to eqclient.ini.
+    // An oversized renderer can have its title above or left of the selected display.
+    internal static GameViewLaunchPosition? LaunchPosition(Rectangle outer, Rectangle target, Rectangle workArea, Rectangle[] displays)
+    {
+        var display = displays.FirstOrDefault(d => d.Contains(workArea));
+        if (!display.IsEmpty && target.IntersectsWith(display) &&
+            !displays.Any(d => d != display && d.IntersectsWith(target)) &&
+            (target.Left < display.Left || target.Top < display.Top))
+        {
+            int x = target.Left < display.Left ? workArea.Left : outer.X;
+            return new(outer.X, outer.Y, target.Width, target.Height, Math.Max(outer.Y + 1, workArea.Top), x);
+        }
+
+        // Retain the earlier above-desktop and hidden-caption Y-only signatures.
+        int safeY = target.Bottom <= displays.Min(s => s.Top) ? workArea.Top :
+            ReachableRestoreBounds(outer, outer, target, target.Top, displays).Frame.Y;
+        return safeY > outer.Y ? new(outer.X, outer.Y, target.Width, target.Height, safeY) : null;
+    }
+
     private FittedWindow Fit(Request request, HashSet<nint>? activating = null)
     {
         var (window, pid, started, character, target, _, hideTitleBars, _) = request;
@@ -284,17 +309,25 @@ internal sealed partial class GameViewPlacements
                     GameViewWindows.FlushComposition();
                 }
                 var outer = OuterForSlot(window, pid, target, hideTitleBars);
-                if (hideTitleBars && entries[index].InstallationDirectory is { } directory && ClientSessions.IsEverQuestWindow(window))
+                if (hideTitleBars && entries[index].InstallationDirectory is { } directory && ClientSessions.IsEverQuestWindow(window) &&
+                    LaunchPosition(outer, target, destination.WorkingArea, Screen.AllScreens.Select(s => s.Bounds).ToArray()) is { } position)
                 {
-                    // EQ can save the parked position at logout. Claim only this
-                    // exact normal placement when its caption is outside all screens.
-                    var reachable = ReachableRestoreBounds(outer, outer, target, target.Top,
-                        Screen.AllScreens.Select(s => s.Bounds));
-                    if (reachable.Frame != outer)
-                        GameViewLaunchGuard.ForDirectory(directory).Record(Path.Combine(directory, "eqclient.ini"), pid, started,
-                            new GameViewLaunchPosition(outer.X, outer.Y, target.Width, target.Height, reachable.Frame.Y));
+                    GameViewLaunchGuard.ForDirectory(directory).Record(Path.Combine(directory, "eqclient.ini"), pid, started, position);
                 }
                 if (Bounds(window) != outer) PositionOuter(window, character, outer, exactSize);
+            }
+            // A move alone must not trigger EQ's interactive resize handler:
+            // it can reload even a same-sized UI and discard unsaved positions.
+            if (request.PreserveCurrentUi && IsZoomed(window) == wantMaximized &&
+                ClientBounds(window, pid).Size == target.Size && !entry.OwnsFittedMaximum)
+            {
+                var outer = OuterForSlot(window, pid, target, true);
+                PositionOuter(window, character, outer, exactSize: true);
+                GameViewWindows.FlushComposition();
+                if (!Fits() || IsZoomed(window) != wantMaximized)
+                    throw new InvalidOperationException($"{character} could not retain its current UI on that display. " +
+                        $"Expected {target} (maximized {wantMaximized}), got {ClientBounds(window, pid)} (maximized {IsZoomed(window)}).");
+                return new(request, index, wantMaximized, fittedMaximum, false);
             }
             if (wantMaximized)
             {
@@ -305,6 +338,8 @@ internal sealed partial class GameViewPlacements
                 GameViewWindows.FlushComposition();
                 if (!wantMaximized || !IsZoomed(window) || !Fits())
                 {
+                    if (request.PreserveCurrentUi)
+                        throw new InvalidOperationException($"{character} could not retain its original maximized EQ resolution.");
                     if (request.PreserveMaximizedHud)
                         throw new InvalidOperationException($"{character} could not keep its maximized EQ UI in the master slot.");
                     // Keep a refusal for this exact window and slot until it

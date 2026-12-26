@@ -54,14 +54,19 @@ internal sealed partial class TeamBarApplication
     private Task<ShortcutFocus> CheckShortcutFocus(ShortcutBinding binding, nint foreground)
     {
         if (GetWindowThreadProcessId(foreground, out uint owner) == 0) return Task.FromResult(ShortcutFocus.Blocked);
+        // A scaled view is an EQ input surface. Query that character's chat
+        // state while verifying that the same viewer retains real focus.
+        var logical = GameViewWindows.InteractiveSource(foreground);
+        if (logical != foreground && GetWindowThreadProcessId(logical, out owner) == 0)
+            return Task.FromResult(ShortcutFocus.Blocked);
         // Team Bar text boxes and recorders are already handled by CanUseShortcut.
         if (owner == Environment.ProcessId) return Task.FromResult(ShortcutFocus.Game);
         var session = AppInputSession.Current;
-        var window = ShortcutWindow(binding, foreground, session);
+        var window = ShortcutWindow(binding, logical, session);
         var client = session?.ShortcutClients.FirstOrDefault(c => c.Window == window.ToInt64() && c.ProcessId == owner);
         bool toggle = KeyboardShortcuts.IsSharingToggle(binding.Action);
         bool localSwitch = KeyboardShortcuts.IsSwitch(binding.Action);
-        if (toggle) client ??= AppInputSession.LoadingToggleWindow(foreground, owner);
+        if (toggle) client ??= AppInputSession.LoadingToggleWindow(logical, owner);
         if (client == null && !localSwitch) return Task.FromResult(ShortcutFocus.Blocked);
         bool localToggle = toggle && client is { UserAssigned: false };
         return Task.Run(() =>
@@ -78,7 +83,7 @@ internal sealed partial class TeamBarApplication
                     return ShortcutFocus.Blocked;
                 var focus = EqUiChatReader.ReadShortcutFocus(source, localToggle);
                 return (localSwitch || localToggle || AppInputSession.Current == session) && Native.GetForegroundWindow() == foreground &&
-                    GetWindowThreadProcessId(foreground, out uint currentOwner) != 0 && currentOwner == owner
+                    GetWindowThreadProcessId(logical, out uint currentOwner) != 0 && currentOwner == owner
                     ? focus : ShortcutFocus.Blocked;
             }
             catch (Exception error) when (GroupCommandRunner.ReadFailure(error))
@@ -93,6 +98,7 @@ internal sealed partial class TeamBarApplication
 
     private ShortcutIgnoreReason? ShortcutBlock(ShortcutBinding binding, nint foreground)
     {
+        foreground = GameViewWindows.InteractiveSource(foreground);
         if (disposed || exiting || foreground == 0 || GetWindowThreadProcessId(foreground, out uint owner) == 0)
             return ShortcutIgnoreReason.FocusUnavailable;
         if (EqUiInputPause.Active) return ShortcutIgnoreReason.LayoutChange;

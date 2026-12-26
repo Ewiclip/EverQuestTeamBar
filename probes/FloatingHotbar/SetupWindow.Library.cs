@@ -49,7 +49,8 @@ public partial class SetupWindow
             return group.ManagementName + " " + string.Join(" ", group.Buttons.Select(p => standaloneDrafts.FirstOrDefault(b => b.Id == p.ButtonId))
                 .OfType<ButtonDraft>().Select(SearchText));
         var button = (ButtonDraft)item;
-        return button.ManagementName + " " + string.Join(" ", button.Rules.Select(r => r.Key + " " + TeamEditing.SelectorLabel(team, r.Target)))
+        return button.ManagementName + " " + button.Document?.Preset?.Name + " "
+            + string.Join(" ", button.Rules.Select(r => r.Key + " " + TeamEditing.SelectorLabel(team, r.Target)))
             + " " + string.Join(" ", button.ShowFor.Select(t => TeamEditing.SelectorLabel(team, t)));
     }
     private void DuplicateButton_Click(object sender, W.RoutedEventArgs e) => Act(() =>

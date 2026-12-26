@@ -63,28 +63,17 @@ internal sealed partial class GameViewSession
                 button = new(this, slot, client);
                 swapButtons.Add(slot, button);
             }
-            var area = view.Slots[slot];
-            if (tiles[slot] is { } tile && tile.TryGetDisplayedClient(out var displayed))
-                area = Rectangle.Intersect(area, displayed);
-            else if (tiles[slot] is null)
-                area = Rectangle.Intersect(area, GameViewPlacements.ClientBounds(client.Handle, client.Pid));
-            if (area.Width <= 0 || area.Height <= 0)
+            if (!MeasureTile(client, tiles[slot], view.Slots[slot], true, out _, out var area, out _))
             {
                 button.Widget.Relock();
                 button.Widget.Hide();
+                button.Widget.Owner = null;
                 continue;
             }
             string? text = view.Layout.SwapButtonStyle == GameViewSwapButtonStyle.Icon ? null :
                 view.Layout.SwapButtonLabel(client.Name);
-            button.Widget.Present(area, client.Name, text, view.ButtonPositions[slot]);
+            button.Widget.Present(area, client.Name, text, view.ButtonPositions[slot], tiles[slot]);
         }
-    }
-
-    internal void UnpinSwapButtons()
-    {
-        foreach (var button in swapButtons.Values)
-            if (button.Widget.Visible && GameViewStacking.IsTopmost(button.Widget.Handle))
-                GameViewStacking.SetBand(button.Widget.Handle, false);
     }
 
     private void MoveSwapButton(SlotButton button, RelativePosition point)
@@ -101,6 +90,33 @@ internal sealed partial class GameViewSession
         }
     }
 
+    // A class badge or character shortcut explicitly selects a player. Ordinary
+    // focus changes and clicks in an interactive view still obey Quick Swap.
+    internal static bool SelectCharacter(nint window, int pid) =>
+        TeamBarApplication.Current?.ActiveGameViewSession?.SelectCharacterSlot(window, pid)
+        ?? GameViewWindows.FocusForPreviewClick(window, pid);
+
+    internal bool? SelectCharacterSlot(nint window, int pid)
+    {
+        if (ended || plan is not { } before || !before.Homes.Any(c => c?.Handle == window)) return null;
+        if (updating || AutomaticPromotionSuspended || WaitingForGameDialog || !GameViewWindows.Available(window, pid))
+            return false;
+
+        using var scope = trace?.Enter("select character");
+        CheckWindows();
+        if (ended || plan is not { } current || current.Layout != before.Layout) return false;
+        // A previous swap changes the order, not the saved home assignments.
+        int index = current.SlotOf(window);
+        if (index < 0 || current.At(index)?.Pid != pid) return false;
+        int master = current.Layout.MasterSlot ?? current.Layout.SwapTargetIndex;
+        try { return SelectSlot(index, master); }
+        catch (InvalidOperationException error) when (!ended)
+        {
+            SetPreviewNotice(error.Message);
+            return false;
+        }
+    }
+
     private void SelectSwapButton(SlotButton button)
     {
         using var scope = trace?.Enter("swap button click");
@@ -113,10 +129,8 @@ internal sealed partial class GameViewSession
             current.At(index) != client || !GameViewWindows.Available(client.Handle, client.Pid)) return;
         try
         {
-            // Selecting the current master is a focus action and never triggers a resize.
-            bool focused = index == current.Layout.SwapTargetIndex
-                ? GameViewWindows.TryFocus(client.Handle) : Promote(index);
-            if (focused && Native.GetForegroundWindow() == client.Handle)
+            bool focused = SelectSlot(index, current.Layout.SwapTargetIndex) ?? ActivateSurface(client.Handle);
+            if (focused && GameViewWindows.InputRoot(Native.GetForegroundWindow()) == client.Handle)
                 AppInputSession.Current?.NoteCharacterSelection(client.Handle, client.Pid);
             SetPreviewNotice(focused ? null : previews[index]?.WaitingForPicture == true
                 ? $"Waiting for {client.Name}'s live preview to settle. Try again shortly."

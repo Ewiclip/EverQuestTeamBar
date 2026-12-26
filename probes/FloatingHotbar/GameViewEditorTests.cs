@@ -31,6 +31,10 @@ internal static class GameViewEditorTests
     {
         var left = new GameViewMonitor("Left", new(-1600, 0, 1600, 900), new(-1600, 0, 1600, 860), false, "left-panel");
         var right = new GameViewMonitor("Right", new(0, 0, 1920, 1080), new(0, 0, 1920, 1040), true, "right-panel");
+        var scaled = new GameViewClientResolution("Cleric", new(-700, 40, 800, 350), new(3400, 1400));
+        check(scaled.Label([right, left with { Device = @"\\.\DISPLAY2" }]) == "Screen 2 – Cleric (Current)  ·  3400 × 1400" &&
+            (scaled with { Visible = new(-3000, 0, 800, 350) }).Label([right, left]) is null,
+            "The visible slot identifies the screen, the EQ client supplies its full resolution and offscreen windows are skipped.");
         var paladin = new GameViewWindow(10, 100, 20);
         var cleric = new GameViewWindow(11, 110, 21);
         var manual = new GameViewWindow(12, 120, 22);
@@ -75,6 +79,12 @@ internal static class GameViewEditorTests
         check(draft.Build(original.Name) is { AddSwapButton: true, SwapOnClick: false, SwapTargetIndex: 0 } &&
             draft.PreviewSlots(leftPlan)[0].SwapTarget,
             "Moving the star in button-only mode keeps ordinary clicks independent of swaps.");
+        draft.AddSwapButton = false;
+        draft.MatchMasterResolution = true;
+        draft.SetMaster(rightPlan, 1);
+        check(draft.Build(original.Name) is { SwapOnClick: false, AddSwapButton: false, MasterSlot: 3 } &&
+            draft.PreviewSlots(rightPlan)[1].SwapTarget,
+            "Match master lets the user choose the reference screen independently of Quick Swap.");
 
         var liveCharacters = new Dictionary<GameViewWindow, string> { [manual] = "Bard" };
         GameViewLayout MoveDetected(string oldName, string movedName)
@@ -160,6 +170,8 @@ internal sealed partial class TeamBarApplication
             }
 
             OpenScreens();
+            GameViewScreenMapTests.Run(setup, check);
+            GameViewOverviewTests.Run(setup, check, profile);
             check(setup.ScreensTab.IsEnabled && setup.ScreensView.IsVisible && !setup.ReviewRoot.IsVisible &&
                 setup.NewScreenLayout.IsEnabled && setup.EmptyScreenLayouts.IsVisible &&
                 !setup.ApplyScreenLayout.IsVisible && !setup.EndScreenLayout.IsVisible && !setup.SettingsFooter.IsVisible,
@@ -175,24 +187,62 @@ internal sealed partial class TeamBarApplication
                 "Selecting Screens from Settings opens the layouts directly.");
             setup.ShowHotKeys();
 
+            var uiSource = Path.Combine(Path.GetDirectoryName(profile)!, "UI_Test_Example_SHM.ini");
+            const string uiText = "[Main]\nUISkin=dark\n[PlayerWindow]\nXPosWindowed=25\nYPosWindowed=40\nWidthWindowed=180\nHeightWindowed=90\nShow=1\n";
+            File.WriteAllText(uiSource, uiText);
+            var uiStore = new EqUiProfileStore(profile + ".uis", Path.GetFullPath);
+            var sample = uiStore.Save("Wide HUD", uiSource, 3440, 1440);
+            var monitor = GameViewMonitor.Connected().First();
+            var picker = new GameViewResolutionWindow(setup, null,
+                [new(sample.Metadata.Id, "Windowed", 3440, 1440)], uiStore,
+                [new("Paladin", monitor.Bounds, new(3400, 1400)), new("Bard", monitor.Bounds, new(3400, 1400))])
+                { ShowActivated = false };
+            picker.Show();
+            try
+            {
+                WaitForWindowPoll(() => picker.Picture.Children.Count > 0);
+                check(picker.Chosen == new GameViewResolution(3440, 1440) && picker.Picture.Children.Count == 1 &&
+                    picker.Confirm.IsEnabled && File.ReadAllText(uiSource) == uiText,
+                    "A saved EQ UI supplies its canvas dimensions and HUD preview without changing the source INI.");
+                picker.Sources.SelectedIndex = 1;
+                check(picker.Chosen == new GameViewResolution(3400, 1400) && picker.Picture.Children.Count == 0 &&
+                    picker.Sources.Items[1].ToString()!.Contains("Paladin (Current)") &&
+                    picker.Sources.Items[2].ToString()!.Contains("Bard (Current)"),
+                    "Two characters sharing a screen and resolution remain individually selectable without loading a saved UI.");
+                picker.PixelWidth.Text = "0";
+                check(!picker.Confirm.IsEnabled && picker.Picture.Children.Count == 0,
+                    "Invalid custom dimensions cannot be applied and clear the old preview.");
+                picker.PixelWidth.Text = "2560";
+                check(picker.Confirm.IsEnabled && picker.Chosen == new GameViewResolution(2560, 1400),
+                    "Manual master dimensions work without a saved EQ UI.");
+            }
+            finally { picker.Close(); }
+
             ExerciseDialog(dialog =>
             {
                 check(Equals(dialog.Capacity.SelectedItem, 0) && dialog.EmptyScreenHint.IsVisible && dialog.SwapOnClick.IsChecked == false,
                     "A new layout shows the monitor map with no slots reserved.");
                 check(dialog.AlwaysOnTop.IsChecked == false, "New layouts start with ordinary window priority.");
                 check(dialog.HideTitleBars.IsChecked == false, "New layouts keep the game title bars visible.");
-                check(dialog.MatchMasterResolution.IsChecked == true, "The wizard defaults to matching the master resolution.");
+                check(dialog.ScaledMaster.Mode == GameViewScalingMode.Preserve && !dialog.ScaledMaster.MatchMasterResolution,
+                    "The wizard defaults to preserving each game’s UI.");
                 GameViewCustomWindow.TestWizard(dialog, check);
                 dialog.Capacity.SelectedItem = 1;
                 check(dialog.Diagram.Children.Count == 1 && dialog.Arrangement.Items.Count == 1 && !dialog.SwapOnClick.IsEnabled,
                     "A solo layout has a single full-monitor slot.");
+                check(dialog.ScaledMaster.Value is null, "New layouts need no custom resolution.");
+                dialog.ScaledMaster.ChooseResolution(new(3440, 1440));
+                check(dialog.MasterOptions.IsVisible && dialog.MasterSeat.SelectedIndex == 0 && dialog.ScaledMaster.Resolution.IsVisible &&
+                    dialog.SwapOnClick.IsChecked == false && dialog.MasterResolutionClickNotice.Visibility == W.Visibility.Collapsed,
+                    "A single-slot layout can scale the master independently of Quick Swap.");
+                dialog.ScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Match;
                 dialog.Capacity.SelectedItem = 4;
                 Choose(dialog.Arrangement, "Grid");
                 dialog.LayoutName.Text = "Grid";
                 dialog.OverlapTaskbar.IsChecked = false;
                 dialog.AlwaysOnTop.IsChecked = true;
                 dialog.HideTitleBars.IsChecked = true;
-                dialog.MatchMasterResolution.IsChecked = false;
+                dialog.ScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Native;
                 check(dialog.SwapRedrawNotice.Visibility == W.Visibility.Collapsed,
                     "The wizard hides the redraw note for fixed slots at their own resolutions.");
                 Click((C.Button)dialog.Diagram.Children[2]);
@@ -211,6 +261,7 @@ internal sealed partial class TeamBarApplication
                 check(dialog.SlotRows[2].Character.Text.Length == 0 && dialog.SlotRows[0].Character.Text == "Paladin",
                     "Clearing a slot leaves every other character in place.");
                 Click(dialog.NewLayout);
+                dialog.ScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Match;
                 dialog.Capacity.SelectedItem = 6;
                 Choose(dialog.Arrangement, "Main + preview strip");
                 check(dialog.SwapOnClick.IsChecked == false, "Choosing an arrangement leaves the global swap policy alone.");
@@ -219,10 +270,10 @@ internal sealed partial class TeamBarApplication
                 check(dialog.MasterSlotHint.IsVisible && dialog.MasterSlotHint.Content is string choose && choose.Contains("Quick Swap"),
                     "The wizard explains how to show the master slot selectors.");
                 dialog.SwapOnClick.IsChecked = true;
-                dialog.MatchMasterResolution.IsChecked = false;
+                dialog.ScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Native;
                 check(dialog.SwapRedrawNotice.IsVisible && dialog.MasterResolutionClickNotice.Visibility == W.Visibility.Collapsed,
                     "The wizard shows only the redraw note when swapping at each slot's resolution.");
-                dialog.MatchMasterResolution.IsChecked = true;
+                dialog.ScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Match;
                 check(dialog.SwapRedrawNotice.Visibility == W.Visibility.Collapsed && dialog.MasterResolutionClickNotice.Visibility == W.Visibility.Collapsed &&
                     dialog.MasterSlotHint.IsVisible, "The wizard shows only the star hint when Quick Swap and matching are on.");
                 check(dialog.MasterSlotHint.Content is string destinationHint && destinationHint.Contains("destination slot"),
@@ -279,7 +330,7 @@ internal sealed partial class TeamBarApplication
                 Click(dialog.EndLayout);
                 check(host.ActiveGameViewName is null, "An empty active layout can be ended normally.");
                 SelectLayout(dialog, "Grid");
-                check(dialog.AlwaysOnTop.IsChecked == true && dialog.MatchMasterResolution.IsChecked == false && dialog.HideTitleBars.IsChecked == true,
+                check(dialog.AlwaysOnTop.IsChecked == true && dialog.ScaledMaster.Mode == GameViewScalingMode.Native && dialog.HideTitleBars.IsChecked == true,
                     "Reopening a saved layout restores its priority, resolution and title bar switches.");
                 check(dialog.SlotRows[0].Character.Text == "Paladin" && dialog.SlotRows[2].Character.Text == "Bard" &&
                     dialog.OverlapTaskbar.IsChecked == false, "Reopening the grid restores its assigned seats, gaps and work area.");
@@ -295,33 +346,30 @@ internal sealed partial class TeamBarApplication
 
             OpenScreens();
             setup.ScreenLayoutPicker.SelectedItem = setup.ScreenLayoutPicker.Items.OfType<GameViewLayout>().Single(layout => layout.Name == "Grid");
-            check(setup.ScreenLayoutDescription.Text.StartsWith("Grid") &&
+            var gridSlots = EditableSlots();
+            check(setup.ScreenLayoutPicker.SelectedItem is GameViewLayout { Name: "Grid" } &&
                 setup.ScreenAlwaysOnTopSwitch.IsChecked == true && setup.ScreenOverlapTaskbarSwitch.IsChecked == false &&
-                setup.ScreenSwappingSwitch.IsChecked == false && setup.ScreenMatchMasterResolutionSwitch.IsChecked == false && setup.ScreenHideTitleBarsSwitch.IsChecked == true &&
-                setup.ScreenLayoutSlots.Text.Split(Environment.NewLine).Length == 4 && setup.ScreenLayoutSlots.Text.Contains("3   Bard"),
+                setup.ScreenSwappingSwitch.IsChecked == false && setup.ScreenScaledMaster.Mode == GameViewScalingMode.Native && setup.ScreenHideTitleBarsSwitch.IsChecked == true &&
+                gridSlots.Select(b => ((GameViewMapSlot)b.Tag).Label).SequenceEqual(["Paladin", "", "Bard", ""]),
                 "Screens shows the selected preset's switches and assigned and empty seats.");
-            setup.UpdateLayout();
-            check(setup.ScreenAssignments.IsVisible && !setup.ScreenLayoutSlots.IsVisible && !setup.ScreenUiAssignments.IsVisible,
-                "Screens keeps assignment details collapsed and omits the detach controls for an unlinked layout.");
+            check(setup.ScreenOverview.IsVisible && setup.SavedScreenMap.IsVisible &&
+                !setup.ScreenUiAssignments.IsVisible && !setup.InlineTools.IsVisible &&
+                System.Windows.Automation.AutomationProperties.GetName(gridSlots[2]).Contains("Slot 3 · Bard"),
+                "The overview and preview identify the assigned slots directly, with no editing or detach tools open.");
             GroupEditorTests.Screenshot((W.FrameworkElement)setup.Content, Path.Combine(Path.GetDirectoryName(profile)!, "screens.png"));
-            setup.ScreenAssignments.IsExpanded = true;
-            setup.UpdateLayout();
-            check(setup.ScreenLayoutSlots.IsVisible && setup.ScreenLayoutSlots.Text.Contains("3   Bard"),
-                "The assignment expander reveals the full text below the map.");
-            setup.ScreenAssignments.IsExpanded = false;
-            setup.UpdateLayout();
             var gridCells = Descendants(setup.SavedScreenMap).OfType<C.Border>().Where(b => b.Tag is GameViewMapSlot).ToArray();
             check(gridCells.Length == 4 && gridCells[2].Tag is GameViewMapSlot { Label: "Bard" } &&
                 !Descendants(setup.SavedScreenMap).OfType<W.Shapes.Path>().Any() &&
+                gridSlots.All(slot => slot.Focusable && slot.IsTabStop && slot.AllowDrop) &&
                 setup.SavedScreenMap.Children.OfType<C.Button>().All(tile => !tile.Focusable && !tile.IsTabStop),
-                "The saved fixed preset previews all four seats and their assignments in a read-only map without a swap star.");
+                "All four slots can be selected from the saved preview without a duplicate focus stop on the underlying monitor or a swap star.");
             var six = setup.ScreenLayoutPicker.Items.OfType<GameViewLayout>().Single(l => l.Name == "Six");
             setup.ScreenLayoutPicker.SelectedItem = six;
             setup.UpdateLayout();
             check(setup.ScreenMasterResolutionClickNotice.Visibility == W.Visibility.Collapsed,
                 "A saved Quick Swap preset with resolution matching hides the preview click notice.");
-            check(setup.ScreenMasterSlotHint.IsVisible && setup.ScreenMasterSlotHint.Content is string savedHint && savedHint.StartsWith("Edit the layout"),
-                "The saved map directs users to edit before placing the master star.");
+            check(setup.ScreenMasterSlotHint.IsVisible && setup.ScreenMasterSlotHint.Content is string savedHint && savedHint.Contains("Select a slot"),
+                "The saved map explains how to choose the master directly from a slot.");
             var sixCells = Descendants(setup.SavedScreenMap).OfType<C.Border>().Where(b => b.Tag is GameViewMapSlot).ToArray();
             check(sixCells.Length == 6 && six.MasterIndex == 3 && OnlyMapStar(setup.SavedScreenMap, sixCells[3]),
                 "Selecting the six-slot swapping preset draws one yellow star on its explicitly chosen fourth slot.");
@@ -331,15 +379,40 @@ internal sealed partial class TeamBarApplication
             setup.ScreenSwappingSwitch.IsChecked = false;
             check(setup.ScreenMasterResolutionClickNotice.IsVisible && setup.ScreenMasterResolutionClickNotice.Text == GameViewLayoutWindow.FixedPreviewClickHint,
                 "Turning off Quick Swap immediately switches the Screens hint to fixed-preview interaction.");
-            setup.ScreenMatchMasterResolutionSwitch.IsChecked = false;
+            setup.ScreenScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Native;
             setup.ScreenOverlapTaskbarSwitch.IsChecked = false;
             setup.ScreenAlwaysOnTopSwitch.IsChecked = true;
-            check(setup.ScreenSwapRedrawHint.Visibility == W.Visibility.Collapsed && setup.ScreenMasterResolutionClickNotice.Visibility == W.Visibility.Collapsed,
-                "The saved layout hides both notices when Quick Swap and resolution matching are off.");
+            check(setup.ScreenSwapRedrawHint.Visibility == W.Visibility.Collapsed && setup.ScreenMasterResolutionClickNotice.Visibility == W.Visibility.Collapsed &&
+                setup.SaveInlineLayout.IsVisible && !setup.ApplyScreenLayout.IsVisible &&
+                GameViewLayouts.Load(profile).Single(l => l.Name == "Six") is { SwapOnClick: true, MatchMasterResolution: true },
+                "Turning off Quick Swap and resolution matching hides both notices and leaves the saved preset unchanged until Save.");
+            Click(setup.SaveInlineLayout);
+            setup.UpdateLayout();
             var updatedSix = GameViewLayouts.Load(profile).Single(layout => layout.Name == "Six");
             check(!updatedSix.SwapOnClick && updatedSix.MasterSlot == 3 && updatedSix.AvoidTaskbar &&
                 updatedSix.AlwaysOnTop && !updatedSix.MatchMasterResolution && !Descendants(setup.SavedScreenMap).OfType<W.Shapes.Path>().Any(),
-                "Changing the overview switches saves the six-slot preset and clears its active star.");
+                "Saving the overview switches updates the six-slot preset and clears its active star.");
+            setup.ScreenScaledMaster.ChooseResolution(new(3440, 1440));
+            Click(setup.SaveInlineLayout);
+            setup.UpdateLayout();
+            check(GameViewLayouts.Load(profile).Single(layout => layout.Name == "Six") is
+                { MasterSlot: 3, SwapOnClick: false, PreserveCurrentUi: false, MatchMasterResolution: true, ScaledMaster: { Width: 3440, Height: 1440 } } &&
+                setup.ScreenScaledMaster.Resolution.IsVisible && Descendants(setup.SavedScreenMap).OfType<W.Shapes.Path>().Count() == 1,
+                "The saved overview scales the remembered master without changing unrelated switches.");
+            setup.ScreenScaledMaster.AllScreens.IsChecked = false;
+            setup.ScreenScaledMaster.AllScreens.RaiseEvent(new W.RoutedEventArgs(C.Primitives.ButtonBase.ClickEvent));
+            Click(setup.SaveInlineLayout);
+            check(GameViewLayouts.Load(profile).Single(layout => layout.Name == "Six") is
+                { ScaledMaster: not null, MatchMasterResolution: false },
+                "A custom resolution can apply to the master alone.");
+            setup.ScreenScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Preserve;
+            Click(setup.SaveInlineLayout);
+            setup.UpdateLayout();
+            check(GameViewLayouts.Load(profile).Single(layout => layout.Name == "Six") is
+                { PreserveCurrentUi: true, ScaledMaster: null, MatchMasterResolution: false, MasterSlot: 3 } &&
+                !setup.ScreenScaledMaster.Resolution.IsVisible,
+                "Preserving the current UI clears the custom size and keeps the saved star.");
+            setup.ScreenScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Native;
             setup.ScreenAddSwapButton.IsChecked = true;
             setup.UpdateLayout();
             check(setup.ScreenButtonAppearance.IsVisible && setup.ScreenButtonAppearance.ButtonStyle == GameViewSwapButtonStyle.Icon &&
@@ -351,13 +424,19 @@ internal sealed partial class TeamBarApplication
             textField.Text = "Play {character}";
             textField.RaiseEvent(new W.Input.KeyEventArgs(W.Input.Keyboard.PrimaryDevice, W.PresentationSource.FromVisual(textField), 0, W.Input.Key.Enter)
                 { RoutedEvent = W.Input.Keyboard.KeyDownEvent });
+            check(setup.ScreenButtonAppearance.CustomSample.Text == $"Play {setup.ScreenButtonAppearance.SampleCharacter}" &&
+                !GameViewLayouts.Load(profile).Single(l => l.Name == "Six").AddSwapButton,
+                "Custom text updates the sample with the character name before the swap button is saved.");
+            Click(setup.SaveInlineLayout);
             check(GameViewLayouts.Load(profile).Single(layout => layout.Name == "Six").SwapButtonLabel("Cleric") == "Play Cleric",
-                "Entering custom text in the saved-layout overview updates the displayed character label.");
+                "Saving the swap button persists the character label template.");
             setup.ScreenAddSwapButton.IsChecked = false;
+            Click(setup.SaveInlineLayout);
             check(!setup.ScreenButtonAppearance.IsVisible && !setup.ScreenSwapRedrawHint.IsVisible &&
-                GameViewLayouts.Load(profile).Single(l => l.Name == "Six").SwapButtonText == "Play {character}",
+                GameViewLayouts.Load(profile).Single(l => l.Name == "Six") is { AddSwapButton: false, SwapButtonText: "Play {character}" },
                 "Turning off buttons hides their controls and remembers their label for next time.");
             setup.ScreenSwappingSwitch.IsChecked = true;
+            Click(setup.SaveInlineLayout);
             setup.UpdateLayout();
             check(setup.ScreenSwapRedrawHint.IsVisible, "A saved layout shows the redraw note for per-slot swaps.");
             sixCells = Descendants(setup.SavedScreenMap).OfType<C.Border>().Where(b => b.Tag is GameViewMapSlot).ToArray();
@@ -371,6 +450,7 @@ internal sealed partial class TeamBarApplication
             void EditSelected()
             {
                 Click(setup.EditScreenLayout);
+                setup.ScreenPaletteExpander.IsExpanded = true;
                 setup.UpdateLayout();
             }
             C.Button[] EditableSlots()
@@ -429,39 +509,40 @@ internal sealed partial class TeamBarApplication
             check(((GameViewMapSlot)EditableSlots()[1].Tag).Label == "Bard",
                 "Pressing Space on a displaced character and then a slot assigns them without dragging.");
             var starDrop = DropOn(EditableSlots()[3], DragData(PaletteChip(GameViewMapToken.Star)));
-            check(setup.ScreenMasterSlotHint.IsVisible && setup.ScreenMasterSlotHint.Content is string editingHint && editingHint.Contains("Place the star"),
-                "The inline editor shows how to set the master even before resolution matching is enabled.");
+            check(setup.ScreenMasterSlotHint.IsVisible && setup.SlotEditor.IsVisible && setup.SetSlotMaster.IsVisible,
+                "Dropping the star selects the slot and exposes its master setting even before resolution matching is enabled.");
             check(setup.ScreenSwapRedrawHint.IsVisible && setup.ScreenMasterResolutionClickNotice.Visibility == W.Visibility.Collapsed,
                 "Placing a swap star in the inline editor shows only the per-slot redraw note.");
-            setup.ScreenMatchMasterResolutionSwitch.IsChecked = true;
+            setup.ScreenScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Match;
             setup.UpdateLayout();
             check(setup.ScreenSwapRedrawHint.Visibility == W.Visibility.Collapsed && setup.ScreenMasterResolutionClickNotice.Visibility == W.Visibility.Collapsed,
                 "Enabling resolution matching with Quick Swap hides both the redraw and preview click notices.");
-            var resolutionSwitch = setup.ScreenMatchMasterResolutionSwitch;
             check(setup.ScreenMasterSlotHint.IsVisible && setup.ScreenMasterSlotHint.ActualHeight > 0 &&
-                setup.ScreenMasterSlotHint.TranslatePoint(new W.Point(), resolutionSwitch).Y >= resolutionSwitch.ActualHeight,
-                "The inline editor places the star hint below the master resolution toggle.");
+                setup.ScreenMasterSlotHint.TranslatePoint(new W.Point(), setup.InlineCapacity).Y >= setup.InlineCapacity.ActualHeight,
+                "The inline editor places the master hint beneath the arrangement controls.");
             setup.ScreenHideTitleBarsSwitch.IsChecked = false;
             check(starDrop.Handled && setup.ScreenSwappingSwitch.IsChecked == true &&
                 EditableSlots().Select(b => ((GameViewMapSlot)b.Tag).SwapTarget).SequenceEqual([false, false, false, true]) &&
                 File.ReadAllBytes(GameViewLayouts.PathFor(profile)).SequenceEqual(savedBeforeEdit),
                 "Dropping the star enables swapping, marks the chosen empty slot, and keeps all changes in the draft until Save.");
             Click(setup.CancelInlineLayout);
-            check(setup.ScreenMatchMasterResolutionSwitch.IsChecked == false && setup.ScreenHideTitleBarsSwitch.IsChecked == true,
+            check(setup.ScreenScaledMaster.Mode == GameViewScalingMode.Native && setup.ScreenHideTitleBarsSwitch.IsChecked == true,
                 "Cancel restores the saved resolution and title bar preferences.");
-            check(File.ReadAllBytes(GameViewLayouts.PathFor(profile)).SequenceEqual(savedBeforeEdit) && EditableSlots().Length == 0 &&
-                setup.EditScreenLayout.IsVisible, "Cancel restores the saved map and its read-only slots without writing the draft.");
+            check(File.ReadAllBytes(GameViewLayouts.PathFor(profile)).SequenceEqual(savedBeforeEdit) &&
+                EditableSlots().Select(b => ((GameViewMapSlot)b.Tag).Label).SequenceEqual(["Paladin", "", "Bard", ""]) &&
+                setup.EditScreenLayout.IsVisible && !setup.ScreenPaletteExpander.IsExpanded && !setup.SlotEditor.IsVisible,
+                "Cancel restores all saved slot buttons and closes editing tools without writing the draft.");
             EditSelected();
             DropOn(EditableSlots()[2], DragData(PaletteChip(new("Paladin"))));
             DropOn(EditableSlots()[2], DragData(PaletteChip(GameViewMapToken.Star)));
-            setup.ScreenMatchMasterResolutionSwitch.IsChecked = true;
+            setup.ScreenScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Match;
             setup.ScreenHideTitleBarsSwitch.IsChecked = false;
             GroupEditorTests.Screenshot((W.FrameworkElement)setup.ScreensView.Content,
                 Path.Combine(Path.GetDirectoryName(profile)!, "inline-screen-editor.png"));
             Click(setup.SaveInlineLayout);
             var inlineGrid = GameViewLayouts.Load(profile).Single(l => l.Name == "Grid");
             check(inlineGrid.Characters.SequenceEqual(["", "", "Paladin", ""]) && inlineGrid.MasterIndex == 2 && inlineGrid.MatchMasterResolution && !inlineGrid.HideTitleBars &&
-                !setup.SaveInlineLayout.IsVisible && setup.ScreenLayoutSlots.Text.Contains("3   Paladin"),
+                !setup.SaveInlineLayout.IsVisible && EditableSlots()[2].Tag is GameViewMapSlot { Label: "Paladin", SwapTarget: true },
                 "Saving an inline edit persists the replacement and starred slot and redraws the overview.");
             GameViewCustomWindow.TestInline(setup, profile, check);
             Click(setup.NewScreenLayout);
@@ -471,33 +552,49 @@ internal sealed partial class TeamBarApplication
             setup.InlineLayoutName.Text = "Screen preset";
             setup.InlineCapacity.SelectedItem = 2;
             Click(setup.SaveInlineLayout);
-            check((setup.ScreenLayoutPicker.SelectedItem as GameViewLayout)?.Name == "Screen preset",
-                "A layout created inline is immediately selected on Screens.");
+            check(setup.ScreenLayoutPicker.SelectedItem is GameViewLayout
+                { Name: "Screen preset", PreserveCurrentUi: true, MatchMasterResolution: false, ScaledMaster: null },
+                "A layout created inline is selected and preserves each game's current UI by default.");
+            // Allow the editor to assign a display that the runtime cannot find, so a
+            // real Save and apply attempt must roll back without editing another preset.
+            var connectedScreens = setup.ScreenMonitors;
+            var unavailable = Display("Unavailable fixture display", new(0, 0, 1600, 900), "fixture-unavailable");
+            setup.ScreenMonitors = () => [.. connectedScreens(), unavailable];
             Click(setup.ApplyScreenLayout);
             check(host.ActiveGameViewName == "Screen preset" && setup.EndScreenLayout.IsVisible &&
                 setup.ScreenLayoutStatus.Text.Contains("0 of 2"), "Apply on Screens shows the active layout and occupied slot count.");
             refuseScan = true;
             setup.ScreenAlwaysOnTopSwitch.IsChecked = true;
-            setup.ScreenMatchMasterResolutionSwitch.IsChecked = false;
+            setup.ScreenScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Native;
             setup.ScreenHideTitleBarsSwitch.IsChecked = true;
-            check(host.activeGameView?.Layout is { Name: "Screen preset", AlwaysOnTop: true, MatchMasterResolution: false, HideTitleBars: true } &&
-                setup.IsVisible && setup.ScreensView.IsVisible && setup.ScreenAlwaysOnTopSwitch.IsEnabled,
-                "Changing window priority, resolution and title bars reuses the active roster and keeps Settings available during a discovery failure.");
             setup.ScreenSwappingSwitch.IsChecked = true;
-            var connectedPreset = GameViewLayouts.Load(profile).Single(l => l.Name == "Screen preset");
-            GameViewLayouts.Save(profile, connectedPreset with { Monitor = "Unavailable fixture display", Screens = null });
+            check(setup.SaveAndApplyLayout.IsVisible && !setup.SaveInlineLayout.IsVisible &&
+                host.activeGameView?.Layout is { AlwaysOnTop: false, PreserveCurrentUi: true, HideTitleBars: false, SwapOnClick: false } &&
+                GameViewLayouts.Load(profile).Single(l => l.Name == "Screen preset").PreserveCurrentUi,
+                "Editing an active preset keeps both the running and saved layout unchanged until Save and apply.");
+            Click(setup.SaveAndApplyLayout);
+            check(host.activeGameView?.Layout is { Name: "Screen preset", AlwaysOnTop: true, PreserveCurrentUi: false, MatchMasterResolution: false,
+                    HideTitleBars: true, SwapOnClick: true } &&
+                setup.IsVisible && setup.ScreensView.IsVisible && setup.ScreenAlwaysOnTopSwitch.IsEnabled && setup.ApplyScreenLayout.IsVisible,
+                "Saving window and swap options reuses the active roster and keeps Settings available during a discovery failure.");
+            refuseScan = false;
+            setup.InlineScreenPicker.SelectedItem = setup.InlineScreenPicker.Items.OfType<GameViewInlineDraft.Screen>()
+                .Single(s => s.Device == unavailable.Device);
+            setup.InlineCapacity.SelectedItem = 1;
             setup.ScreenAlwaysOnTopSwitch.IsChecked = false;
-            check(host.activeGameView?.Layout.AlwaysOnTop == true && setup.ScreenAlwaysOnTopSwitch.IsChecked == true &&
-                GameViewLayouts.Load(profile).Single(l => l.Name == "Screen preset").AlwaysOnTop,
-                "A rejected live option change restores the switch and the saved preset to the running settings.");
             setup.ScreenSwappingSwitch.IsChecked = false;
+            setup.ScreenMonitors = connectedScreens;
+            Click(setup.SaveAndApplyLayout);
+            check(host.activeGameView?.Layout.AlwaysOnTop == true && setup.ScreenAlwaysOnTopSwitch.IsChecked == true &&
+                GameViewLayouts.Load(profile).Single(l => l.Name == "Screen preset") is { AlwaysOnTop: true, Characters.Length: 2 },
+                "A rejected live edit restores the slot count, priority switch and saved preset to the running settings.");
             check(host.ActiveGameViewSession is { IsActive: true } && setup.ScreenSwappingSwitch.IsChecked == true &&
                 GameViewLayouts.Load(profile).Single(l => l.Name == "Screen preset").SwapOnClick &&
-                setup.ScreenActionFeedback.Text.Contains("Unavailable fixture display"),
+                setup.ScreenActionFeedback.Text.Contains(unavailable.Device),
                 "A rejected swap setting keeps the active layout, restores its switch and gives the reason in Screens.");
-            refuseScan = false;
-            GameViewLayouts.Save(profile, connectedPreset with { SwapOnClick = false });
-            Click(setup.ApplyScreenLayout);
+            setup.ScreenSwappingSwitch.IsChecked = false;
+            Click(setup.SaveAndApplyLayout);
+            check(host.activeGameView?.Layout.SwapOnClick == false, "The next valid edit applies after a failed Save and apply.");
             Click(setup.EndScreenLayout);
             check(host.ActiveGameViewName is null && !setup.EndScreenLayout.IsVisible, "End layout on Screens ends the active session.");
             setup.ShowHotKeys();
@@ -652,6 +749,7 @@ internal sealed partial class TeamBarApplication
             try
             {
                 multi.Show();
+                multi.ScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Match;
                 multi.Width = multi.MinWidth;
                 multi.Height = multi.MinHeight;
                 multi.UpdateLayout();
@@ -722,6 +820,7 @@ internal sealed partial class TeamBarApplication
                     mixed.Characters.SequenceEqual(["", "Paladin", "", "", "", "Cleric"]) && mixed.Windows![3] == GameViewWindow.From(windows[0]),
                     "The wizard saves nonconsecutive monitors, independent arrangements, exact assignments, and the chosen master.");
                 Click(multi.NewLayout);
+                multi.ScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Match;
                 SelectLayout(multi, "Mixed monitors");
                 Click(Tile(multi, displays[2]));
                 check(multi.MasterScreen.SelectedIndex == 1 && Equals(multi.MasterSeat.SelectedItem, 3) &&
@@ -749,14 +848,18 @@ internal sealed partial class TeamBarApplication
                 string fixtureFolder = Path.GetDirectoryName(profile)!;
                 GroupEditorTests.Screenshot((W.FrameworkElement)multi.Content, Path.Combine(fixtureFolder, "layout-wizard.png"));
                 GroupEditorTests.Screenshot((W.FrameworkElement)multi.ScreenMap.Parent, Path.Combine(fixtureFolder, "monitor-map.png"));
-                multi.DesignPage.ScrollToBottom();
+                // Center the switches themselves. Expanded resolution controls and
+                // button previews can now extend below them on a short display.
+                multi.DesignPage.ScrollToVerticalOffset(multi.DesignPage.VerticalOffset +
+                    multi.ScaledMaster.ModePicker.TranslatePoint(new W.Point(), multi.DesignPage).Y - 2);
                 multi.UpdateLayout();
-                check(new[] { multi.SwapOnClick, multi.OverlapTaskbar, multi.AlwaysOnTop, multi.MatchMasterResolution, multi.HideTitleBars }.All(toggle =>
+                check(new W.FrameworkElement[] { multi.SwapOnClick, multi.AddSwapButton, multi.OverlapTaskbar, multi.AlwaysOnTop, multi.ScaledMaster.ModePicker, multi.HideTitleBars }.All(toggle =>
                     toggle.IsVisible && toggle.ActualHeight > 0 && toggle.TranslatePoint(new W.Point(), multi.DesignPage).Y >= 0 &&
                     toggle.TranslatePoint(new W.Point(0, toggle.ActualHeight), multi.DesignPage).Y <= multi.DesignPage.ActualHeight),
                     "All switches are reachable together within the wizard's scrolled layout options.");
                 GroupEditorTests.Screenshot((W.FrameworkElement)multi.Content, Path.Combine(fixtureFolder, "layout-wizard-switches.png"));
                 Click(multi.NewLayout);
+                multi.ScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Match;
                 multi.LayoutName.Text = "Secondary only";
                 Click(Tile(multi, displays[1]));
                 multi.Capacity.SelectedItem = 1;
@@ -832,6 +935,7 @@ internal sealed partial class TeamBarApplication
             try
             {
                 routing.Show();
+                routing.ScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Match;
                 routing.LayoutName.Text = "Swap destination";
                 Click(Tile(routing, side));
                 routing.Capacity.SelectedItem = 1;
@@ -912,8 +1016,11 @@ internal sealed partial class TeamBarApplication
                     Equals(routing.MasterSeat.SelectedItem, 2) && OnlyStar(routing, Seats(routing, side)[1]),
                     "Choosing Screen 3 explicitly keeps its second seat starred while editing Screen 2.");
                 routing.SwapOnClick.IsChecked = false;
+                check(OnlyStar(routing, Seats(routing, side)[1]),
+                    "Match master keeps the reference slot visible after Quick Swap is disabled.");
+                routing.ScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Native;
                 check(!Descendants(routing.ScreenMap).OfType<W.Shapes.Path>().Any(),
-                    "Disabling swapping clears the active destination star.");
+                    "Resize EQ windows clears the star when swapping is disabled.");
                 Click(routing.SaveLayoutButton);
                 Click(routing.NewLayout);
                 pair = [main, extra, side with { Device = @"\\.\DISPLAY8" }];
@@ -947,13 +1054,26 @@ internal sealed partial class TeamBarApplication
             }
             finally { legacy.Close(); }
             setup.ShowHotKeys();
+            var monitorSource = setup.ScreenMonitors;
+            setup.ScreenMonitors = () => [Display("Spare", new(0, 0, 1920, 1080), "spare", true)];
             OpenScreens();
-            setup.ScreenLayoutPicker.SelectedItem = setup.ScreenLayoutPicker.Items.OfType<GameViewLayout>().Single(l => l.Name == "Mixed monitors");
-            var seatSummary = new System.Windows.Documents.TextRange(setup.ScreenLayoutSlots.ContentStart, setup.ScreenLayoutSlots.ContentEnd).Text;
-            check(setup.ScreenLayoutDescription.Text.Contains("2 screens") && setup.ScreenLayoutDescription.Text.Contains("6 slots") &&
-                setup.ScreenSwappingSwitch.IsChecked == true && setup.ScreenLayoutSlots.Inlines.OfType<System.Windows.Documents.Bold>().Count() == 2 &&
-                seatSummary.Contains("2   Paladin") && seatSummary.Contains("3   Cleric"),
-                "The Screens page groups seats under each monitor and shows the saved swapping preference.");
+            SelectSaved("Mixed monitors");
+            var missing = setup.InlineScreenPicker.Items.OfType<GameViewInlineDraft.Screen>()
+                .Where(s => s.Display == null && s.Count > 0).ToArray();
+            check(setup.AllScreensView.IsChecked == true && setup.ScreenLayoutDescription.Text.Contains("6 slots") &&
+                setup.ScreenOfflineNotice.IsVisible && missing.Length == 2 && setup.ScreenSwappingSwitch.IsChecked == true,
+                "An imported preset still counts both disconnected screens' slots and retains the saved swapping preference.");
+            foreach (var screen in missing)
+            {
+                setup.InlineScreenPicker.SelectedItem = screen;
+                setup.UpdateLayout();
+                var offline = Descendants(setup.InlineOfflineMap).OfType<C.Button>().Select(b => b.Tag).OfType<GameViewMapSlot>().ToArray();
+                check(setup.InlineOfflineMap.IsVisible && setup.InlineOfflineRow.IsVisible && offline.Length == 3 &&
+                    (screen.Plan.MonitorId == "panel-a" ? offline[1].Label == "Paladin" :
+                        offline[2] is { Label: "Cleric", SwapTarget: true }) && !setup.SaveInlineLayout.IsVisible,
+                    $"Selecting {screen.Label} shows its saved seats and replacement option without editing the preset.");
+            }
+            setup.ScreenMonitors = monitorSource;
         }
         finally
         {

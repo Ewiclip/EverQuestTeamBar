@@ -30,6 +30,7 @@ internal sealed partial class Backend
         private MouseRead? mouseRead;
         private void LoadMouseExports()
         {
+            LoadViewExport();
             if(!NativeLibrary.TryGetExport(module,"TeamControllerMouseConfigure",out var config))return;
             mouseConfigure=Marshal.GetDelegateForFunctionPointer<MouseConfigure>(config);
             mouseTick=Marshal.GetDelegateForFunctionPointer<MouseTick>(NativeLibrary.GetExport(module,"TeamControllerMouseTick"));

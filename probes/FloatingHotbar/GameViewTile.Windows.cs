@@ -22,9 +22,14 @@ internal static class GameViewWindows
         h != 0 && GetWindowThreadProcessId(h, out uint owner) != 0 && owner == (uint)pid;
     // GA_ROOT walks parent windows only. Never turn an owned dialog, a
     // different process or an unrelated top-level window into an EQ sender.
+    internal static nint InteractiveSource(nint window) =>
+        window != 0 && Control.FromHandle(window) is GameViewTile { Interactive: true } view ? view.ActiveSource : window;
+
     internal static long InputRoot(long window)
     {
         if (window == 0) return 0;
+        nint source = InteractiveSource((nint)window);
+        if (source != window) return source;
         nint root = GetAncestor((nint)window, 2);
         if (root == 0 || root.ToInt64() == window) return window;
         return GetWindowThreadProcessId((nint)window, out uint pid) != 0 &&
@@ -116,6 +121,33 @@ internal static class GameViewWindows
     internal static bool SourceLinkAlive(nint thumb) => thumb != 0 && DwmQueryThumbnailSourceSize(thumb, out _) >= 0;
     internal static void FlushComposition() => CheckDwm(DwmFlush());
 
+    // Identify projection surfaces. A mouse session must originate on a
+    // focused tile. Docks, dialogs and controls never carry this marker.
+    private const string ProjectionProperty = "TeamBar.ProjectedSurface.1";
+    internal static void TrackProjection(Control surface)
+    {
+        nint marked = 0;
+        void Mark()
+        {
+            var window = surface.Handle;
+            if (!SetPropW(window, ProjectionProperty, 1))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not identify the scaled screen for mouse input.");
+            marked = window;
+        }
+        surface.HandleCreated += (_, _) => Mark();
+        surface.HandleDestroyed += (_, _) =>
+        {
+            if (marked != 0) RemovePropW(marked, ProjectionProperty);
+            marked = 0;
+        };
+        if (surface.IsHandleCreated) Mark();
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool SetPropW(nint window, string name, nint value);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern nint RemovePropW(nint window, string name);
+
     internal static void ConfigureTile(nint tile)
     {
         const int transitionsForcedDisabled = 3, cornerPreference = 33, borderColor = 34;
@@ -168,6 +200,7 @@ internal static class GameViewWindows
 
     internal static bool FocusForPreviewClick(nint window, int pid)
     {
+        if (TeamBarApplication.Current?.ActiveGameViewSession?.FocusScaledSlot(window, pid) is bool focused) return focused;
         if (!Available(window, pid) || !TryFocus(window)) return false;
         return PreviewReceiverResponded(window, pid) && Native.GetForegroundWindow() == window;
     }

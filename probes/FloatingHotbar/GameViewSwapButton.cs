@@ -77,9 +77,13 @@ internal sealed class GameViewSwapButton : Form
         base.WndProc(ref m);
     }
 
-    internal void Present(Rectangle destination, string occupant, string? text, RelativePosition? position)
+    internal void Present(Rectangle destination, string occupant, string? text, RelativePosition? position, GameViewTile? tile = null)
     {
         if (destination.Width <= 0 || destination.Height <= 0) { Hide(); return; }
+        // Create the tool window on the right monitor before assigning its native owner.
+        // A replacement tile can reuse the same occupant, label and bounds.
+        if (!IsHandleCreated) { Location = destination.Location; GameViewWindows.ConfigureTile(Handle); }
+        if (Owner != tile) Owner = tile;
         if (Visible && slot == destination && occupant == character && body.Text == (text ?? "") && savedPosition == position) return;
         Relock();
         slot = destination;
@@ -89,8 +93,6 @@ internal sealed class GameViewSwapButton : Form
         Text = $"Team Bar · Swap · {character}";
         body.AccessibleName = $"Swap to {character}";
         UpdateControls();
-        // Establish the monitor DPI before measuring the label and lock.
-        if (!IsHandleCreated) { Location = slot.Location; GameViewWindows.ConfigureTile(Handle); }
         int dpi = DeviceDpi;
         PlaceButton();
         if (DeviceDpi != dpi) PlaceButton();

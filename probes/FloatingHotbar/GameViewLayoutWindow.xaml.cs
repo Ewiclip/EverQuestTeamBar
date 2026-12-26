@@ -5,7 +5,7 @@ namespace TeamBar;
 
 public partial class GameViewLayoutWindow : W.Window
 {
-    public static string FixedPreviewClickHint => "Use the master slot to drag. Where preview input is available, a single click goes to the game and the pointer may move briefly. For direct input in each slot, turn off resolution matching.";
+    public static string FixedPreviewClickHint => "Use the master slot to drag. Where preview input is available, a single click goes to the game and the pointer may move briefly. For native input in each slot, choose Resize EQ windows.";
 
     private sealed record ArrangementChoice(GameViewKind Kind, string Label)
     {
@@ -20,6 +20,7 @@ public partial class GameViewLayoutWindow : W.Window
     private EqUiLayoutBinding[]? uiLayouts;
     private int SlotCount => editing?.Count ?? 0;
     private bool UsesSwapTarget => SwapOnClick.IsChecked == true || AddSwapButton.IsChecked == true;
+    private bool UsesMaster => UsesSwapTarget || ScaledMaster.Scaled;
     private GameViewKind Kind => (Arrangement.SelectedItem as ArrangementChoice)?.Kind ?? GameViewKind.EqualSplit;
     private GameViewEdge StripEdge => Edge.SelectedItem is GameViewEdge edge ? edge : GameViewEdge.Bottom;
 
@@ -40,6 +41,8 @@ public partial class GameViewLayoutWindow : W.Window
         this.host = host;
         listDisplays = displayProvider ?? ConnectedDisplays;
         displays = listDisplays();
+        ScaledMaster.CurrentClients = () => GameViewClientResolution.Capture(knownClients(), host.ActiveGameViewSession);
+        ScaledMaster.Changed += (_, _) => RefreshMasterChoices();
         ScreenMap.ScreenSelected += device =>
         {
             if (DraftForDevice(device) is { } screen) SelectScreen(screen);
@@ -72,11 +75,12 @@ public partial class GameViewLayoutWindow : W.Window
         try
         {
             uiLayouts = layout?.UiLayouts?.ToArray();
+            ScaledMaster.Load(layout?.PreserveCurrentUi ?? true, layout?.MatchMasterResolution == true, layout?.ScaledMaster, uiLayouts,
+                layout?.MaintainAspectRatio ?? true);
             LayoutName.Text = layout?.Name ?? "";
             SwapOnClick.IsChecked = layout?.SwapOnClick ?? false;
             AddSwapButton.IsChecked = layout?.AddSwapButton == true;
             ButtonAppearance.Load(layout?.SwapButtonStyle ?? GameViewSwapButtonStyle.CharacterName, layout?.SwapButtonText ?? "");
-            MatchMasterResolution.IsChecked = layout?.MatchMasterResolution ?? true;
             HideTitleBars.IsChecked = layout?.HideTitleBars == true;
             OverlapTaskbar.IsChecked = layout?.AvoidTaskbar != true;
             AlwaysOnTop.IsChecked = layout?.AlwaysOnTop == true;
@@ -122,7 +126,7 @@ public partial class GameViewLayoutWindow : W.Window
         if (!SwapOnClick.IsEnabled) SwapOnClick.IsChecked = AddSwapButton.IsChecked = false;
         SwapOnClick.ToolTip = SwapOnClick.IsEnabled ? "Click a game preview to swap it into the starred slot."
             : "Configure at least two slots to enable swapping.";
-        MasterOptions.Visibility = UsesSwapTarget ? W.Visibility.Visible : W.Visibility.Collapsed;
+        MasterOptions.Visibility = UsesMaster ? W.Visibility.Visible : W.Visibility.Collapsed;
         ButtonAppearance.Visibility = AddSwapButton.IsChecked == true ? W.Visibility.Visible : W.Visibility.Collapsed;
         for (int i = 0; i < SlotRows.Length; i++)
             SlotRows[i].Visibility = i < SlotCount ? W.Visibility.Visible : W.Visibility.Collapsed;
@@ -148,7 +152,7 @@ public partial class GameViewLayoutWindow : W.Window
             var rect = slot.Bounds;
             var row = SlotRows[i];
             string seat = slot.Label.Length == 0 ? (i + 1).ToString() : $"{i + 1} · {slot.Label}";
-            string description = $"Slot {seat}" + (slot.SwapTarget ? " · Swap target" : "");
+            string description = $"Slot {seat}" + (slot.SwapTarget ? (UsesSwapTarget ? " · Swap target" : " · Master slot") : "");
             var label = new C.TextBlock { Text = seat, TextTrimming = W.TextTrimming.CharacterEllipsis,
                 VerticalAlignment = W.VerticalAlignment.Center, TextAlignment = W.TextAlignment.Center,
                 MaxWidth = Math.Max(0, rect.Width * scale - (slot.SwapTarget ? 24 : 8)) };
@@ -241,12 +245,13 @@ public partial class GameViewLayoutWindow : W.Window
             var dialog = new GameViewCustomWindow(this, draft, screen.Label, HideTitleBars.IsChecked == true,
                 AlwaysOnTop.IsChecked == true, SwapOnClick.IsChecked == true, characterNames(), knownClients(),
                 liveChoices.Where(c => c.Key is not null).Select(c => (c.Key!, c.Label, c.Character)),
-                others.SelectMany(s => s.Characters.Take(s.Count)), others.SelectMany(s => s.Windows.Take(s.Count)));
+                others.SelectMany(s => s.Characters.Take(s.Count)), others.SelectMany(s => s.Windows.Take(s.Count)), ScaledMaster.Value,
+                ScaledMaster.PreserveCurrentUi && ScaledMaster.MaintainAspectRatio ? ScaledMaster.CurrentClients?.Invoke() ?? [] : null);
             if (dialog.ShowDialog() != true) return;
 
             var master = (ScreenDraft?)MasterScreen.SelectedItem;
             int local = MasterSeat.SelectedIndex;
-            if (UsesSwapTarget && master is not null) explicitSwapTarget = true;
+            if (UsesMaster && master is not null) explicitSwapTarget = true;
             if (master == screen && local >= 0)
                 local = Array.IndexOf(draft.OriginalSeats, local);
             screen.Kind = GameViewKind.Custom;
@@ -291,7 +296,7 @@ public partial class GameViewLayoutWindow : W.Window
     private void Preview_Changed(object sender, W.RoutedEventArgs e)
     {
         if (updating) return;
-        if (sender == MasterSeat && UsesSwapTarget && MasterSeat.SelectedIndex >= 0)
+        if (sender == MasterSeat && UsesMaster && MasterSeat.SelectedIndex >= 0)
             explicitSwapTarget = true;
         DrawPreview();
     }

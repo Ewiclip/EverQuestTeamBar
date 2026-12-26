@@ -8,6 +8,12 @@ namespace TeamBar;
 public partial class SetupWindow
 {
     private sealed record InlineArrangementChoice(GameViewKind Kind, string Label);
+    // Browsing and editing use the same local projection. Only an explicit
+    // Save commits it, and monitor navigation alone never starts an edit.
+    private GameViewInlineDraft? previewDraft;
+    private string? previewName;
+    private GameViewInlineDraft? ScreenDraft => inlineDraft ?? previewDraft;
+    internal Func<GameViewMonitor[]> ScreenMonitors { get; set; } = GameViewMonitor.Connected;
     private GameViewLayout? inlineOriginal;
     private GameViewInlineDraft? inlineDraft;
     private DraftScreen? inlineScreen;
@@ -17,12 +23,14 @@ public partial class SetupWindow
     private void InitializeInlineEditor()
     {
         ScreenButtonAppearance.Changed += ScreenButtonAppearance_Changed;
+        ScreenScaledMaster.CurrentClients = () => GameViewClientResolution.Capture(
+            clients.Select(c => c.Client), screensHost?.ActiveGameViewSession);
+        ScreenScaledMaster.Changed += ScreenScaledMaster_Changed;
         InlineCapacity.ItemsSource = GameViewCustomDraft.Capacities;
         InlineEdge.ItemsSource = Enum.GetValues<GameViewEdge>();
-        SavedScreenMap.ScreenSelected += device =>
-        {
-            if (InlineDisplayedScreen(device) is { } screen) SelectInlineScreen(screen);
-        };
+        ScreenOverview.ScreenSelected += FocusDisplay;
+        SavedScreenMap.ScreenSelected += FocusDisplay;
+        SavedScreenMap.IsEditing = InlineOfflineMap.IsEditing = true;
         SavedScreenMap.SlotSelected += (device, slot) =>
         {
             if (InlineDisplayedScreen(device) is { } screen) ActivateInlineSlot(screen, slot);
@@ -38,7 +46,7 @@ public partial class SetupWindow
         };
     }
 
-    private DraftScreen? InlineDisplayedScreen(string device) => inlineDraft?.Screens.FirstOrDefault(
+    private DraftScreen? InlineDisplayedScreen(string device) => ScreenDraft?.Screens.FirstOrDefault(
         s => StringComparer.OrdinalIgnoreCase.Equals(s.Display?.Device, device));
 
     internal void ShowScreenLayoutEditor()
@@ -49,29 +57,50 @@ public partial class SetupWindow
         if (NewScreenLayout.IsEnabled) BeginInlineEditor(ScreenLayoutPicker.SelectedItem as GameViewLayout);
     }
 
+    private static DraftScreen? StartingScreen(GameViewInlineDraft draft, string? device = null) =>
+        draft.Screens.FirstOrDefault(s => device != null && StringComparer.OrdinalIgnoreCase.Equals(device, s.Device))
+        ?? draft.Screens.FirstOrDefault(s => s.Count > 0 && s.Display != null)
+        ?? draft.Screens.FirstOrDefault(s => s.Display?.Primary == true) ?? draft.Screens.FirstOrDefault();
+
+    private GameViewInlineDraft? EditCurrentPreview()
+    {
+        if (inlineDraft != null) return inlineDraft;
+        if (screensHost == null || previewDraft == null || ScreenLayoutPicker.SelectedItem is not GameViewLayout original) return null;
+        StartDraft(previewDraft, original);
+        return inlineDraft;
+    }
+
+    private void StartDraft(GameViewInlineDraft draft, GameViewLayout? original)
+    {
+        inlineOriginal = original;
+        inlineDraft = draft;
+        InlineLayoutName.Text = original?.Name ?? "";
+        UpdateSaveLayoutLabel();
+        ScreenFeedback("");
+        SetInlineMode(true);
+        // The draft must remain editable when a character is offline or the
+        // roster refresh fails. Keep offline names and retry on the next scan.
+        try { RefreshInlineRoster(layoutWindows(), redraw: false); }
+        catch (Exception error) { UpdateInlinePalette(); ScreenFeedback(error.Message, error: true); }
+    }
+
     private void BeginInlineEditor(GameViewLayout? selected)
     {
         if (screensHost is null || inlineDraft is not null) return;
         try
         {
-            var original = selected is null ? null : GameViewLayouts.Load(profilePath)
-                .FirstOrDefault(l => StringComparer.OrdinalIgnoreCase.Equals(l.Name, selected.Name))
-                ?? throw new InvalidDataException("That layout is no longer saved.");
-            var draft = new GameViewInlineDraft(original, GameViewMonitor.Connected());
-            var windows = layoutWindows();
-            inlineDraft = draft;
-            ScreenButtonAppearance.Load(draft.SwapButtonStyle, draft.SwapButtonText ?? "");
-            inlineOriginal = original;
-            inlineScreen = draft.Screens.FirstOrDefault(s => s.Count > 0)
-                ?? draft.Screens.FirstOrDefault(s => s.Display?.Primary == true) ?? draft.Screens.FirstOrDefault();
-            inlineSeat = -1;
-            InlineLayoutName.Text = original?.Name ?? "";
-            UpdateSaveLayoutLabel();
-            ScreenFeedback("");
-            SetInlineMode(true);
+            if (selected == null)
+            {
+                var draft = new GameViewInlineDraft(null, ScreenMonitors());
+                inlineScreen = StartingScreen(draft);
+                inlineSeat = -1;
+                AllScreensView.IsChecked = draft.Screens.Count > 1;
+                ScreenButtonAppearance.Load(draft.SwapButtonStyle, "");
+                StartDraft(draft, null);
+            }
+            else if (EditCurrentPreview() == null) return;
             DrawInlineEditor();
-            RefreshInlineRoster(windows);
-            if (original is null) InlineLayoutName.Focus();
+            if (selected is null) InlineLayoutName.Focus();
         }
         catch (Exception error)
         {
@@ -85,13 +114,10 @@ public partial class SetupWindow
         var edit = editing ? W.Visibility.Visible : W.Visibility.Collapsed;
         var browse = editing ? W.Visibility.Collapsed : W.Visibility.Visible;
         InlineNameRow.Visibility = InlineTools.Visibility = edit;
-        ScreenPresetActions.Visibility = ScreenAssignments.Visibility = NewScreenLayout.Visibility = browse;
-        ScreenLayoutDescription.Visibility = browse;
-        ScreenEditorHeading.Text = editing ? (inlineOriginal is null ? "New layout" : "Edit layout") : "Saved layouts";
-        SavedScreenMap.IsEditing = InlineOfflineMap.IsEditing = editing;
-        SavedScreenMap.Height = editing ? 235 : 184;
-        AutomationProperties.SetName(SavedScreenMap, editing ? "Edit screen slots" : "Saved layout preview");
+        ScreenPresetActions.Visibility = NewScreenLayout.Visibility = browse;
+        ScreenUiButton.Visibility = browse;
         if (!editing) return;
+        ScreenUiAssignments.Visibility = W.Visibility.Collapsed;
         SetScreenWindowedWarning("");
         EmptyScreenLayouts.Visibility = W.Visibility.Collapsed;
         SavedScreenLayoutsPanel.Visibility = W.Visibility.Visible;
@@ -104,6 +130,7 @@ public partial class SetupWindow
         inlineScreen = null;
         inlineOriginal = null;
         inlineSeat = -1;
+        ScreenPaletteExpander.IsExpanded = false;
         ResetInlinePalette();
         SetInlineMode(false);
         LoadScreenLayouts(preferred);
@@ -124,7 +151,9 @@ public partial class SetupWindow
         if (inlineDraft is null) return;
         bool copy = inlineOriginal is not null && !StringComparer.OrdinalIgnoreCase.Equals(inlineOriginal.Name, InlineLayoutName.Text.Trim());
         bool active = inlineOriginal is not null && screensHost?.IsActiveGameView(profilePath, inlineOriginal.Name) == true;
-        SaveInlineLayout.Content = copy ? "Save copy" : active ? "Save and apply" : "Save layout";
+        SaveInlineLayout.Content = copy ? "Save copy" : "Save layout";
+        SaveInlineLayout.Visibility = active && !copy ? W.Visibility.Collapsed : W.Visibility.Visible;
+        SaveAndApplyLayout.Content = copy ? "Save copy and apply" : "Save and apply";
     }
 
     private void SaveInline_Click(object sender, W.RoutedEventArgs e)
@@ -136,17 +165,20 @@ public partial class SetupWindow
             if (name.Length == 0) { InlineLayoutName.Focus(); throw new InvalidOperationException("Enter a layout name."); }
             inlineDraft.SwapButtonText = ScreenButtonAppearance.ButtonText;
             var layout = GameViewLayouts.SaveEdit(profilePath, inlineOriginal, inlineDraft.Build(name));
+            bool apply = sender == SaveAndApplyLayout;
             try
             {
-                if (inlineOriginal is { } original && StringComparer.OrdinalIgnoreCase.Equals(original.Name, layout.Name))
+                if (inlineOriginal is { } original && StringComparer.OrdinalIgnoreCase.Equals(original.Name, layout.Name) &&
+                    host.IsActiveGameView(profilePath, layout.Name))
                     ApplySavedScreenChange(host, original, layout);
+                else if (apply) ApplyTrayLayout(host, layout);
             }
             finally
             {
                 EndInlineEditor(layout.Name);
                 EditScreenLayout.Focus();
             }
-            ScreenFeedback($"Saved {layout.Name}.");
+            ScreenFeedback(apply ? $"Saved and applied {layout.Name}." : $"Saved {layout.Name}.");
         }
         catch (Exception error) { ScreenFeedback(error.Message, error: true); }
     }
@@ -154,7 +186,7 @@ public partial class SetupWindow
     private void RefreshInlineDisplays()
     {
         if (inlineDraft is null) return;
-        inlineDraft.RefreshDisplays(GameViewMonitor.Connected());
+        inlineDraft.RefreshDisplays(ScreenMonitors());
         if (inlineScreen is null || !inlineDraft.Screens.Contains(inlineScreen))
         {
             inlineScreen = inlineDraft.Screens.FirstOrDefault();
@@ -165,7 +197,7 @@ public partial class SetupWindow
 
     private void DrawInlineEditor()
     {
-        if (inlineDraft is not { } draft) return;
+        if (ScreenDraft is not { } draft) return;
         loadingInline = loadingScreenOptions = true;
         try
         {
@@ -174,7 +206,7 @@ public partial class SetupWindow
             ScreenAddSwapButton.IsEnabled = draft.TotalSlots > 1 || draft.AddSwapButton;
             ScreenAddSwapButton.IsChecked = draft.AddSwapButton;
             ScreenButtonAppearance.Visibility = draft.AddSwapButton ? W.Visibility.Visible : W.Visibility.Collapsed;
-            ScreenMatchMasterResolutionSwitch.IsChecked = draft.MatchMasterResolution;
+            ScreenScaledMaster.Load(draft.PreserveCurrentUi, draft.MatchMasterResolution, draft.ScaledMaster, draft.UiLayouts, draft.MaintainAspectRatio);
             ScreenMasterResolutionClickNotice.Tag = draft.Screens.Any(s => s.Plan.Custom?.HasOverlap == true) ? "Overlap" : null;
             ScreenHideTitleBarsSwitch.IsChecked = draft.HideTitleBars;
             ScreenSwappingSwitch.ToolTip = draft.TotalSlots > 1 ? "Swap to the starred slot." : "Configure two slots to enable swapping.";
@@ -186,7 +218,7 @@ public partial class SetupWindow
             var screen = inlineScreen;
             bool custom = screen?.Kind == GameViewKind.Custom;
             InlineCapacity.SelectedItem = custom ? GameViewCustomDraft.Option : screen?.Count;
-            InlineArrangementOptions.Visibility = custom ? W.Visibility.Collapsed : W.Visibility.Visible;
+            InlineArrangementOptions.Visibility = custom || screen is not { Count: > 1 } ? W.Visibility.Collapsed : W.Visibility.Visible;
             InlineCustomOptions.Visibility = custom ? W.Visibility.Visible : W.Visibility.Collapsed;
             InlineCustomCount.Text = screen?.Count == 1 ? "1 window" : $"{screen?.Count} windows";
             var kinds = screen is null || custom ? [] : Enum.GetValues<GameViewKind>().Where(kind => kind != GameViewKind.Custom &&
@@ -204,19 +236,10 @@ public partial class SetupWindow
             InlineReplacement.ItemsSource = unused;
             InlineReplacement.SelectedIndex = 0;
             InlineOfflineRow.Visibility = offline && unused.Length > 0 ? W.Visibility.Visible : W.Visibility.Collapsed;
-            InlineOfflineMap.Visibility = offline && screen!.Count > 0 ? W.Visibility.Visible : W.Visibility.Collapsed;
-            if (offline && screen!.Count > 0)
-            {
-                var bounds = new Rectangle(0, 0, screen.Plan.Custom?.Width ?? 1920, screen.Plan.Custom?.Height ?? 1080);
-                InlineOfflineMap.Update([new GameViewMonitor(screen.Device, bounds, bounds)], screen.Device, _ => draft.PreviewSlots(screen, InlineWindowLabel));
-                InlineOfflineMap.SelectSlot(screen.Device, inlineSeat);
-            }
-            var displays = draft.Screens.Select(s => s.Display).OfType<GameViewMonitor>().ToArray();
-            SavedScreenMap.Update(displays, screen?.Display?.Device, device => draft.PreviewSlots(InlineDisplayedScreen(device)!, InlineWindowLabel));
-            SavedScreenMap.SelectSlot(screen?.Display?.Device, inlineSeat);
-            InlineClearSlot.IsEnabled = screen is not null && inlineSeat >= 0 && inlineSeat < screen.Count &&
-                (screen.Characters[inlineSeat].Length > 0 || screen.Windows[inlineSeat] is not null);
+            var sources = CurrentPreviewClients(draft);
+            DrawScreenPreview(draft, sources);
             UpdateInlinePalette();
+            UpdateSlotEditor();
         }
         finally { loadingInline = loadingScreenOptions = false; }
     }
@@ -228,7 +251,8 @@ public partial class SetupWindow
 
     private void SelectInlineScreen(DraftScreen screen)
     {
-        if (inlineScreen == screen) return;
+        if (inlineScreen == screen && AllScreensView.IsChecked != true && inlineSeat == -1) return;
+        AllScreensView.IsChecked = false;
         inlineScreen = screen;
         inlineSeat = -1;
         DrawInlineEditor();
@@ -236,7 +260,7 @@ public partial class SetupWindow
 
     private void InlineGeometry_Changed(object sender, C.SelectionChangedEventArgs e)
     {
-        if (loadingInline || inlineDraft is null || inlineScreen is not { } screen) return;
+        if (loadingInline || inlineScreen is not { } screen || EditCurrentPreview() is not { } draft) return;
         if (InlineCapacity.SelectedItem is GameViewCustomDraft.Option)
         {
             InlineCapacity.IsDropDownOpen = false;
@@ -251,7 +275,7 @@ public partial class SetupWindow
         var kind = screen.Kind != GameViewKind.Custom && InlineArrangement.SelectedValue is GameViewKind selected
             ? selected : GameViewKind.EqualSplit;
         var edge = InlineEdge.SelectedItem is GameViewEdge side ? side : screen.Edge;
-        inlineDraft.Configure(screen, count, kind, edge);
+        draft.Configure(screen, count, kind, edge);
         if (inlineSeat >= count) inlineSeat = -1;
         DrawInlineEditor();
     }
@@ -260,7 +284,7 @@ public partial class SetupWindow
 
     private void OpenInlineDesigner()
     {
-        if (inlineDraft is not { } draft || inlineScreen is not { } screen) return;
+        if (inlineScreen is not { } screen || EditCurrentPreview() is not { } draft) return;
         try
         {
             var area = draft.AvoidTaskbar ? screen.Display?.WorkArea : screen.Display?.Bounds;
@@ -269,7 +293,8 @@ public partial class SetupWindow
             var dialog = new GameViewCustomWindow(this, design, screen.Label, draft.HideTitleBars, draft.AlwaysOnTop, draft.SwapOnClick,
                 inlineNames, clients.Select(c => c.Client),
                 inlineWindows.Select(GameViewWindow.From).Select(w => (w, InlineWindowLabel(w), InlineWindowCharacter(w))),
-                others.SelectMany(s => s.Characters), others.SelectMany(s => s.Windows));
+                others.SelectMany(s => s.Characters), others.SelectMany(s => s.Windows), draft.ScaledMaster,
+                draft.PreserveCurrentUi && draft.MaintainAspectRatio ? CurrentPreviewClients(draft) : null);
             if (dialog.ShowDialog() != true || draft != inlineDraft || screen != inlineScreen) return;
             draft.ConfigureCustom(screen, design.GeometryToSave, design.Characters, design.Windows, design.OriginalSeats);
             inlineSeat = design.Selected;
@@ -282,17 +307,19 @@ public partial class SetupWindow
 
     private void MoveInlineScreen_Click(object sender, W.RoutedEventArgs e)
     {
-        if (inlineDraft is not { } draft || inlineScreen is not { Display: null } screen ||
-            InlineReplacement.SelectedItem is not DraftScreen replacement) return;
+        if (inlineScreen is not { Display: null } screen || InlineReplacement.SelectedItem is not DraftScreen replacement ||
+            EditCurrentPreview() is not { } draft) return;
         draft.MoveScreen(screen, replacement);
         DrawInlineEditor();
     }
 
     private void ActivateInlineSlot(DraftScreen screen, int slot)
     {
+        if (EditCurrentPreview() == null) return;
         if (inlineToken is { } token) { PlaceInlineAssignment(screen, slot, token); return; }
         inlineScreen = screen;
         inlineSeat = slot;
+        if (!inlineChips.Any(c => c.Token != GameViewMapToken.Star)) ScreenPaletteExpander.IsExpanded = true;
         DrawInlineEditor();
     }
 
@@ -303,10 +330,10 @@ public partial class SetupWindow
 
     private void PlaceInlineAssignment(DraftScreen screen, int slot, GameViewMapToken token)
     {
-        if (inlineDraft is null) return;
+        if (EditCurrentPreview() is not { } draft) return;
         try
         {
-            if (token == GameViewMapToken.Star) inlineDraft.SetMaster(screen, slot);
+            if (token == GameViewMapToken.Star) draft.SetMaster(screen, slot);
             else AssignInlineCharacter(screen, slot, token);
             ScreenFeedback("");
             SelectInlineToken(null);

@@ -61,9 +61,9 @@ public partial class SpellOverlayManagerWindow
             m.SelectPreviewColumn(second.Id, ColumnView.Actions);
             Add();
             check(Find("Create new").IsVisible && Find("Use existing").IsVisible &&
-                Find(GroupCommand.Follow.ButtonLabel).IsVisible && Find(GroupCommand.Assist.ButtonLabel).IsVisible &&
+                GroupCommand.All.All(command => Find(command.ButtonLabel) is { IsVisible: true, IsEnabled: true }) &&
                 !m.addPicker!.Search.IsVisible && !Find("Key sequence").IsVisible,
-                "Adding starts with two choices and the two sender-based commands, without a preselected type.");
+                "Adding starts with Create new, Use existing and all group commands, without a preselected type.");
             Capture("add-action");
             var examples = OverlayTestControls(m.AddContent).OfType<C.Expander>().Single(x => x.Header as string == "How EQ hotkeys work");
             examples.IsExpanded = true;

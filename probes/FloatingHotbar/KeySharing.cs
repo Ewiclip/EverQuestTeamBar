@@ -2,6 +2,19 @@ namespace TeamBar;
 
 internal enum KeySharingMode { WhiteListOnly, All, AllExceptBlacklist }
 
+// Windows focus stays with the scaled viewer. EQ identity, recipient exclusion
+// and character indicators follow the game behind it. A lease distinguishes
+// two successive sessions even when Windows reuses the same viewer handle.
+internal readonly record struct KeySharingSource(nint Foreground, nint Game, long Token)
+{
+    internal bool Matches(nint foreground, nint game, long token) =>
+        Foreground != 0 && Game != 0 && Foreground == foreground && Game == game &&
+        Token == token && (Game == Foreground ? token == 0 : token > 0);
+
+    internal string Command(string command) =>
+        Token == 0 ? command : FormattableString.Invariant($"share-view {Token} {command}");
+}
+
 internal sealed record KeySharing
 {
     public bool Enabled { get; init; }

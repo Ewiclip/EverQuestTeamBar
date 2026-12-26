@@ -44,7 +44,11 @@ internal sealed partial class FloatingWorkspace
     // Native cancellation acceptance is separate from confirmation that keys
     // have been released. This survives clearing the remaining managed steps.
     private bool tapInFlight;
-    private int groupReservations;
+    private int groupReservations, inviteReservations;
+    // Invite can hold the sender longer than a queued click's ten seconds.
+    // Freeze only queue age, including for clicks made partway through Invite.
+    private long queuePausedAt, queuePausedMilliseconds;
+    private long ButtonQueueTime(long now) => (inviteReservations > 0 ? queuePausedAt : now) - queuePausedMilliseconds;
     private long priorityRevision, inputRevision;
     private bool sequenceReadPending;
     private long nextSequenceCheck;
@@ -86,7 +90,7 @@ internal sealed partial class FloatingWorkspace
         else run.Plan.Stop(pid, now);
     }
 
-    private void AssignButtonTurns(long now)
+    private void AssignButtonTurns(long queueNow)
     {
         // Finish a page change or a text step already in progress first.
         // Otherwise manual buttons take turns in arrival order
@@ -96,7 +100,7 @@ internal sealed partial class FloatingWorkspace
         foreach (var run in sequenceRuns)
         {
             if (run == repeatRun || run.StepCompletion != null) continue;
-            if (run.QueueDeadline is long limit && now >= limit)
+            if (run.QueueDeadline is long limit && queueNow >= limit)
             {
                 foreach (int pid in run.Plan.Unstarted)
                 {
@@ -141,7 +145,7 @@ internal sealed partial class FloatingWorkspace
         if (keyboardShortcut || stepCompletion != null) priorityRevision++;
         if (!repeat && stepCompletion == null && (sequenceRuns.Count > 0 || groupReservations > 0))
         {
-            run.QueueDeadline = TapClock() + 10000;
+            run.QueueDeadline = ButtonQueueTime(TapClock()) + 10000;
             Write("button_queued", new { actionKey, keyboardShortcut, groupReservations, clients = run.Plan.Unstarted.ToArray() });
         }
         if (sequenceRuns.Count == 0)
@@ -321,7 +325,7 @@ internal sealed partial class FloatingWorkspace
             if (!readingBeforeRelease && repeatRun is { } repeat && runs.Contains(repeat) && repeat.Plan.HasSuspendedRecipients)
                 foreach (int pid in repeat.Plan.RejoinAvailable(cycleCheck, IsAvailable))
                     Write("sequence_recipient_rejoined", new { ProcessId = pid, inputReplayed = false });
-            AssignButtonTurns(cycleCheck);
+            AssignButtonTurns(ButtonQueueTime(cycleCheck));
             if (!tapInFlight && runs.Any(r => r.KeyboardShortcut && r.Plan.NextReadyAt <= cycleCheck))
                 runs = runs.Where(r => r.KeyboardShortcut).ToArray();
             var guarded = runs.SelectMany(run => run.Plan.ActiveRecipients.Where(a => ActionSequenceTargetGuard.Required(a) &&

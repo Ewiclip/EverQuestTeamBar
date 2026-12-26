@@ -4,7 +4,7 @@ public partial class SpellOverlayManagerWindow
 {
     internal Func<DetectedClient, DetectedClient> VerifyCharacterFocusClient = expected =>
         ClientSessions.Verify(expected, MemoryFeature.SpellBarData);
-    internal Func<nint, int, bool> ActivateCharacterFocusWindow = GameViewWindows.FocusForPreviewClick;
+    internal Func<nint, int, bool> ActivateCharacterFocusWindow = GameViewSession.SelectCharacter;
     internal Func<nint> ReadCharacterFocusForeground = Native.GetForegroundWindow;
     internal Func<long> CharacterFocusClock = () => Environment.TickCount64;
     private int characterFocusRequest;

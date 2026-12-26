@@ -39,6 +39,21 @@ internal static class KeySharingTests
         try { KeySharing.Validate(all with { Blacklist = ["Ctrl+G", "ctrl+g"] }); check(false, "Duplicate exclusion accepted."); }
         catch (InvalidDataException) { check(true, "Duplicate exclusions are rejected."); }
         var filtered = sharing.WithIncluded("character3", false) with { Keys = ["Shift+Alt+1"] };
+        var scaled = new KeySharingSource(90, 10, 123);
+        check(scaled.Matches(90, 10, 123) && !scaled.Matches(10, 10, 123) &&
+            !scaled.Matches(90, 20, 123) && !scaled.Matches(90, 10, 124) &&
+            !(scaled with { Token = 0 }).Matches(90, 10, 0),
+            "A scaled keyboard route requires the same foreground view, game and live lease.");
+        check(filtered.Plan(roster, scaled.Game, "Shift+Alt+1").Taps is [{ ProcessId: 2 }] &&
+            filtered.Plan(roster, scaled.Game, "1").Taps.Length == 0 &&
+            except.Plan(roster, scaled.Game, "Shift+Alt+1").Taps.Length == 0 &&
+            all.Plan(roster, scaled.Game, "Shift+Alt+1").Taps is [{ ProcessId: 2 }, { ProcessId: 3 }],
+            "Scaled senders honor character exclusions and all three filters without duplicating the primary key.");
+        var direct = new KeySharingSource(10, 10, 0);
+        foreach (string command in new[] { "share 1 17 1 1 2", "share 1 17 1 0 2", "share-live", "share-modifiers 0", "share-stop" })
+            check(direct.Matches(10, 10, 0) && direct.Command(command) == command &&
+                scaled.Command(command) == "share-view 123 " + command,
+                "Only the scaled route scopes the shared command to its view lease: " + command);
         var joined = filtered.WithIncluded("CHARACTER3", true);
         check(joined.Plan(roster, 30, "Shift+Alt+1").Taps.Length == 2 &&
             joined.Plan(roster, 10, "Shift+Alt+1").Taps.Any(t => t.ProcessId == 3),

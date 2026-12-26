@@ -31,17 +31,42 @@ public sealed partial class GameViewScreenMap : C.Canvas
         return path;
     }
 
-    private sealed class Tile(bool readOnly) : C.Button
+    private static readonly M.Brush unusedSpace = UnusedSpaceBrush();
+
+    private static M.Brush UnusedSpaceBrush()
+    {
+        // Transparent hatching leaves the current theme visible. Only pixels outside
+        // the fitted views show it, including space reserved for a taskbar.
+        var ink = new M.SolidColorBrush(M.Color.FromArgb(56, 111, 147, 168));
+        var drawing = new M.GeometryDrawing(null, new M.Pen(ink, 1), new M.LineGeometry(new(0, 11), new(11, 0)));
+        var brush = new M.DrawingBrush(drawing)
+        {
+            TileMode = M.TileMode.Tile,
+            ViewportUnits = M.BrushMappingMode.Absolute,
+            ViewboxUnits = M.BrushMappingMode.Absolute,
+            Viewport = new(0, 0, 11, 11),
+            Viewbox = new(0, 0, 11, 11)
+        };
+        brush.Freeze();
+        return brush;
+    }
+
+    private sealed class Tile(bool readOnly, bool overview, bool detail) : C.Button
     {
         private readonly C.Canvas face = new() { ClipToBounds = true, IsHitTestVisible = false };
         private GameViewMapSlot[] slots = [];
         private bool selected;
+        private bool single;
         private string heading = "";
+        private string capacity = "";
         internal EditLayer? Editor { get; private set; }
 
         internal void SetEditing(GameViewScreenMap map, bool edit)
         {
+            if (overview) return;
             if ((Editor is not null) == edit) return;
+            // The edit layer already exposes the monitor and each slot to the keyboard.
+            Focusable = IsTabStop = !readOnly && !edit;
             if (edit)
             {
                 Editor = new EditLayer(map, ((GameViewMonitor)Tag).Device);
@@ -53,6 +78,7 @@ public sealed partial class GameViewScreenMap : C.Canvas
             {
                 map.Children.Remove(Editor!);
                 Editor = null;
+                if (detail) DrawContents();
             }
         }
 
@@ -70,6 +96,7 @@ public sealed partial class GameViewScreenMap : C.Canvas
                 Focusable = false;
                 IsTabStop = false;
             }
+            else Cursor = W.Input.Cursors.Hand;
         }
 
         protected override void OnClick() { if (!readOnly) base.OnClick(); }
@@ -81,29 +108,34 @@ public sealed partial class GameViewScreenMap : C.Canvas
         protected override AutomationPeer OnCreateAutomationPeer() =>
             readOnly ? new FrameworkElementAutomationPeer(this) : base.OnCreateAutomationPeer();
 
-        internal void ShowMonitor(GameViewMonitor monitor, bool isSelected, GameViewMapSlot[] current)
+        internal void ShowMonitor(GameViewMonitor monitor, bool isSelected, GameViewMapSlot[] current, bool singleDisplay)
         {
-            if (Equals(Tag, monitor) && selected == isSelected && current.SequenceEqual(slots)) return;
+            if (Equals(Tag, monitor) && selected == isSelected && single == singleDisplay && current.SequenceEqual(slots)) return;
             Tag = monitor;
             selected = isSelected;
+            single = singleDisplay;
             slots = current;
             string name = MonitorIdentification.Label(monitor.Device);
             heading = name.StartsWith("Screen ", StringComparison.Ordinal) ? name[7..] : name;
-            string capacity = slots.Length switch { 0 => "Unused", 1 => "1 slot", _ => $"{slots.Length} slots" };
+            capacity = slots.Length switch { 0 => "Unused", 1 => "1 slot", _ => $"{slots.Length} slots" };
             string description = $"{name} · {monitor.Bounds.Width} × {monitor.Bounds.Height} · {capacity}";
             if (selected) description += " · Selected";
             for (int i = 0; i < slots.Length; i++) description += Environment.NewLine + Describe(i, slots[i]);
             ToolTip = description;
             AutomationProperties.SetName(this, description);
             AutomationProperties.SetHelpText(this, description);
+            AutomationProperties.SetItemStatus(this, selected ? "Selected" : "");
             BorderThickness = new W.Thickness(selected ? 2 : 1);
-            SetResourceReference(BackgroundProperty, selected ? "SelectedSurface" : "ButtonSurface");
+            SetResourceReference(BackgroundProperty, selected && !detail ? "SelectedSurface" :
+                detail || overview && slots.Length == 0 ? "Field" : "ButtonSurface");
             SetResourceReference(BorderBrushProperty, selected ? "Accent" : "Line");
+            face.Background = detail && slots.Length != 0 ? unusedSpace : null;
             DrawContents();
         }
 
         private static string Describe(int index, GameViewMapSlot slot) =>
-            $"Slot {index + 1} · {(slot.Label.Length == 0 ? "Unassigned" : slot.Label)}" + (slot.SwapTarget ? " · Swap target" : "");
+            $"Slot {index + 1} · {(slot.Label.Length == 0 ? "Unassigned" : slot.Label)}" +
+            (slot.SwapTarget ? " · Swap target (master)" : "") + $" · {slot.Bounds.Width} × {slot.Bounds.Height}";
 
         private static C.TextBlock Text(string text, double size, string brush)
         {
@@ -113,12 +145,42 @@ public sealed partial class GameViewScreenMap : C.Canvas
             return label;
         }
 
+        private void DrawMonitorLabel(GameViewMonitor monitor, double width, double height)
+        {
+            bool master = slots.Any(s => s.SwapTarget);
+            bool twoLines = height >= 33 && width >= 42;
+            var stack = new C.StackPanel();
+            var row = new C.StackPanel { Orientation = C.Orientation.Horizontal, HorizontalAlignment = W.HorizontalAlignment.Center };
+            if (master)
+            {
+                var mark = SwapStar(12);
+                mark.SetResourceReference(W.Shapes.Shape.FillProperty, "SwapTargetBorder");
+                mark.Margin = new W.Thickness(0, 0, 4, 0);
+                row.Children.Add(mark);
+            }
+            string name = width >= (master ? 88 : 73) ? MonitorIdentification.Label(monitor.Device) : heading;
+            var label = Text(name, width >= 115 && height >= 42 ? 14 : 12, selected ? "Accent" : "Text");
+            label.FontWeight = W.FontWeights.SemiBold;
+            row.Children.Add(label);
+            stack.Children.Add(row);
+            if (twoLines) stack.Children.Add(Text(capacity, width >= 90 && height >= 42 ? 12 : 10, "Muted"));
+            var labelArea = new C.Grid();
+            labelArea.Children.Add(new C.Viewbox { StretchDirection = C.StretchDirection.DownOnly, Child = stack,
+                HorizontalAlignment = W.HorizontalAlignment.Center, VerticalAlignment = W.VerticalAlignment.Center });
+            Place(labelArea, 2, 2, Math.Max(0, width - 4), Math.Max(0, height - 4));
+        }
+
         private void DrawContents()
         {
             face.Children.Clear();
             double width = face.ActualWidth, height = face.ActualHeight;
             if (Tag is not GameViewMonitor monitor || width < 1 || height < 1) return;
             Editor?.SetMonitor(slots.Length, width, height);
+            if (overview || detail && slots.Length == 0)
+            {
+                DrawMonitorLabel(monitor, width, height);
+                return;
+            }
             var header = Text(heading, slots.Length == 0 ? 13 : 11, selected ? "Accent" : "Text");
             header.FontWeight = W.FontWeights.SemiBold;
             if (slots.Length == 0)
@@ -146,6 +208,7 @@ public sealed partial class GameViewScreenMap : C.Canvas
                 Place(visual, x, y, w, h);
                 Editor?.SetSlot(i, slot, Describe(i, slot), new W.Rect(x, y, w, h), starIcon);
             }
+            if (detail && single) return;
             // Overlay the monitor number without taking room from any slot.
             var badge = new C.Border { Child = header, Padding = new W.Thickness(3, 0, 3, 0),
                 CornerRadius = new W.CornerRadius(2), IsHitTestVisible = false };
@@ -163,13 +226,21 @@ public sealed partial class GameViewScreenMap : C.Canvas
             Place(badge, badgeArea.X, badgeArea.Y, badgeArea.Width, badgeArea.Height);
         }
 
-        private static C.Border DrawSlot(int index, GameViewMapSlot slot, double width, double height, out W.FrameworkElement? starIcon)
+        private C.Border DrawSlot(int index, GameViewMapSlot slot, double width, double height, out W.FrameworkElement? starIcon)
         {
             starIcon = null;
             var border = new C.Border { Tag = slot, ClipToBounds = true, BorderThickness = new W.Thickness(.8) };
             border.SetResourceReference(C.Border.BackgroundProperty, slot.SwapTarget ? "SwapTargetSurface" : slot.Label.Length > 0 ? "KeySurface" : "Field");
             border.SetResourceReference(C.Border.BorderBrushProperty, slot.SwapTarget ? "SwapTargetBorder" : "PreviewBorder");
+            border.ToolTip = Describe(index, slot);
+            AutomationProperties.SetName(border, Describe(index, slot));
             var contents = new C.Grid { IsHitTestVisible = false, ClipToBounds = true };
+            border.Child = contents;
+            if (detail && width >= 64 && height >= 26)
+            {
+                DrawDetail(border, contents, index, slot, width, height, out starIcon);
+                return border;
+            }
             string brush = slot.SwapTarget ? "SwapTargetStar" : slot.Label.Length > 0 ? "Text" : "Muted";
             double starSize = slot.SwapTarget ? Math.Min(14, Math.Max(0, Math.Min(width, height) - 3)) : 0;
             bool showText = height >= 12 && width >= 13 + starSize;
@@ -189,10 +260,65 @@ public sealed partial class GameViewScreenMap : C.Canvas
                 if (showText) { mark.HorizontalAlignment = W.HorizontalAlignment.Left; mark.Margin = new W.Thickness(1, 0, 0, 0); }
                 contents.Children.Add(mark);
             }
-            border.Child = contents;
-            border.ToolTip = Describe(index, slot);
-            AutomationProperties.SetName(border, Describe(index, slot));
             return border;
+        }
+
+        private void DrawDetail(C.Border border, C.Grid contents, int index, GameViewMapSlot slot,
+            double width, double height, out W.FrameworkElement? starIcon)
+        {
+            starIcon = null;
+            bool assigned = slot.Label.Length > 0;
+            bool fullBadge = slot.SwapTarget && width >= 145 && height >= 108;
+            border.CornerRadius = new W.CornerRadius(4);
+            border.BorderThickness = new W.Thickness(slot.SwapTarget ? 1.5 : 1);
+            if (slot.SwapTarget)
+                contents.SetResourceReference(C.Panel.BackgroundProperty, "WarningSurface");
+            else if (assigned)
+            {
+                border.SetResourceReference(C.Border.BackgroundProperty, index % 2 == 1 ? "SelectedSurface" : "ButtonSurface");
+                border.SetResourceReference(C.Border.BorderBrushProperty, index % 2 == 1 ? "SelectedBorder" : "PopupBorder");
+            }
+            double inset = slot.SwapTarget && !fullBadge ? 25 : 5;
+            double available = width - inset - 5;
+            double fontSize = height >= 115 && available >= 190 ? 20 : height >= 64 && available >= 120 ? 16 : 12;
+            var labels = new C.StackPanel
+            {
+                VerticalAlignment = W.VerticalAlignment.Center,
+                Margin = new W.Thickness(inset, 0, 5, 0)
+            };
+            string name = assigned ? slot.Label : available >= 84 ? "Unassigned" : $"Slot {index + 1}";
+            var title = Text(name + (Editor != null && available >= 102 ? "  ⌄" : ""), fontSize, assigned ? "Text" : "Muted");
+            title.FontWeight = W.FontWeights.SemiBold;
+            labels.Children.Add(title);
+            if (height >= 50 && available >= 90)
+            {
+                var dimensions = Text($"{slot.Bounds.Width} × {slot.Bounds.Height}", fontSize >= 16 ? 13 : 11, "Muted");
+                dimensions.Margin = new W.Thickness(0, 3, 0, 0);
+                labels.Children.Add(dimensions);
+            }
+            contents.Children.Add(labels);
+            if (!slot.SwapTarget) return;
+
+            var row = new C.StackPanel { Orientation = C.Orientation.Horizontal };
+            row.Children.Add(SwapStar(12));
+            if (fullBadge)
+            {
+                var master = Text("Master", 11, "SwapTargetStar");
+                master.FontWeight = W.FontWeights.SemiBold;
+                master.Margin = new W.Thickness(4, 0, 0, 0);
+                row.Children.Add(master);
+            }
+            var badge = new C.Border
+            {
+                Child = row, CornerRadius = new W.CornerRadius(3),
+                Margin = new W.Thickness(fullBadge ? 7 : 3),
+                Padding = fullBadge ? new W.Thickness(6, 2, 6, 2) : new W.Thickness(3),
+                HorizontalAlignment = W.HorizontalAlignment.Left,
+                VerticalAlignment = fullBadge ? W.VerticalAlignment.Top : W.VerticalAlignment.Center
+            };
+            badge.SetResourceReference(C.Border.BackgroundProperty, "SwapTargetSurface");
+            contents.Children.Add(badge);
+            starIcon = badge;
         }
 
         private void Place(W.FrameworkElement element, double x, double y, double width, double height)
@@ -208,6 +334,8 @@ public sealed partial class GameViewScreenMap : C.Canvas
     private readonly Dictionary<string, Tile> tiles = new(StringComparer.OrdinalIgnoreCase);
     private static double Snap(double value, double dpi) => Math.Round(value * dpi) / dpi;
     public bool IsReadOnly { get; set; }
+    public bool IsOverview { get; set; }
+    public bool IsDetail { get; set; }
     internal event Action<string>? ScreenSelected;
 
     public GameViewScreenMap()
@@ -238,7 +366,7 @@ public sealed partial class GameViewScreenMap : C.Canvas
             var monitor = connected[i];
             if (!tiles.TryGetValue(monitor.Device, out var tile))
             {
-                tile = new Tile(IsReadOnly);
+                tile = new Tile(IsReadOnly, IsOverview, IsDetail);
                 tile.Initialize();
                 tile.Click += (_, _) => ScreenSelected?.Invoke(monitor.Device);
                 tiles.Add(monitor.Device, tile);
@@ -246,7 +374,7 @@ public sealed partial class GameViewScreenMap : C.Canvas
             }
             tile.TabIndex = i;
             tile.ShowMonitor(monitor, string.Equals(monitor.Device, selectedDevice, StringComparison.OrdinalIgnoreCase),
-                slotsForDevice(monitor.Device));
+                slotsForDevice(monitor.Device), connected.Length == 1);
             tile.SetEditing(this, IsEditing);
         }
         PositionTiles();

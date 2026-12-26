@@ -285,7 +285,7 @@ public partial class SpellOverlayManagerWindow
                 "Every empty edge offers a shared plus while the character column is selected.");
             Click(m.ActionRows, left);
             check(Named(m.AddContent, "Create new").Any() && Named(m.AddContent, "Use existing").Any() &&
-                Named(m.AddContent, GroupCommand.Follow.ButtonLabel).Any() && Named(m.AddContent, GroupCommand.Assist.ButtonLabel).Any() &&
+                GroupCommand.All.All(command => Named(m.AddContent, command.ButtonLabel).Single().IsEnabled) &&
                 !Named(m.AddContent, "Key sequence").Any(), "Edges start with the two creation paths and the group commands.");
             Click(m.AddContent, "Create new");
             check(m.addPicker != null && m.addColumnId == null && m.AddInspector.IsVisible &&

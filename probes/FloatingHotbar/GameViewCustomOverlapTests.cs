@@ -67,7 +67,25 @@ internal static partial class GameViewConditionalPlacementTests
                 "A foreground game can overlap a peer covering the taskbar without pinning a separate seat.");
             focus = unrelated.Handle;
             stacking.Apply(taskbarLayout, seats, 0);
-            check(games.All(g => !GameViewStacking.IsTopmost(g.Handle)), "External focus releases both temporary taskbar pins.");
+            check(!GameViewStacking.IsTopmost(left.Handle) && GameViewStacking.IsTopmost(right.Handle) &&
+                Above(right.Handle, taskbar.Handle) && !GameViewStacking.IsTopmost(separate.Handle),
+                "External focus releases the borrowed pin and keeps the seat over the taskbar pinned.");
+            check(Native.SetWindowPos(taskbar.Handle, -1, 0, 0, 0, 0, 0x0213) &&
+                Native.SetWindowPos(unrelated.Handle, -1, 0, 0, 0, 0, 0x0213) &&
+                Above(unrelated.Handle, taskbar.Handle) && Above(taskbar.Handle, right.Handle),
+                "The fixture can simulate the taskbar rising between a game and another topmost app.");
+            stacking.Apply(taskbarLayout, seats, 0);
+            check(Above(right.Handle, taskbar.Handle) && Above(unrelated.Handle, right.Handle) && Above(overlay.Handle, right.Handle) &&
+                games.Select(g => g.Bounds).SequenceEqual(slots) && games.All(g => g.Sizes.Count == 0) &&
+                Native.GetForegroundWindow() == realForeground,
+                "The next stacking pass restores coverage without overtaking another topmost app, resizing or acquiring focus.");
+            focus = 0;
+            stacking.Apply(taskbarLayout, seats, 0);
+            check(Above(right.Handle, taskbar.Handle) && GameViewStacking.IsTopmost(right.Handle),
+                "A focus transition with no foreground window keeps the taskbar covered.");
+            stacking.Apply(taskbarLayout with { AvoidTaskbar = true }, seats, 0);
+            check(games.All(g => !GameViewStacking.IsTopmost(g.Handle)) && Above(taskbar.Handle, right.Handle),
+                "Turning off taskbar overlap releases every layout pin when Always on Top is off.");
 
             placements.PrepareSources(sources, layout.Characters, [slots[0], slots[0], slots[2]]);
             using var tile = Open(slots[1]);

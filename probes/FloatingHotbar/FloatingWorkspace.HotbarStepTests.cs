@@ -189,7 +189,7 @@ internal sealed partial class FloatingWorkspace
         Tick(); Tick();
         StandaloneTests.Check(!busy && !Failed && keys.SequenceEqual(["Shift+3", "Shift+1"]),
             "The action times out when its key stays held, but the verified automatic return still runs.");
-        using (ReserveGroupInput())
+        using (ReserveGroupInput(GroupCommand.Follow))
         {
             busy = true;
             BeginTapSequence([invis]);
@@ -197,6 +197,57 @@ internal sealed partial class FloatingWorkspace
         }
         Tick();
         StandaloneTests.Check(!busy && keys[^1] == "Shift+1", "An old queued click expires rather than firing much later.");
+
+        // Invite holds the queue even while it dispatches individual steps.
+        // A later keyboard shortcut must still wait behind an earlier click.
+        var plain = surfaces[0].Taps[0][0];
+        keys.Clear();
+        start = sequence;
+        using (var invite = ReserveGroupInput(GroupCommand.Invite))
+        {
+            busy = true;
+            BeginTapSequence([invis]);
+            now += 12000;
+            BeginTapSequence([plain], keyboardShortcut: true);
+            now += 12000;
+            var step = SendGroupStep(GroupCommand.Invite, [plain], () => invite.Valid);
+            EditionWait(() => step.IsCompleted);
+            StandaloneTests.Check(step.Result && sequence == start + 1 && keys.Count == 0,
+                "Only the Invite step runs during a long invitation.");
+        }
+        Wait();
+        StandaloneTests.Check(!busy && !Failed && sequence == start + 3 && keys.SequenceEqual([invis.Key, plain.Key]),
+            "The queued click and shortcut each run once in order after Invite.");
+
+        // Count time spent behind an earlier sequence on both sides of Invite.
+        foreach (int delay in new[] { 5999, 6000 })
+        {
+            keys.Clear();
+            busy = true;
+            BeginTapSequence([plain with { PauseAfterMilliseconds = 5000 }, plain with { PauseAfterMilliseconds = delay }, plain]);
+            Wait();
+            BeginTapSequence([invis]);
+            now += 4000;
+            using (ReserveGroupInput(GroupCommand.Invite)) now += 20000;
+            Wait();
+            now += delay;
+            CheckDelivery(); Wait();
+            StandaloneTests.Check(!busy && !Failed && keys.Count(k => k == invis.Key) == (delay == 5999 ? 1 : 0),
+                "Invite preserves the remaining queue time. A click runs at 9999 ms and expires at 10000 ms.");
+        }
+
+        start = sequence;
+        using (var invite = ReserveGroupInput(GroupCommand.Invite))
+        {
+            busy = true;
+            BeginTapSequence([invis]);
+            now += 15000;
+            CancelPendingInput("Invite cancellation fixture");
+            EditionWait(() => !cancelInFlight);
+            StandaloneTests.Check(!invite.Valid, "Cancelling invalidates the Invite reservation.");
+        }
+        Tick();
+        StandaloneTests.Check(!busy && !Failed && sequence == start, "Releasing Invite cannot replay a cancelled click.");
         using (var follow = ReserveGroupInput())
         {
             var step = SendGroupStep(GroupCommand.Follow, [invis], () => follow.Valid);

@@ -156,6 +156,7 @@ internal sealed partial class AppInputSession : IDisposable
     {
         if (disposed) return;
         if (!preserveRecovery) CancelRecovery(this);
+        activeView?.Dispose();
         disposed = true;
         if (ReferenceEquals(Current, this))
         {

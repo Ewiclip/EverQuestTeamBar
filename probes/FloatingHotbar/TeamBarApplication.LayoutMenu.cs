@@ -67,7 +67,7 @@ internal sealed partial class TeamBarApplication
             ApplyGameView(file, layout, slots, occupied, view.Refresh, keepFocus: true);
             return;
         }
-        var cache = new GameViewRosterCache(layout);
+        var cache = new GameViewRosterCache(layout, static () => GameDataAccess.IsEnabled(MemoryFeature.ScreenDetection));
         GameSession?[] Resolve(GameSession?[] previous) => cache.ResolveOpenWindows(listWindows(), roster, previous);
         var seats = Resolve(PreviousLayoutSeats(layout));
         beforeApply?.Invoke();

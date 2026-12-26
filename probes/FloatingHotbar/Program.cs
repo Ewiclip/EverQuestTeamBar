@@ -127,6 +127,9 @@ internal static class Program
                 Environment.GetEnvironmentVariable("TEAMBAR_UI_RENDER_MODE") == "Default"
                     ? System.Windows.Interop.RenderMode.Default : System.Windows.Interop.RenderMode.SoftwareOnly;
             TeamBar.GameDataAccess.Initialize(new TeamBar.LocalUserSettingsStore(TeamBar.LocalUserSettingsStore.DefaultPath));
+#if !TEAMBAR_PUBLIC_RELEASE
+            if (args is ["--check-group-invite"]) return TeamBar.GroupInviteCheck.Run();
+#endif
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);

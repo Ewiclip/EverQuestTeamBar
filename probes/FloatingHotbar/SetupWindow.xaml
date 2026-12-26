@@ -365,84 +365,125 @@
   <Grid><ContentControl x:Name="SpellSettingsHost" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
  <ContentControl x:Name="DataSettingsHost" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
  <ScrollViewer x:Name="ScreensView" Visibility="Collapsed" IsVisibleChanged="ScreensVisibility_Changed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-  <StackPanel Margin="26,14,26,16">
-   <DockPanel Margin="0,0,0,12">
-    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-     <Button x:Name="ChooseEqShortcut" Content="Choose EQ shortcut…" Click="ChooseEqShortcut_Click" Margin="0,0,8,0"/>
-     <Button Content="EQ UI layouts…" Click="EqUiProfiles_Click" Margin="0,0,8,0" ToolTip="Preview and attach a saved EQ UI to this layout."/>
-     <Button Content="Identify screens" Click="IdentifyScreens_Click" Margin="0,0,8,0"/>
+  <ScrollViewer.Resources>
+   <Style x:Key="ScreenCard" TargetType="Border">
+    <Setter Property="Background" Value="{DynamicResource Surface}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource PanelLine}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="CornerRadius" Value="10"/>
+    <Setter Property="Padding" Value="15,13"/>
+   </Style>
+   <Style x:Key="ScreenTitle" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="16"/><Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+   </Style>
+  </ScrollViewer.Resources>
+  <StackPanel Margin="18,12,18,14">
+   <DockPanel Margin="0,0,0,9">
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0">
      <Button x:Name="EndScreenLayout" Content="End layout" Click="EndScreenLayout_Click" Visibility="Collapsed" Margin="0,0,8,0"/>
-     <Button x:Name="NewScreenLayout" Content="New layout" Click="NewScreenLayout_Click"/>
+     <Button x:Name="NewScreenLayout" Content="+ New layout" Click="NewScreenLayout_Click"/>
+    </StackPanel>
+    <Grid VerticalAlignment="Center">
+     <TextBlock x:Name="EmptyScreenLayouts" Text="Create a layout to arrange characters on your screens." Style="{StaticResource Hint}" VerticalAlignment="Center"/>
+     <DockPanel x:Name="ScreenPresetActions" Visibility="Collapsed">
+      <Button x:Name="ApplyScreenLayout" DockPanel.Dock="Right" Content="Apply layout" Style="{StaticResource Primary}" Click="ApplyScreenLayout_Click"/>
+      <Button x:Name="EditScreenLayout" DockPanel.Dock="Right" FontFamily="Segoe MDL2 Assets" FontSize="16" Content="&#xE70F;" Margin="8,0" Padding="12,6" Click="EditScreenLayout_Click" AutomationProperties.Name="Edit layout" ToolTip="Edit layout"/>
+      <ComboBox x:Name="ScreenLayoutPicker" DisplayMemberPath="Name" AutomationProperties.Name="Saved screen layouts" SelectionChanged="ScreenLayoutSelection_Changed"/>
+     </DockPanel>
+     <DockPanel x:Name="InlineNameRow" Visibility="Collapsed">
+      <Button x:Name="SaveAndApplyLayout" DockPanel.Dock="Right" Content="Save and apply" Style="{StaticResource Primary}" Click="SaveInline_Click"/>
+      <Button x:Name="SaveInlineLayout" DockPanel.Dock="Right" Content="Save layout" Margin="0,0,8,0" Click="SaveInline_Click"/>
+      <Button x:Name="CancelInlineLayout" DockPanel.Dock="Right" Content="Cancel" Margin="8,0" Click="CancelInline_Click"/>
+      <Grid>
+       <TextBox x:Name="InlineLayoutName" AutomationProperties.Name="Layout name" ToolTip="Saving with a different name creates a copy." TextChanged="InlineName_Changed"/>
+       <TextBlock Text="Layout name" Tag="{Binding Text, ElementName=InlineLayoutName}" Style="{StaticResource LayoutPlaceholder}"/>
+      </Grid>
+     </DockPanel>
+    </Grid>
+   </DockPanel>
+   <DockPanel Margin="0,0,0,10">
+    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="10,0,0,0">
+     <Button x:Name="ChooseEqShortcut" Content="Choose EQ shortcut…" Click="ChooseEqShortcut_Click" Padding="10,4" Margin="0,0,8,0"/>
+     <Button x:Name="ScreenUiButton" Content="EQ UI layouts…" Click="EqUiProfiles_Click" Padding="10,4" ToolTip="Preview and attach a saved EQ UI to this layout."/>
     </StackPanel>
     <StackPanel VerticalAlignment="Center">
-     <TextBlock x:Name="ScreenLayoutStatus" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-     <TextBlock x:Name="ScreenFolderPath" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,3,0,0"/>
-     <TextBlock x:Name="ScreenFolderNotice" Style="{StaticResource Hint}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+     <TextBlock x:Name="ScreenLayoutStatus" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                ToolTip="{Binding Text, ElementName=ScreenFolderPath}"/>
+     <TextBlock x:Name="ScreenFolderPath" Style="{StaticResource Hint}" Visibility="Collapsed"/>
+     <TextBlock x:Name="ScreenFolderNotice" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
     </StackPanel>
    </DockPanel>
-   <Border CornerRadius="12" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource PanelLine}" BorderThickness="1" Padding="20">
-    <StackPanel>
-     <TextBlock x:Name="ScreenEditorHeading" Text="Saved layouts" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10"/>
-     <TextBlock x:Name="EmptyScreenLayouts" Text="Create a layout to place character slots on your monitor map." Style="{StaticResource Hint}"/>
-     <StackPanel x:Name="SavedScreenLayoutsPanel" Visibility="Collapsed">
-      <DockPanel x:Name="ScreenPresetActions">
-       <Button x:Name="ApplyScreenLayout" DockPanel.Dock="Right" Content="Apply layout" Style="{StaticResource Primary}" Click="ApplyScreenLayout_Click"/>
-       <Button x:Name="EditScreenLayout" DockPanel.Dock="Right" FontFamily="Segoe MDL2 Assets" FontSize="16" Content="&#xE70F;" Margin="8,0" Padding="12,6" Click="EditScreenLayout_Click" AutomationProperties.Name="Edit layout" ToolTip="Edit layout"/>
-       <ComboBox x:Name="ScreenLayoutPicker" DisplayMemberPath="Name" AutomationProperties.Name="Saved screen layouts" SelectionChanged="ScreenLayoutSelection_Changed"/>
-      </DockPanel>
-      <DockPanel x:Name="ScreenUiAssignments" Margin="0,8,0,0" Visibility="Collapsed">
-       <Button DockPanel.Dock="Right" Content="Detach saved UIs" Click="ClearEqUiProfiles_Click" ToolTip="Remove UI assignments from this screen preset; keep the saved copies."/>
-       <TextBlock x:Name="ScreenUiSummary" Style="{StaticResource Hint}" TextWrapping="Wrap" VerticalAlignment="Center"/>
-      </DockPanel>
-      <TextBlock x:Name="ScreenWindowedWarning" Visibility="Collapsed" Margin="0,8,0,0" TextWrapping="Wrap"
-                 Foreground="{DynamicResource Error}" AutomationProperties.LiveSetting="Polite"/>
-      <DockPanel x:Name="InlineNameRow" Visibility="Collapsed">
-       <Button x:Name="SaveInlineLayout" DockPanel.Dock="Right" Content="Save layout" Style="{StaticResource Primary}" Click="SaveInline_Click"/>
-       <Button x:Name="CancelInlineLayout" DockPanel.Dock="Right" Content="Cancel" Margin="8,0" Click="CancelInline_Click"/>
-       <Grid>
-        <TextBox x:Name="InlineLayoutName" AutomationProperties.Name="Layout name" ToolTip="Layout name" TextChanged="InlineName_Changed"/>
-        <TextBlock Text="Layout name" Tag="{Binding Text, ElementName=InlineLayoutName}" Style="{StaticResource LayoutPlaceholder}"/>
-       </Grid>
-      </DockPanel>
-      <Border Background="{DynamicResource Field}" BorderThickness="1" BorderBrush="{DynamicResource Line}" CornerRadius="8" Padding="14" Margin="0,12,0,0">
+   <TextBlock x:Name="ScreenActionFeedback" Style="{StaticResource Hint}" Margin="0,0,0,10" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+   <Button x:Name="UseFixedSlotSizes" Content="Use fixed slots at their own resolutions" HorizontalAlignment="Left"
+           Margin="0,0,0,8" Visibility="Collapsed" Click="UseFixedSlotSizes_Click"/>
+   <StackPanel x:Name="SavedScreenLayoutsPanel" Visibility="Collapsed">
+    <DockPanel x:Name="ScreenUiAssignments" Margin="0,0,0,8" Visibility="Collapsed">
+     <Button DockPanel.Dock="Right" Content="Detach saved UIs" Click="ClearEqUiProfiles_Click" ToolTip="Remove UI assignments from this screen preset and keep the saved copies."/>
+     <TextBlock x:Name="ScreenUiSummary" Style="{StaticResource Hint}" VerticalAlignment="Center"/>
+    </DockPanel>
+    <TextBlock x:Name="ScreenWindowedWarning" Visibility="Collapsed" Margin="0,0,0,8" TextWrapping="Wrap"
+               Foreground="{DynamicResource Error}" AutomationProperties.LiveSetting="Polite"/>
+    <Grid x:Name="ScreenSwitches">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="0.56*" MinWidth="342" MaxWidth="425"/></Grid.ColumnDefinitions>
+     <Grid>
+      <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Border Style="{StaticResource ScreenCard}">
+       <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+         <ToggleButton x:Name="AllScreensView" DockPanel.Dock="Right" Content="All screens" Click="AllScreensView_Click"
+                       Style="{StaticResource LayoutAssignmentChip}" Margin="8,0,0,0" Padding="13,7" ToolTip="Show all monitors in their desktop positions."/>
+         <StackPanel VerticalAlignment="Center">
+          <TextBlock Text="Layout preview" Style="{StaticResource ScreenTitle}"/>
+          <TextBlock x:Name="ScreenLayoutDescription" Style="{StaticResource Hint}" Margin="0,3,0,0"/>
+         </StackPanel>
+        </DockPanel>
+        <StackPanel DockPanel.Dock="Bottom">
+         <DockPanel Margin="0,8,0,0">
+          <Button Content="Identify screens" DockPanel.Dock="Right" Click="IdentifyScreens_Click" Padding="10,5" Margin="8,0,0,0"/>
+          <TextBlock x:Name="ScreenMapHint" Style="{StaticResource Hint}" VerticalAlignment="Center"/>
+         </DockPanel>
+         <TextBlock x:Name="ScreenOfflineNotice" Visibility="Collapsed" Foreground="{DynamicResource Error}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+         <StackPanel x:Name="InlineTools" Visibility="Collapsed">
+          <DockPanel x:Name="SlotEditor" Margin="0,10,0,0" Visibility="Collapsed" LastChildFill="True">
+           <Button x:Name="CloseSlot" Content="×" AutomationProperties.Name="Close slot settings" Click="CloseSlot_Click" DockPanel.Dock="Right" Padding="9,4" Margin="6,0,0,0"/>
+           <Button x:Name="InlineClearSlot" Content="Clear" DockPanel.Dock="Right" Padding="10,5" Margin="6,0,0,0" Click="InlineClear_Click" AutomationProperties.Name="Clear selected slot"/>
+           <Button x:Name="SetSlotMaster" Content="★  Make master" DockPanel.Dock="Right" Padding="10,5" Margin="6,0,0,0" Click="SetSlotMaster_Click"/>
+           <TextBlock x:Name="SelectedSlotLabel" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,8,0"/>
+           <ComboBox x:Name="SlotOccupant" DisplayMemberPath="Label" SelectedValuePath="Label" AutomationProperties.Name="Character for this slot" SelectionChanged="SlotOccupant_Changed"/>
+          </DockPanel>
+          <Expander x:Name="ScreenPaletteExpander" Header="Drag characters or add a name" Margin="0,9,0,0" Foreground="{DynamicResource Text}">
+           <StackPanel Margin="0,6,0,0">
+            <WrapPanel x:Name="InlinePalette" AutomationProperties.Name="Character palette" ToolTip="Drag a character or the star onto a slot, or select one here and then select a slot."/>
+            <WrapPanel Margin="0,3,0,0">
+             <Grid Width="138">
+              <TextBox x:Name="InlineCharacterName" AutomationProperties.Name="Character name" ToolTip="Character name" KeyDown="InlineCharacterName_KeyDown"/>
+              <TextBlock Text="Character name" Tag="{Binding Text, ElementName=InlineCharacterName}" Style="{StaticResource LayoutPlaceholder}"/>
+             </Grid>
+             <Button Content="Add name" Margin="6,0,12,0" Padding="10,5" Click="InlineAddName_Click"/>
+             <Button x:Name="InlineIdentifyWindows" Content="Identify EQ windows" Padding="10,5" Click="InlineIdentify_Click"/>
+            </WrapPanel>
+           </StackPanel>
+          </Expander>
+         </StackPanel>
+        </StackPanel>
+        <Border Background="{DynamicResource Field}" CornerRadius="6" Padding="6">
+         <Grid>
+          <local:GameViewScreenMap x:Name="SavedScreenMap" IsDetail="True" MinHeight="236" AutomationProperties.Name="Layout preview"/>
+          <local:GameViewScreenMap x:Name="InlineOfflineMap" IsDetail="True" MinHeight="236" Visibility="Collapsed" AutomationProperties.Name="Disconnected screen slots"/>
+         </Grid>
+        </Border>
+       </DockPanel>
+      </Border>
+      <Border Grid.Row="1" Style="{StaticResource ScreenCard}" Margin="0,12,0,0">
        <StackPanel>
-        <TextBlock x:Name="ScreenLayoutDescription" FontWeight="SemiBold" TextWrapping="Wrap"/>
-        <StackPanel x:Name="ScreenSwitches" Margin="0,6,0,0">
-         <WrapPanel Margin="-4,0,0,0">
-          <CheckBox x:Name="ScreenSwappingSwitch" Content="Enable Quick Swap" Style="{StaticResource LayoutSwitch}" Margin="0,0,12,0" VerticalAlignment="Top"
+        <TextBlock Text="Character switching" Style="{StaticResource ScreenTitle}" Margin="0,0,0,6"/>
+        <WrapPanel>
+         <CheckBox x:Name="ScreenSwappingSwitch" Content="Quick Swap" Style="{StaticResource LayoutSwitch}" Margin="0,0,18,0"
                    ToolTipService.ShowOnDisabled="True" Checked="ScreenOption_Changed" Unchecked="ScreenOption_Changed"/>
-          <CheckBox x:Name="ScreenAddSwapButton" Content="Add Swap Button" Style="{StaticResource LayoutSwitch}" Margin="0,0,12,0" VerticalAlignment="Top"
+         <CheckBox x:Name="ScreenAddSwapButton" Content="Show swap button" Style="{StaticResource LayoutSwitch}"
                    ToolTip="Show a movable swap button in each occupied slot." Checked="ScreenOption_Changed" Unchecked="ScreenOption_Changed"/>
-          <StackPanel>
-           <CheckBox x:Name="ScreenMatchMasterResolutionSwitch" Content="All screens match master resolution" Style="{StaticResource LayoutSwitch}"
-                     HorizontalAlignment="Left" Checked="ScreenOption_Changed" Unchecked="ScreenOption_Changed">
-            <CheckBox.ToolTip>
-             <TextBlock MaxWidth="340" TextWrapping="Wrap" Text="Scale background views from the master resolution. Every assigned EQ window must use Windowed mode, including the master and previews."/>
-            </CheckBox.ToolTip>
-           </CheckBox>
-           <ContentControl x:Name="ScreenMasterSlotHint" ContentTemplate="{StaticResource MasterSlotHint}" HorizontalAlignment="Left"
-                           Visibility="{Binding IsEnabled, ElementName=ScreenSwappingSwitch, Converter={StaticResource ShowWhenChecked}}">
-            <ContentControl.Style>
-             <Style TargetType="ContentControl">
-              <Setter Property="Content" Value="Edit the layout to place the star on the master slot."/>
-              <Style.Triggers>
-               <DataTrigger Binding="{Binding Visibility, ElementName=InlineTools}" Value="Visible">
-                <Setter Property="Content" Value="Place the star on a slot to make it the master."/>
-               </DataTrigger>
-              </Style.Triggers>
-             </Style>
-            </ContentControl.Style>
-           </ContentControl>
-           <TextBlock x:Name="ScreenMasterResolutionClickNotice" DataContext="{Binding ElementName=ScreenSwappingSwitch}"
-                      MaxWidth="310" HorizontalAlignment="Left">
-            <TextBlock.Style>
-             <Style TargetType="TextBlock" BasedOn="{StaticResource MasterResolutionClickHint}">
-              <Setter Property="Visibility" Value="{Binding IsChecked, ElementName=ScreenMatchMasterResolutionSwitch, Converter={StaticResource ShowWhenChecked}}"/>
-             </Style>
-            </TextBlock.Style>
-           </TextBlock>
-          </StackPanel>
-         </WrapPanel>
+        </WrapPanel>
          <TextBlock x:Name="ScreenSwapRedrawHint" Margin="0,2,0,0">
           <TextBlock.Style>
            <Style TargetType="TextBlock" BasedOn="{StaticResource SwapRedrawHint}">
@@ -450,14 +491,14 @@
              <MultiDataTrigger>
               <MultiDataTrigger.Conditions>
                <Condition Binding="{Binding IsChecked, ElementName=ScreenSwappingSwitch}" Value="True"/>
-               <Condition Binding="{Binding IsChecked, ElementName=ScreenMatchMasterResolutionSwitch}" Value="False"/>
+               <Condition Binding="{Binding ResizesWindows, ElementName=ScreenScaledMaster}" Value="True"/>
               </MultiDataTrigger.Conditions>
               <Setter Property="Visibility" Value="Visible"/>
              </MultiDataTrigger>
              <MultiDataTrigger>
               <MultiDataTrigger.Conditions>
                <Condition Binding="{Binding IsChecked, ElementName=ScreenAddSwapButton}" Value="True"/>
-               <Condition Binding="{Binding IsChecked, ElementName=ScreenMatchMasterResolutionSwitch}" Value="False"/>
+               <Condition Binding="{Binding ResizesWindows, ElementName=ScreenScaledMaster}" Value="True"/>
               </MultiDataTrigger.Conditions>
               <Setter Property="Visibility" Value="Visible"/>
              </MultiDataTrigger>
@@ -466,56 +507,91 @@
           </TextBlock.Style>
          </TextBlock>
          <local:GameViewSwapButtonAppearance x:Name="ScreenButtonAppearance" Visibility="Collapsed" Margin="0,5,0,0"/>
-         <Border Height="1" Background="{DynamicResource Line}" Margin="0,8,0,6"/>
-         <WrapPanel Margin="-4,0,0,0">
-          <CheckBox x:Name="ScreenHideTitleBarsSwitch" Content="Hide Title Bars" Style="{StaticResource LayoutSwitch}" Margin="0,0,12,0"
+       </StackPanel>
+      </Border>
+     </Grid>
+     <StackPanel Grid.Column="2">
+      <Border Style="{StaticResource ScreenCard}">
+       <StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+          <Border Background="{DynamicResource Accent}" Width="21" Height="21" CornerRadius="11" Margin="0,0,9,0">
+           <TextBlock Text="1" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Bold" FontSize="13" Foreground="#102329"/>
+          </Border>
+          <TextBlock Text="Scaling" Style="{StaticResource ScreenTitle}"/>
+         </StackPanel>
+        <local:GameViewScaledMaster x:Name="ScreenScaledMaster"/>
+           <TextBlock x:Name="ScreenMasterResolutionClickNotice" DataContext="{Binding ElementName=ScreenSwappingSwitch}"
+                      MaxWidth="310" HorizontalAlignment="Left">
+            <TextBlock.Style>
+             <Style TargetType="TextBlock" BasedOn="{StaticResource MasterResolutionClickHint}">
+              <Setter Property="Visibility" Value="{Binding FixedPreviewHint, ElementName=ScreenScaledMaster, Converter={StaticResource ShowWhenChecked}}"/>
+             </Style>
+            </TextBlock.Style>
+           </TextBlock>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource ScreenCard}" Margin="0,12,0,0">
+       <StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+          <Border Background="{DynamicResource Accent}" Width="21" Height="21" CornerRadius="11" Margin="0,0,9,0">
+           <TextBlock Text="2" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Bold" FontSize="13" Foreground="#102329"/>
+          </Border>
+          <TextBlock Text="Arrangement" Style="{StaticResource ScreenTitle}"/>
+         </StackPanel>
+        <local:GameViewScreenMap x:Name="ScreenOverview" IsOverview="True" Height="116" AutomationProperties.Name="Monitor overview"/>
+        <Grid Margin="0,10,0,0">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="96"/></Grid.ColumnDefinitions>
+         <StackPanel Margin="0,0,8,0">
+          <TextBlock Text="Screen" Style="{StaticResource Hint}"/>
+          <ComboBox x:Name="InlineScreenPicker" DisplayMemberPath="Label" AutomationProperties.Name="Screen to configure" SelectionChanged="InlineScreen_Changed"/>
+         </StackPanel>
+         <StackPanel Grid.Column="1">
+          <TextBlock Text="Slots" Style="{StaticResource Hint}"/>
+          <ComboBox x:Name="InlineCapacity" AutomationProperties.Name="Slots on this screen" SelectionChanged="InlineGeometry_Changed"/>
+         </StackPanel>
+        </Grid>
+        <DockPanel x:Name="InlineArrangementOptions" Margin="0,6,0,0">
+         <StackPanel x:Name="InlineEdgeOptions" DockPanel.Dock="Right" Width="106" Margin="8,0,0,0">
+          <TextBlock Text="Preview edge" Style="{StaticResource Hint}"/>
+          <ComboBox x:Name="InlineEdge" AutomationProperties.Name="Preview strip edge" SelectionChanged="InlineGeometry_Changed"/>
+         </StackPanel>
+         <StackPanel>
+          <TextBlock Text="Layout" Style="{StaticResource Hint}"/>
+          <ComboBox x:Name="InlineArrangement" DisplayMemberPath="Label" SelectedValuePath="Kind" AutomationProperties.Name="Arrangement" SelectionChanged="InlineGeometry_Changed"/>
+         </StackPanel>
+        </DockPanel>
+        <StackPanel x:Name="InlineCustomOptions" Orientation="Horizontal" Margin="0,8,0,0" Visibility="Collapsed">
+         <Button x:Name="InlineEditCustom" Click="InlineEditCustom_Click" Content="Edit custom layout" ToolTip="Arrange and preview the windows on this screen"/>
+         <TextBlock x:Name="InlineCustomCount" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+        </StackPanel>
+        <WrapPanel x:Name="InlineOfflineRow" Visibility="Collapsed" Margin="0,8,0,0">
+         <ComboBox x:Name="InlineReplacement" Width="142" DisplayMemberPath="Label" AutomationProperties.Name="Replacement screen"/>
+         <Button Content="Move slots here" Margin="6,0,0,0" Click="MoveInlineScreen_Click"/>
+        </WrapPanel>
+        <TextBlock x:Name="ScreenFitStatus" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Accent}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
+        <ContentControl x:Name="ScreenMasterSlotHint" ContentTemplate="{StaticResource MasterSlotHint}" Content="Select a slot to make it the master." HorizontalAlignment="Left"
+                        Visibility="{Binding IsEnabled, ElementName=ScreenSwappingSwitch, Converter={StaticResource ShowWhenChecked}}"/>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource ScreenCard}" Margin="0,12,0,0">
+       <StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+          <Border Background="{DynamicResource Accent}" Width="21" Height="21" CornerRadius="11" Margin="0,0,9,0">
+           <TextBlock Text="3" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Bold" FontSize="13" Foreground="#102329"/>
+          </Border>
+          <TextBlock Text="Window options" Style="{StaticResource ScreenTitle}"/>
+         </StackPanel>
+          <CheckBox x:Name="ScreenHideTitleBarsSwitch" Content="Hide title bars" Style="{StaticResource LayoutSwitch}" Margin="0,0,12,0"
                    ToolTip="Hide the Windows title bar in every slot. If EQ keeps its maximized frame, a thin strip covers the title bar to preserve your UI layout." Checked="ScreenOption_Changed" Unchecked="ScreenOption_Changed"/>
-          <CheckBox x:Name="ScreenOverlapTaskbarSwitch" Content="Overlap Taskbar" Style="{StaticResource LayoutSwitch}" Margin="0,0,12,0"
-                   ToolTip="Extend slots across the space occupied by the Windows taskbar." Checked="ScreenOption_Changed" Unchecked="ScreenOption_Changed"/>
-          <CheckBox x:Name="ScreenAlwaysOnTopSwitch" Content="Always on Top" Style="{StaticResource LayoutSwitch}"
+          <CheckBox x:Name="ScreenOverlapTaskbarSwitch" Content="Overlap taskbar" Style="{StaticResource LayoutSwitch}" Margin="0,0,12,0"
+                   ToolTip="Keep slots that overlap the taskbar above it until the layout ends. These slots can also cover other apps." Checked="ScreenOption_Changed" Unchecked="ScreenOption_Changed"/>
+          <CheckBox x:Name="ScreenAlwaysOnTopSwitch" Content="Always on top" Style="{StaticResource LayoutSwitch}"
                    ToolTip="Keep the games above other apps. Team Bar controls stay accessible." Checked="ScreenOption_Changed" Unchecked="ScreenOption_Changed"/>
-         </WrapPanel>
-        </StackPanel>
-        <local:GameViewScreenMap x:Name="SavedScreenMap" IsReadOnly="True" Height="184" Margin="0,12,0,0"
-                                 AutomationProperties.Name="Saved layout preview"/>
-        <StackPanel x:Name="InlineTools" Visibility="Collapsed" Margin="0,10,0,0">
-         <WrapPanel Margin="0,0,0,10">
-          <StackPanel Width="180" Margin="0,0,8,0"><TextBlock Text="Screen" Style="{StaticResource Hint}"/><ComboBox x:Name="InlineScreenPicker" DisplayMemberPath="Label" AutomationProperties.Name="Screen to configure" SelectionChanged="InlineScreen_Changed"/></StackPanel>
-          <StackPanel Width="108" Margin="0,0,8,0"><TextBlock Text="Slots" Style="{StaticResource Hint}"/><ComboBox x:Name="InlineCapacity" AutomationProperties.Name="Slots on this screen" SelectionChanged="InlineGeometry_Changed"/></StackPanel>
-          <StackPanel x:Name="InlineArrangementOptions" Width="215" Margin="0,0,8,0"><TextBlock Text="Arrangement" Style="{StaticResource Hint}"/><ComboBox x:Name="InlineArrangement" DisplayMemberPath="Label" SelectedValuePath="Kind" AutomationProperties.Name="Arrangement" SelectionChanged="InlineGeometry_Changed"/></StackPanel>
-          <StackPanel x:Name="InlineCustomOptions" VerticalAlignment="Bottom" Orientation="Horizontal" Visibility="Collapsed">
-           <Button x:Name="InlineEditCustom" Click="InlineEditCustom_Click" Content="Edit layout" ToolTip="Arrange and preview the windows on this screen"/>
-           <TextBlock x:Name="InlineCustomCount" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-          </StackPanel>
-          <StackPanel x:Name="InlineEdgeOptions" Width="115"><TextBlock Text="Preview edge" Style="{StaticResource Hint}"/><ComboBox x:Name="InlineEdge" AutomationProperties.Name="Preview strip edge" SelectionChanged="InlineGeometry_Changed"/></StackPanel>
-         </WrapPanel>
-         <WrapPanel x:Name="InlineOfflineRow" Visibility="Collapsed" Margin="0,0,0,8">
-          <ComboBox x:Name="InlineReplacement" Width="175" DisplayMemberPath="Label" AutomationProperties.Name="Replacement screen"/>
-          <Button Content="Move slots to screen" Margin="6,0" Click="MoveInlineScreen_Click"/>
-         </WrapPanel>
-         <local:GameViewScreenMap x:Name="InlineOfflineMap" Height="108" IsReadOnly="True" Visibility="Collapsed" AutomationProperties.Name="Disconnected screen slots"/>
-         <WrapPanel x:Name="InlinePalette" AutomationProperties.Name="Slot assignments" ToolTip="Drag a character or the swap star onto a slot, or select one here and then select a slot."/>
-         <WrapPanel Margin="0,3,0,0">
-          <Grid Width="138">
-           <TextBox x:Name="InlineCharacterName" AutomationProperties.Name="Character name" ToolTip="Character name" KeyDown="InlineCharacterName_KeyDown"/>
-           <TextBlock Text="Character name" Tag="{Binding Text, ElementName=InlineCharacterName}" Style="{StaticResource LayoutPlaceholder}"/>
-          </Grid>
-          <Button Content="Add name" Margin="6,0,12,0" Padding="10,5" Click="InlineAddName_Click"/>
-          <Button x:Name="InlineIdentifyWindows" Content="Identify EQ windows" Padding="10,5" Click="InlineIdentify_Click"/>
-          <Button x:Name="InlineClearSlot" Content="Clear selected slot" Padding="10,5" Margin="6,0,0,0" Click="InlineClear_Click"/>
-         </WrapPanel>
-        </StackPanel>
-        <Expander x:Name="ScreenAssignments" Header="Slot assignments" Foreground="{DynamicResource Text}" Margin="0,10,0,0">
-         <TextBlock x:Name="ScreenLayoutSlots" TextWrapping="Wrap" Margin="20,6,0,0"/>
-        </Expander>
        </StackPanel>
       </Border>
      </StackPanel>
-     <TextBlock x:Name="ScreenActionFeedback" Style="{StaticResource Hint}" Margin="0,12,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
-     <Button x:Name="UseFixedSlotSizes" Content="Use fixed slots at their own resolutions" HorizontalAlignment="Left"
-             Margin="0,8,0,0" Visibility="Collapsed" Click="UseFixedSlotSizes_Click"/>
-    </StackPanel>
-   </Border>
+    </Grid>
+   </StackPanel>
   </StackPanel>
  </ScrollViewer>
  <Grid>
@@ -917,6 +993,7 @@
        </RadioButton>
       </Grid>
       <CheckBox x:Name="OverlayTopmostChoice" Content="Keep overlays on top only while EverQuest or Team Bar is active"
+                ToolTip="Controls over pinned game views stay on top so you can still click them. Standalone floating buttons share this behavior as a group."
                 Margin="0,20,0,0" Click="OverlayTopmost_Click"/>
       <Border Height="1" Background="{DynamicResource Line}" Margin="0,16"/>
       <StackPanel>
@@ -1179,6 +1256,7 @@
      </Border>
      <local:GroupShortcutPanel x:Name="FollowPanel"/>
      <local:GroupShortcutPanel x:Name="AssistPanel"/>
+     <local:GroupShortcutPanel x:Name="InvitePanel"/>
     </StackPanel>
    </ScrollViewer>
   </Border>

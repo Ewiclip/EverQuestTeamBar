@@ -29,8 +29,8 @@ internal static class GameViewLaunchGuardTests
         guard.Record(ini, secondPid, secondStart, right);
         guard = Restart();
         guard.Poll(force: true);
-        check(guard.TryFind(ini, frame, client, out int safeLeft) && safeLeft == left.SafeY &&
-            guard.TryFind(ini, neighbor, client, out int safeRight) && safeRight == right.SafeY &&
+        check(guard.TryFind(ini, frame, client, out var safeLeft) && safeLeft == new Point(left.X, left.SafeY) &&
+            guard.TryFind(ini, neighbor, client, out var safeRight) && safeRight == new Point(right.X, right.SafeY) &&
             !guard.TryFind(ini, neighbor, new Size(client.Width - 1, client.Height), out _),
             "Restarting Layout Lab retains both exact parked window signatures for a shared EQ installation.");
 
@@ -70,6 +70,44 @@ internal static class GameViewLaunchGuardTests
         guard.Poll(force: true);
         check(File.ReadAllText(ini) == Settings(right.X, right.SafeY, "last game closed") && !File.Exists(journal),
             "The last game closing leaves a reachable launch position and clears the completed recovery journal.");
+
+        Rectangle[] displays = [new(-1920, 0, 1920, 1080), new(1280, -1080, 1920, 1080), new(0, -1080, 1280, 1080)];
+        var work = new Rectangle(40, -1056, 1240, 1056);
+        var renderer = new Rectangle(1 - client.Width, -1079 - client.Height, client.Width, client.Height);
+        var outer = new Rectangle(renderer.Left - 8, renderer.Top - 31, frame.Width, frame.Height);
+        var parked = GameViewPlacements.LaunchPosition(outer, renderer, work, displays)
+            ?? throw new InvalidOperationException("No launch claim for a scaled renderer.");
+        check(parked == new GameViewLaunchPosition(outer.Left, outer.Top, client.Width, client.Height, work.Top, work.Left),
+            "A single client pixel at the upper-left display corner records both launch offsets.");
+        var above = new Rectangle(0, -1080 - 64 - client.Height, client.Width, client.Height);
+        check(GameViewPlacements.LaunchPosition(new Rectangle(-8, above.Top - 31, frame.Width, frame.Height),
+                above, work, displays) is { SafeX: null, SafeY: -1056 },
+            "Legacy fully parked windows keep their horizontal launch position.");
+        running.Add((firstPid, firstStart));
+        guard.Record(ini, firstPid, firstStart, parked);
+        guard = Restart();
+        check(guard.TryFind(ini, outer, client, out var recovered) && recovered == work.Location &&
+            !guard.TryFind(ini, outer with { X = outer.X + 1 }, client, out _),
+            "Live recovery recognizes only the exact saved scaled frame and client dimensions.");
+        var normal = outer with { X = outer.X - 40, Y = outer.Y - 24 };
+        var restored = GameViewPlacements.ReachableRestoreBounds(outer, normal, renderer, recovered.Y, displays, recovered.X);
+        check(restored == (new Rectangle(work.Location, frame.Size), new Rectangle(displays[2].Location, frame.Size)),
+            "Live recovery restores both axes and preserves the workspace offset for a renderer wider than the display.");
+        var moved = Settings(outer.X + 1, outer.Y);
+        File.WriteAllText(ini, moved);
+        guard.Poll(force: true);
+        check(File.ReadAllText(ini) == moved, "One pixel of manual movement invalidates the entire two-axis launch claim.");
+        static string Reversed(int x, int y) => Settings(x, y, "café")
+            .Replace($"WindowedModeXOffset={x}\r\nWindowedModeYOffset={y}", $"WindowedModeYOffset= {y}\r\nWindowedModeXOffset= {x}");
+        var encoding = System.Text.Encoding.Unicode;
+        File.WriteAllText(ini, Reversed(outer.X, outer.Y), encoding);
+        var unchanged = File.ReadAllBytes(ini);
+        EqLaunchPosition.Repair(ini, [parked, parked with { SafeX = work.Left + 1 }]);
+        check(File.ReadAllBytes(ini).SequenceEqual(unchanged), "Ambiguous horizontal recovery also leaves the vertical offset unchanged.");
+        running.Remove((firstPid, firstStart));
+        guard.Poll(force: true);
+        check(File.ReadAllBytes(ini).SequenceEqual(encoding.GetPreamble().Concat(encoding.GetBytes(Reversed(work.Left, work.Top)))) &&
+            !File.Exists(journal), "Logout repairs both offsets in either order and preserves UTF-16, whitespace and other settings.");
 
         File.WriteAllText(Path.Combine(install, "LaunchPad.ini"), "[Settings]\nid=eq\nappName=EverQuest\n");
         string secondInstall = Directory.CreateDirectory(Path.Combine(directory, "other game")).FullName;

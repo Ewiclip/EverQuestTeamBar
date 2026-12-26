@@ -62,12 +62,40 @@ public partial class GameViewCustomWindow
         check(scaled.GeometryToSave.Equals(scaled.Geometry), "An actual position change saves at the current resolution.");
         scaled.Undo();
         check(scaled.GeometryToSave.Equals(source.Custom), "Undo restores the original reference size.");
+        var wide = new GameViewResolution(3440, 1440);
+        scaled.SetAspectRatio(wide);
+        var fitted = scaled.Current.Bounds;
+        check(scaled.GeometryToSave.AspectRatios?[0] == wide && Math.Abs(fitted.Width * 18 - fitted.Height * 43) <= 21,
+            "Enabling a fixed master ratio fits the slot immediately, even when the source monitor changes.");
+        scaled.Undo();
+        check(scaled.Current.AspectRatio == null && scaled.GeometryToSave.Equals(source.Custom),
+            "Undoing the lock restores the previous shape and the original monitor pixels.");
+        var linkedDraft = new GameViewCustomDraft(source, new Rectangle(0, 0, 1921, 1081), ["Oak"], [null], 0);
+        Exercise(owner, () => new GameViewCustomWindow(owner, linkedDraft, "Desk", true, false, false, ["Oak", "Elm"],
+            [], [], [], [], preserveRatios: [new("Oak", Rectangle.Empty, new(1920, 1080)),
+                new("Elm", Rectangle.Empty, new(1600, 1200))]).ShowDialog(), dialog =>
+        {
+            dialog.SetValue(dialog.WidthField);
+            check(dialog.MaintainAspectRatio.IsChecked == true && !dialog.MaintainAspectRatio.IsEnabled &&
+                linkedDraft.GeometryToSave.Equals(source.Custom) && !linkedDraft.CanUndo,
+                "The linked designer previews the character’s proportions without modifying an existing custom slot on focus.");
+            dialog.WidthField.Text = "800";
+            dialog.SetValue(dialog.WidthField);
+            check(dialog.HeightField.Text == "450", "Width follows the assigned character’s live 16:9 UI.");
+            dialog.Character.SelectedItem = dialog.choices.Single(choice => choice.Character == "Elm");
+            dialog.HeightField.Text = "480";
+            dialog.SetValue(dialog.HeightField);
+            check(dialog.WidthField.Text == "640" && linkedDraft.Current.Bounds.Size == new Size(640, 480),
+                "Reassignment changes the linked proportions to the next character’s UI for height edits.");
+        });
+        check(GameViewCustomAspect.Resize(new(808, 480), new(1920, 1080), new(1920, 1080), true, 968, new(8, 30)) ==
+            new Size(968, 570), "Linked sizing excludes the visible caption and border from the game’s aspect ratio.");
         ClickControl(owner.NewScreenLayout);
         owner.UpdateLayout();
         owner.InlineLayoutName.Text = "Overlapping";
         owner.ScreenHideTitleBarsSwitch.IsChecked = true;
         owner.ScreenAlwaysOnTopSwitch.IsChecked = true;
-        owner.ScreenMatchMasterResolutionSwitch.IsChecked = false;
+        owner.ScreenScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Native;
         void ChooseCustom() => owner.InlineCapacity.SelectedItem = GameViewCustomDraft.Option;
         Exercise(owner, ChooseCustom, dialog => ClickControl(dialog.AddWindow));
         check(Equals(owner.InlineCapacity.SelectedItem, 0), "Cancel leaves an unused monitor unused.");
@@ -104,7 +132,49 @@ public partial class GameViewCustomWindow
             d.LeftField.Text = "17";
             d.SetValue(d.LeftField);
             check(d.draft.Current.Bounds.Left == 17, "Exact pixel placement works independently of snapping.");
+            void SetLock(bool value)
+            {
+                d.MaintainAspectRatio.IsChecked = value;
+                d.MaintainAspectRatio.RaiseEvent(new W.RoutedEventArgs(C.Primitives.ButtonBase.ClickEvent));
+            }
+            void Enter(C.TextBox field, int value)
+            {
+                field.Text = value.ToString();
+                d.SetValue(field);
+            }
+            Enter(d.WidthField, 800);
+            Enter(d.HeightField, 450);
+            SetLock(true);
+            Enter(d.WidthField, 640);
+            check(d.draft.Current.Bounds.Size == new Size(640, 360) && d.HeightField.Text == "360",
+                "Typing width automatically updates the locked height.");
+            Enter(d.HeightField, 405);
+            check(d.draft.Current.Bounds.Size == new Size(720, 405) && d.WidthField.Text == "720",
+                "Typing height preserves the same reference proportions.");
+            var rightEdge = d.Surface.Bounds(1);
+            var rightHandle = new W.Point(rightEdge.Right, rightEdge.Top + rightEdge.Height / 2);
+            d.Surface.BeginDrag(rightHandle);
+            d.Surface.EndDrag(rightHandle - new W.Vector(50, 0));
+            var narrower = d.draft.Current.Bounds;
+            check(narrower.Width < 720 && narrower.Right % 40 == 0 && narrower.Height == (int)Math.Round(narrower.Width * 9d / 16),
+                "The dragged edge snaps to the grid while the other dimension follows the aspect ratio.");
+            ClickControl(d.Undo);
+            check(d.draft.Current.Bounds.Size == new Size(720, 405) && d.MaintainAspectRatio.IsChecked == true,
+                "A locked resize reverses as a single edit.");
+            var anchor = d.draft.Current.Bounds;
+            var topLeft = d.Surface.Bounds(1).TopLeft;
+            d.Surface.BeginDrag(topLeft);
+            d.Surface.EndDrag(topLeft + new W.Vector(24, 22), true);
+            var cornerSize = d.draft.Current.Bounds;
+            check(cornerSize.Right == anchor.Right && cornerSize.Bottom == anchor.Bottom && cornerSize.Width < anchor.Width &&
+                Math.Abs(cornerSize.Width * 9 - cornerSize.Height * 16) <= 8,
+                "A free corner drag keeps the opposite corner fixed and does not unlock the ratio.");
+            SetLock(false);
+            check(d.draft.Geometry.AspectRatios is null, "Turning off the last lock returns to unconstrained custom positioning.");
+            ClickControl(d.Undo);
+            check(d.MaintainAspectRatio.IsChecked == true, "Undo restores the per-window aspect lock.");
             ClickControl(d.AddWindow);
+            check(d.MaintainAspectRatio.IsChecked == false, "A new window resizes independently of the previous one.");
             d.Character.SelectedIndex = 1;
             for (int i = 0; i < 3; i++) ClickControl(d.AddWindow);
             check(!d.AddWindow.IsEnabled && d.draft.Seats.Length == 6, "Each monitor allows up to six windows.");
@@ -131,13 +201,15 @@ public partial class GameViewCustomWindow
         });
         check(owner.InlineEditCustom.IsVisible && !GameViewLayouts.Load(profile).Any(l => l.Name == "Overlapping"),
             "Done only updates the Screens draft.");
-        owner.ScreenMatchMasterResolutionSwitch.IsChecked = true;
+        owner.ScreenScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Match;
         check(owner.ScreenMasterResolutionClickNotice.Text.Contains("Overlapping windows"),
             "The resolution setting explains how direct input is preserved for overlapping windows.");
-        owner.ScreenMatchMasterResolutionSwitch.IsChecked = false;
+        owner.ScreenScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Native;
         Exercise(owner, () => ClickControl(owner.InlineEditCustom), d =>
         {
             check(d.draft.Geometry.Equals(expected), "Opening Custom again restores the same draft.");
+            ClickControl(d.rows[1]);
+            check(d.MaintainAspectRatio.IsChecked == true, "Opening the saved window restores its aspect checkbox.");
             ClickControl(d.RemoveWindow);
         });
         ClickControl(owner.SaveInlineLayout);

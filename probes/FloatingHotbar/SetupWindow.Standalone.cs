@@ -208,7 +208,7 @@ public partial class SetupWindow
         SaveStandalone(); ReferenceDeletionSelfTest(StandaloneTests.Check);
         StandaloneTests.Check(StandaloneButtons.Load(profilePath).Length == 0 && !File.Exists(StandaloneButtons.PathFor(profilePath, id)),
             "Deleting the last standalone must leave an empty library without restoring archived buttons.");
-        foreach (var command in new[] { GroupCommand.Follow, GroupCommand.Assist })
+        foreach (GroupCommand command in GroupCommand.All)
         {
             AddLibraryButton(command); Settle();
             bool assist = command == GroupCommand.Assist;
@@ -220,9 +220,9 @@ public partial class SetupWindow
                 ButtonShortcutRows.Children.Count == (assist ? 2 : 0) &&
                 GroupButtonHint.Visibility == W.Visibility.Visible && GroupButtonHint.Text.Contains(command.Title) && SaveControl.IsEnabled,
                 "Only Assist among the group commands offers repeat timing, recipients and saved-button shortcuts.");
-            NameField.Text = "Group " + command.Name;
+            NameField.Text = "Rally";
             StandaloneTests.Check(!selected!.AllowRepeat && !DocumentFor(selected).CanRepeatOnHold,
-                "New Assist and Follow buttons both start as single clicks.");
+                "New group commands start as single clicks.");
             if (assist)
             {
                 SequenceControls.AllowRepeat.IsChecked = true;
@@ -255,6 +255,10 @@ public partial class SetupWindow
             var preset = StandaloneButtons.Load(profilePath).Single().Value;
             StandaloneTests.Check(preset.Preset == command && preset.Label == NameField.Text && preset.Icon == command.ButtonIcon,
                 "Preset, icon and edited label survive the standalone library round trip.");
+            LibrarySearch.Text = command.Name;
+            StandaloneTests.Check(ButtonList.Items.Count == 1 && selected?.Id == preset.Id,
+                $"Searching for {command.Name} finds its renamed button.");
+            LibrarySearch.Clear();
             if (assist)
             {
                 StandaloneTests.Check(preset.CanRepeatOnHold && preset.RepeatAssistLeader == "Runa" && preset.RepeatAssistCharacters is ["Fellwort"] &&

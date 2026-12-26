@@ -41,7 +41,7 @@ public partial class SetupWindow
                     UpdateRosterCaption();
                     await RefreshClients(background: true);
                 }
-                if (inlineDraft is not null && ScreensView.IsVisible) RefreshInlineRoster(windows);
+                if (ScreensView.IsVisible) RefreshScreenPreview(windows);
             }
             catch (Exception error) { if (!closed) Status(error.Message, true); }
             finally { polling = false; RefreshConnectionStatus(); }

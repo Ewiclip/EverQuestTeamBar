@@ -39,6 +39,26 @@ internal sealed partial class FloatingWorkspace
         held = 0; Tick(2500);
         Check(sequence == 7 && repeatingActionKey == "mixed", "Both receivers rejoin without replaying a missed cycle.");
         StopRepeating("mixed");
+
+        var one = remote with { Key = "1", Scan = InputKeys.Scan("1"), Modifiers = 0, PauseAfterMilliseconds = 250 };
+        var two = one with { Key = "2", Scan = InputKeys.Scan("2"), PauseAfterMilliseconds = 0 };
+        busy = true;
+        BeginTapSequence([one, two], actionKey: "numbers", repeat: true);
+        Drain();
+        Check(sequence == 8, "The repeat starts with a plain 1.");
+        held = 0x10;
+        using (var hold = ReserveGroupInput())
+        {
+            Check(hold.Valid && !hold.Draining, "The sender is free for Assist between numbers.");
+            Tick(300);
+            Check(sequence == 8, "Assist has priority over a due repeat.");
+        }
+        Tick(150);
+        Check(sequence == 9 && repeatingActionKey == "numbers", "The pending 2 resumes once after Assist while Shift is still held.");
+        Tick(2500);
+        Tick(300);
+        Check(sequence == 11 && repeatingActionKey == "numbers", "Both numbers repeat without waiting for Shift to be released.");
+        StopRepeating("numbers");
         Write("repeat_test_pass", new { scenario = "modifier-routing", gameInput = false });
         Close();
     }

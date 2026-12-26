@@ -250,10 +250,12 @@ internal static partial class GameViewRuntimeTests
 
         var overlap = normal with { AvoidTaskbar = false };
         stacking.Apply(overlap, seats, 0);
-        CheckBand(true, "Taskbar overlap temporarily pins the game, its caption and swap button together.");
+        CheckBand(true, "Taskbar overlap pins the game, its caption and swap button together.");
         foreground = taskbar.Handle;
         stacking.Apply(overlap, seats, 0);
-        CheckBand(false, "Leaving the game while taskbar overlap is enabled restores the ordinary band without uncovering the game's title.");
+        CheckBand(true, "Focusing the taskbar keeps the game, caption and swap button together above it.");
+        stacking.Apply(normal, seats, 0);
+        CheckBand(false, "Disabling taskbar overlap restores the ordinary band without uncovering the game's title.");
     }
 
     private static bool CaptionIsBlack(nint window)

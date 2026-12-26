@@ -15,6 +15,9 @@ internal sealed class MouseSharingService : F.Form
     private readonly Dictionary<int,string> cursorStates=[];
     private long nextCursorUpdate;
     private InputRegistration? registration;
+    private nint viewWindow;
+    private long viewToken;
+    private Action<RawMouse>? viewRaw;
     private MouseSharing settings=new();
     private Backend? backend;
     private DetectedClient[] roster=[];
@@ -28,7 +31,7 @@ internal sealed class MouseSharingService : F.Form
     internal void Configure(MouseSharing value)
     {
         MouseSharing.Validate(value);Reset();settings=value;
-        if(!value.Enabled) {registration?.Dispose();registration=null;Report("Mouse sharing is off.");return;}
+        if(!value.Enabled) {StopIfUnused();Report("Mouse sharing is off.");return;}
         try {registration??=InputRegistration.Start(Handle);UpdateRouting();}
         catch(Exception error) when(error is System.ComponentModel.Win32Exception or InvalidOperationException)
         {StopWithMessage(error.Message);}
@@ -42,8 +45,38 @@ internal sealed class MouseSharingService : F.Form
     }
     private void StopWithMessage(string reason)
     {
-        Reset();settings=settings with {Enabled=false};registration?.Dispose();registration=null;
+        Reset();settings=settings with {Enabled=false};StopIfUnused();
         Report(reason);stopped(reason);
+    }
+
+    // Windows permits one raw mouse registration per process. A foreground
+    // scaled viewer borrows this one even if pass-through itself is off.
+    internal bool ObserveView(long token, nint viewer, Action<RawMouse> receive)
+    {
+        if (IsDisposed || viewToken != 0 || token == 0 || viewer == 0) return false;
+        try { registration ??= InputRegistration.Start(Handle); }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
+        { return false; }
+        viewToken = token;
+        viewWindow = viewer;
+        viewRaw = receive;
+        return true;
+    }
+
+    internal void EndView(long token)
+    {
+        if (token != viewToken) return;
+        viewToken = 0;
+        viewWindow = 0;
+        viewRaw = null;
+        StopIfUnused();
+    }
+
+    private void StopIfUnused()
+    {
+        if (settings.Enabled || viewToken != 0) return;
+        registration?.Dispose();
+        registration = null;
     }
     private void UpdateRouting()
     {
@@ -134,20 +167,25 @@ internal sealed class MouseSharingService : F.Form
     }
     protected override void WndProc(ref F.Message message)
     {
-        if(message.Msg==0xFF && settings.Enabled)
+        if(message.Msg==0xFF && (settings.Enabled || viewRaw!=null))
         {
             uint size=48;
             if(MouseInputNative.GetRawInputData(message.LParam,0x10000003,rawBuffer,ref size,24)==48 && RawMouse.TryRead(rawBuffer,out var raw))
             {
-                if(raw.Absolute)StopWithMessage("Mouse sharing stopped: this input device reports absolute positions.");
-                else {UpdateRouting();if(backend is {} host && !host.RawMouse(raw.X,raw.Y,raw.Flags,false))Reset();}
+                if (viewRaw is { } receive && Native.GetForegroundWindow() == viewWindow)
+                    receive(raw);
+                else if (settings.Enabled)
+                {
+                    if(raw.Absolute)StopWithMessage("Mouse sharing stopped: this input device reports absolute positions.");
+                    else {UpdateRouting();if(backend is {} host && !host.RawMouse(raw.X,raw.Y,raw.Flags,false))Reset();}
+                }
             }
         }
         base.WndProc(ref message);
     }
     protected override void Dispose(bool disposing)
     {
-        if(disposing) {pulse.Stop();pulse.Dispose();Reset();registration?.Dispose();registration=null;}
+        if(disposing) {pulse.Stop();pulse.Dispose();Reset();registration?.Dispose();registration=null;viewRaw=null;viewToken=0;viewWindow=0;}
         base.Dispose(disposing);
     }
 }

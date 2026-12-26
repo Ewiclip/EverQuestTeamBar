@@ -10,20 +10,20 @@ internal sealed partial class GameViewSession
     private readonly nint foregroundHook;
     private DispatcherOperation? foregroundCheck;
 
-    private bool IsPreviewSource(nint window)
+    private int FindPreviewSlot(nint window)
     {
-        if (window == 0 || ended || updating || plan is not { } current ||
-            !(current.MasterOccupied || current.FixedMatching)) return false;
-        for (int i = 0; i < previews.Length; i++)
-            if (previews[i]?.Source == window && current.At(i) is { } client && client.Handle == window)
-                return GameViewWindows.Available(window, client.Pid);
-        return false;
+        if (window == 0 || ended || updating || plan is not { } current) return -1;
+        int i = current.SlotOf(window);
+        return i >= 0 && previews[i]?.Source == window && current.At(i) is { } client &&
+            GameViewWindows.Available(window, client.Pid) ? i : -1;
     }
 
     private bool NeedsForegroundCheck(nint window)
     {
         if (window == 0 || ended || updating || fixedClick is not null || plan is not { } current) return false;
-        if (IsPreviewSource(window)) return true;
+        int slot = FindPreviewSlot(window);
+        if (slot >= 0 && (current.MasterOccupied || current.FixedMatching || previews[slot]!.Interactive)) return true;
+        if (previews.Any(t => t?.Interactive == true && t.Handle == window)) return true;
         // Focusing the native reference in front of an overlapping preview
         // should take effect immediately, including across topmost bands.
         if (!current.Layout.ScreenPlans.Any(screen => screen.Kind == GameViewKind.Custom)) return false;

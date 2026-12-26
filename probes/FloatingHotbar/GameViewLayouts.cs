@@ -22,6 +22,11 @@ internal sealed record GameViewScreen(string Monitor, [property: JsonRequired] G
 internal sealed record GameViewCustom(int Width, int Height,
     [property: JsonConverter(typeof(GameViewCustom.SlotConverter))] Rectangle[] Slots)
 {
+    // Keep the reference dimensions, not the rounded result of the last drag.
+    // An omitted array is the original, unconstrained custom layout.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TeamBar.GameViewResolution?[]? AspectRatios { get; init; }
+
     internal bool OverlapsAt(int index)
     {
         for (int i = 0; i < Slots.Length; i++)
@@ -33,7 +38,7 @@ internal sealed record GameViewCustom(int Width, int Height,
 
     // Screen plans are compared across loads when updating a running layout.
     public bool Equals(GameViewCustom? other) => other is not null && Width == other.Width && Height == other.Height &&
-        Slots.AsSpan().SequenceEqual(other.Slots);
+        Slots.AsSpan().SequenceEqual(other.Slots) && AspectRatios.AsSpan().SequenceEqual(other.AspectRatios);
 
     public override int GetHashCode()
     {
@@ -41,6 +46,7 @@ internal sealed record GameViewCustom(int Width, int Height,
         hash.Add(Width);
         hash.Add(Height);
         foreach (var slot in Slots) hash.Add(slot);
+        if (AspectRatios != null) foreach (var ratio in AspectRatios) hash.Add(ratio);
         return hash.ToHashCode();
     }
 
@@ -75,6 +81,13 @@ internal sealed record GameViewLayout(string Name, [property: JsonRequired] Game
     public bool AvoidTaskbar { get; init; }
     public bool AlwaysOnTop { get; init; }
     public bool MatchMasterResolution { get; init; } = true;
+    // Old files implicitly describe either matching, a custom resolution or native resizing.
+    // Only a newly created preset should opt into preservation automatically.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PreserveCurrentUi { get; init; }
+    public bool MaintainAspectRatio { get; init; } = true;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TeamBar.GameViewResolution? ScaledMaster { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool HideTitleBars { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -111,6 +124,8 @@ internal sealed record GameViewLayout(string Name, [property: JsonRequired] Game
     }
     internal int MasterIndex => SwapOnClick ? MasterSlot ?? 0 : -1;
     internal int SwapTargetIndex => SwapOnClick || AddSwapButton ? MasterSlot ?? 0 : -1;
+    internal int DisplayMasterIndex => PreserveCurrentUi || ScaledMaster is not null || (MatchMasterResolution && MasterSlot.HasValue)
+        ? MasterSlot ?? 0 : SwapTargetIndex;
     internal bool HasSwapButtonSettings => AddSwapButton || SwapButtonStyle != GameViewSwapButtonStyle.CharacterName ||
         !string.IsNullOrWhiteSpace(SwapButtonText);
     internal string SwapButtonLabel(string character) =>
@@ -159,7 +174,7 @@ internal static class GameViewLayouts
         return value.Trim();
     }
 
-    internal static GameViewLayout Normalize(GameViewLayout? layout, int version = 6)
+    internal static GameViewLayout Normalize(GameViewLayout? layout, int version = 9)
     {
         if (layout?.Characters is null) throw new InvalidDataException("Missing game layout or character slots.");
         if (version < 3 && (layout.Screens is not null || layout.MasterSlot.HasValue))
@@ -168,6 +183,16 @@ internal static class GameViewLayouts
             throw new InvalidDataException("Swap button settings require layout file version 4.");
         if (version < 5 && layout.UiLayouts is { Length: > 0 })
             throw new InvalidDataException("Saved EQ UI selections require layout file version 5.");
+        if (version < 7 && layout.ScaledMaster is not null)
+            throw new InvalidDataException("Scaled master settings require layout file version 7.");
+        if (layout.PreserveCurrentUi && version < 8)
+            throw new InvalidDataException("Preserve current UI requires layout file version 8.");
+        if (layout.PreserveCurrentUi && !layout.MaintainAspectRatio && version < 9)
+            throw new InvalidDataException("Stretching the current UI requires layout file version 9.");
+        if (layout.PreserveCurrentUi && (layout.MatchMasterResolution || layout.ScaledMaster is not null))
+            throw new InvalidDataException("Choose either Preserve current UI, Match master or a custom resolution.");
+        if (layout.ScaledMaster is { Valid: false })
+            throw new InvalidDataException(TeamBar.GameViewResolution.RangeHint);
         var uiLayouts = TeamBar.EqUiLayoutBinding.Validate(layout.UiLayouts);
         if (!Enum.IsDefined(layout.SwapButtonStyle) || layout.SwapButtonText is { } buttonText &&
             (buttonText.Length > GameViewLayout.MaxSwapButtonTextLength || buttonText.Any(char.IsControl)))
@@ -191,6 +216,8 @@ internal static class GameViewLayouts
             namedMonitors[monitor] = id is not null;
             if (version < 6 && screen.Kind == GameViewKind.Custom)
                 throw new InvalidDataException("Custom screen arrangements require layout file version 6.");
+            if (version < 7 && screen.Custom?.AspectRatios is not null)
+                throw new InvalidDataException("Custom aspect ratios require layout file version 7.");
             GameViewGeometry.ValidateScreen(screen);
             if (!Enum.IsDefined(screen.Edge)) throw new InvalidDataException("Choose a valid edge for the preview strip.");
             screens[i] = screen with { Monitor = monitor, MonitorId = id };
@@ -202,6 +229,7 @@ internal static class GameViewLayouts
             throw new InvalidDataException("Choose one master slot for swapping, or turn swapping off.");
         var characters = NormalizeAssignments(layout.Characters, layout.Windows, version == 1);
         return layout with { Name = Label(layout.Name, "layout name"), Monitor = screens[0].Monitor, Kind = screens[0].Kind,
+            MaintainAspectRatio = !layout.PreserveCurrentUi || layout.MaintainAspectRatio,
             Edge = screens[0].Edge, Screens = layout.Screens is null ? null : screens, Characters = characters,
             SwapButtonText = string.IsNullOrWhiteSpace(layout.SwapButtonText) ? null : layout.SwapButtonText.Trim(), UiLayouts = uiLayouts };
     }
@@ -221,6 +249,9 @@ internal static class GameViewLayouts
     }
 
     internal static int FileVersion(IEnumerable<GameViewLayout> layouts) =>
+        layouts.Any(layout => layout.PreserveCurrentUi && !layout.MaintainAspectRatio) ? 9 :
+        layouts.Any(layout => layout.PreserveCurrentUi) ? 8 :
+        layouts.Any(layout => layout.ScaledMaster is not null || layout.ScreenPlans.Any(s => s.Custom?.AspectRatios is not null)) ? 7 :
         layouts.Any(layout => layout.ScreenPlans.Any(screen => screen.Kind == GameViewKind.Custom)) ? 6 :
         layouts.Any(layout => layout.UiLayouts is { Length: > 0 }) ? 5 :
         layouts.Any(layout => layout.HasSwapButtonSettings) ? 4 :
@@ -237,7 +268,7 @@ internal static class GameViewLayouts
         catch (FileNotFoundException) { return []; }
         catch (DirectoryNotFoundException) { return []; }
         catch (JsonException ex) { throw new InvalidDataException("The saved game layouts could not be read.", ex); }
-        if (file is not { Version: 1 or 2 or 3 or 4 or 5 or 6, Layouts: not null }) throw new InvalidDataException("Unsupported game layout file.");
+        if (file is not { Version: >= 1 and <= 9, Layouts: not null }) throw new InvalidDataException("Unsupported game layout file.");
         var layouts = file.Layouts.Select(layout => Normalize(layout, file.Version)).ToArray();
         if (layouts.Select(layout => layout.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != layouts.Length)
             throw new InvalidDataException("The saved game layouts contain duplicate names.");
@@ -293,13 +324,15 @@ internal static class GameViewGeometry
     {
         var slots = new List<Rectangle>(layout.Characters.Length);
         var regions = new List<Rectangle>();
-        foreach (var screen in GameViewLayouts.Normalize(layout).ScreenPlans)
+        layout = GameViewLayouts.Normalize(layout);
+        foreach (var screen in layout.ScreenPlans)
         {
             var bounds = boundsForScreen(screen) ?? throw new InvalidOperationException(
                 $"Monitor {screen.Monitor} is disconnected. Reconnect it or choose another screen.");
             if (regions.Any(area => area.IntersectsWith(bounds)))
                 throw new InvalidOperationException("Selected screens overlap. Choose distinct extended desktop displays.");
-            slots.AddRange(Slots(screen, bounds));
+            slots.AddRange(Slots(screen, bounds, layout.ScaledMaster, layout.MatchMasterResolution,
+                layout.DisplayMasterIndex - slots.Count, layout.HideTitleBars));
             regions.Add(bounds);
         }
         return slots.ToArray();
@@ -342,6 +375,9 @@ internal static class GameViewGeometry
         if (custom.Slots.Any(r => r.X < 0 || r.Y < 0 || r.Width <= 0 || r.Height <= 0 ||
             (long)r.X + r.Width > custom.Width || (long)r.Y + r.Height > custom.Height))
             throw new InvalidDataException("Keep every custom window inside the selected screen.");
+        if (custom.AspectRatios is { } ratios && (ratios.Length != screen.Count ||
+            ratios.Any(r => r is { Width: <= 0 } or { Height: <= 0 })))
+            throw new InvalidDataException("Custom window aspect ratios need one positive reference size or an empty entry per slot.");
     }
 
     private static void ValidateBounds(Rectangle bounds)
@@ -360,10 +396,17 @@ internal static class GameViewGeometry
         Rectangle.FromLTRB(Boundary(bounds.Left, bounds.Width, column, columns), Boundary(bounds.Top, bounds.Height, row, rows),
             Boundary(bounds.Left, bounds.Width, column + 1, columns), Boundary(bounds.Top, bounds.Height, row + 1, rows));
 
-    internal static Rectangle[] Slots(GameViewScreen screen, Rectangle bounds)
+    internal static Rectangle[] Slots(GameViewScreen screen, Rectangle bounds, TeamBar.GameViewResolution? scaledMaster = null,
+        bool matchMasterResolution = true, int localMaster = -1, bool hideTitleBars = false)
     {
         ValidateScreen(screen);
-        if (screen.Custom is not { } custom) return Slots(screen.Kind, bounds, screen.Count, screen.Edge);
+        if (screen.Custom is not { } custom)
+        {
+            var preset = Slots(screen.Kind, bounds, screen.Count, screen.Edge);
+            if (scaledMaster is not null && (matchMasterResolution || localMaster >= 0 && localMaster < screen.Count))
+                GameViewScaledPreset.Arrange(preset, screen, bounds, scaledMaster, matchMasterResolution, localMaster, hideTitleBars);
+            return preset;
+        }
         ValidateBounds(bounds);
         int X(int x) => Boundary(bounds.Left, bounds.Width, x, custom.Width);
         int Y(int y) => Boundary(bounds.Top, bounds.Height, y, custom.Height);
@@ -372,6 +415,10 @@ internal static class GameViewGeometry
         var slots = custom.Slots.Select(r => Rectangle.FromLTRB(X(r.Left), Y(r.Top), X(r.Right), Y(r.Bottom))).ToArray();
         if (slots.Any(slot => slot.Width <= 0 || slot.Height <= 0))
             throw new ArgumentOutOfRangeException(nameof(bounds), "The selected display is too small for this arrangement.");
+        if (custom.AspectRatios is { } ratios)
+            for (int i = 0; i < slots.Length; i++)
+                if (ratios[i] is { } reference)
+                    slots[i] = TeamBar.GameViewCustomAspect.Fit(slots[i], reference);
         return slots;
     }
 

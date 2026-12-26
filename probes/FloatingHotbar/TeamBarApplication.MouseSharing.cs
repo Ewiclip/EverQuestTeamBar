@@ -3,6 +3,7 @@ namespace TeamBar;
 internal sealed partial class TeamBarApplication
 {
     private MouseSharingService? mouseSharingService;
+    internal MouseSharingService? ViewMouseObserver => mouseSharingService;
     private MouseSharing mouseSharing=new();
     private bool passThroughsLinked;
     internal void ApplyPassThroughSettings(UserSettings settings)

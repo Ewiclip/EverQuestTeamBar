@@ -14,7 +14,13 @@ internal sealed partial class GameViewPlacements
         bool RefreshOnRestore = false, bool RestoreDefaultRegion = false, bool AddedCaption = false,
         bool ChangedPopup = false, bool OffscreenCaption = false, bool PinnedByLayout = false,
         bool SuppressedFrameRendering = false, bool NativeEqFullscreen = false, Rectangle? ParkedNormal = null,
-        bool OwnsFittedMaximum = false, NativeSlotClip? SlotClip = null, string? InstallationDirectory = null);
+        bool OwnsFittedMaximum = false, NativeSlotClip? SlotClip = null, string? InstallationDirectory = null)
+    {
+        // Only needed while the layout is active. The recovery file already
+        // stores both the original outer frame and normal placement.
+        [System.Text.Json.Serialization.JsonIgnore]
+        public Size? MaximizedClientInset { get; init; }
+    }
     private sealed record SavedState(uint Flags, uint Show, Point Min, Point Max);
     private sealed record SavedFrame(uint Styles, uint ExtendedStyles);
     private readonly List<Entry> entries = [];
@@ -122,31 +128,36 @@ internal sealed partial class GameViewPlacements
         if (!HasDefaultRegion(h, pid, ReadRegion(h)))
             throw new InvalidOperationException($"{character}'s window shape changed before the layout was applied.");
         if (directory is not null && saved.Show != 3 && (frame.Styles & caption) == caption &&
-            GameViewLaunchGuard.ForDirectory(directory).TryFind(Path.Combine(directory, "eqclient.ini"), original, client.Size, out int safeTop))
+            GameViewLaunchGuard.ForDirectory(directory).TryFind(Path.Combine(directory, "eqclient.ini"), original, client.Size, out var safe))
         {
-            (original, normal) = ReachableRestoreBounds(original, normal, client, safeTop, Screen.AllScreens.Select(s => s.Bounds));
+            (original, normal) = ReachableRestoreBounds(original, normal, client, safe.Y, Screen.AllScreens.Select(s => s.Bounds), safe.X);
         }
         var placement = new GamePosition("Game", saved.Show == 3, normal.Left, normal.Top, normal.Right, normal.Bottom);
         // New layouts move the native frame. Older journals can still own a style, clip or DWM override.
         var entry = new Entry(pid, process.StartTime.ToUniversalTime().Ticks, h.ToInt64(), original, target,
             placement, offset, state, Positioning: true, Frame: frame, OriginalClientSize: client.Size,
-            RetainedFrame: true, RestoreDefaultRegion: false, InstallationDirectory: directory);
+            RetainedFrame: true, RestoreDefaultRegion: false, InstallationDirectory: directory)
+            { MaximizedClientInset = saved.Show == 3
+                ? GameViewSourceUi.MeasureInset(client.Location, Screen.FromHandle(h).WorkingArea.Location) : null };
         return entry;
     }
 
     internal static (Rectangle Frame, Rectangle Normal) ReachableRestoreBounds(Rectangle frame, Rectangle normal,
-        Rectangle client, int safeTop, IEnumerable<Rectangle> displays)
+        Rectangle client, int safeTop, IEnumerable<Rectangle> displays, int? safeLeft = null)
     {
         if (!frame.Contains(client) || client.Top <= frame.Top || safeTop <= frame.Top) return (frame, normal);
         // The outer resize grips can extend past both monitor edges even when
         // the entire useful width of the caption is on this display.
         var title = Rectangle.FromLTRB(client.Left, frame.Top, client.Right, client.Top);
-        var restoredTitle = new Rectangle(title.Left, safeTop, title.Width, title.Height);
+        int dx = (safeLeft ?? frame.Left) - frame.Left;
+        // A scaled renderer can be wider than its monitor. Make the start of
+        // its caption reachable without changing the game's resolution.
+        var restoredTitle = new Rectangle(title.Left + dx, safeTop, dx == 0 ? title.Width : Math.Min(title.Width, 96), title.Height);
         if (displays.Any(s => s.IntersectsWith(title)) || !displays.Any(s => s.Contains(restoredTitle))) return (frame, normal);
         // WINDOWPLACEMENT.Normal uses workspace coordinates. Preserve its offset from the screen-space frame.
         int dy = safeTop - frame.Top;
-        frame.Offset(0, dy);
-        normal.Offset(0, dy);
+        frame.Offset(dx, dy);
+        normal.Offset(dx, dy);
         return (frame, normal);
     }
 

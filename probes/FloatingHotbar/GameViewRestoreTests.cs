@@ -254,6 +254,26 @@ internal static partial class GameViewRuntimeTests
                 check(game.Bounds == original && IsZoomed(game.Handle), "Changing the stored normal rectangle leaves the fixture's current maximized display intact.");
                 state = RestoreFixtureState(game.Handle);
             }
+            // Some desktops discard ptMaxPosition on a minimized HWND. Measure
+            // Windows' own restore on a second, unmanaged window with the same
+            // split placements. Never unminimize a real game to force a monitor.
+            var nativeFrame = original;
+            var nativeClient = originalClient;
+            if (distinctNormalDisplay && minimizeDuringLayout)
+            {
+                using var control = new Source(Color.DarkOliveGreen, new(area.Left + 30, area.Top + 30), framed: true, showInactive: true);
+                control.Open();
+                control.WindowState = FormWindowState.Maximized;
+                var baseline = state;
+                check(SetRestoreFixturePlacement(control.Handle, ref baseline) && control.Bounds == original &&
+                    RestoreFixtureState(control.Handle).Normal.Bounds == state.Normal.Bounds,
+                    "The native restore comparison starts with the same split normal and maximized placement.");
+                control.WindowState = FormWindowState.Minimized;
+                SendMessageW(control.Handle, SystemCommand, RestoreCommand, 0);
+                check(IsZoomed(control.Handle), "Windows restores the comparison window to maximized mode.");
+                nativeFrame = control.Bounds;
+                nativeClient = control.ClientSize;
+            }
             var placements = new GameViewPlacements(false);
             try
             {
@@ -270,9 +290,10 @@ internal static partial class GameViewRuntimeTests
                         "Cross-display recovery leaves the minimized fixture minimized with its restore-to-maximized flag.");
                     SendMessageW(game.Handle, SystemCommand, RestoreCommand, 0);
                 }
-                check(IsZoomed(game.Handle) && game.Bounds == original && game.ClientSize == originalClient &&
+                bool nativeRestore = restored.Max == new Point(-1, -1) && game.Bounds == nativeFrame && game.ClientSize == nativeClient;
+                check(IsZoomed(game.Handle) && (game.Bounds == original && game.ClientSize == originalClient || nativeRestore) &&
                     restored.Normal.Bounds == state.Normal.Bounds && RestoreEntries(placements).Length == 0,
-                    $"Cross-display recovery (separate normal display {distinctNormalDisplay}, minimized {minimizeDuringLayout}) restores the original maximum, resolution and independent normal rectangle: expected {original}/{originalClient}, actual {game.Bounds}/{game.ClientSize}; saved max {state.Max}, restored max {restored.Max}, normal {restored.Normal.Bounds}.");
+                    $"Cross-display recovery (separate normal display {distinctNormalDisplay}, minimized {minimizeDuringLayout}) preserves the normal rectangle and restores the original or native maximum: expected {original}/{originalClient}, native {nativeFrame}/{nativeClient}, actual {game.Bounds}/{game.ClientSize}; saved max {state.Max}, restored max {restored.Max}, normal {restored.Normal.Bounds}.");
             }
             finally { placements.Restore(); }
         }

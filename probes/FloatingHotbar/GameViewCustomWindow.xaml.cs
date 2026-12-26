@@ -11,6 +11,9 @@ public partial class GameViewCustomWindow : W.Window
     private readonly GameViewCustomDraft draft;
     private readonly bool hideTitleBars;
     private readonly bool quickSwap;
+    private readonly GameViewResolution? scaledMaster;
+    private readonly GameViewClientResolution[]? preserveRatios;
+    private readonly Size captionFrame;
     private readonly Dictionary<string, string> badges = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<Choice> choices = [];
     private readonly List<C.Button> rows = [];
@@ -21,11 +24,16 @@ public partial class GameViewCustomWindow : W.Window
     internal GameViewCustomWindow(W.Window owner, GameViewCustomDraft draft, string label,
         bool hideTitleBars, bool alwaysOnTop, bool quickSwap, IEnumerable<string> names, IEnumerable<DetectedClient> clients,
         IEnumerable<(GameViewWindow Key, string Label, string? Character)> windows,
-        IEnumerable<string> otherNames, IEnumerable<GameViewWindow?> otherWindows)
+        IEnumerable<string> otherNames, IEnumerable<GameViewWindow?> otherWindows, GameViewResolution? scaledMaster = null,
+        GameViewClientResolution[]? preserveRatios = null)
     {
         this.draft = draft;
         this.hideTitleBars = hideTitleBars;
         this.quickSwap = quickSwap;
+        this.scaledMaster = scaledMaster;
+        this.preserveRatios = preserveRatios;
+        if (!hideTitleBars && preserveRatios is { Length: > 0 } && draft.Area is { } area)
+            captionFrame = GameViewScaledPreset.CaptionFrame(area);
         Owner = owner;
         Resources.MergedDictionaries.Add(owner.Resources);
         InitializeComponent();
@@ -60,7 +68,7 @@ public partial class GameViewCustomWindow : W.Window
         Surface.Changed += (index, rect, finished) =>
         {
             if (IsPreview || draft.Selected != index) return;
-            draft.Resize(rect, finished);
+            draft.Resize(rect, finished, LinkedSource(draft.Current) is null ? null : EditBounds(draft.Current));
             ShowFields();
             Draw();
         };
@@ -73,12 +81,21 @@ public partial class GameViewCustomWindow : W.Window
     private static string Label(GameViewCustomDraft.Seat seat) => seat.Character.Length > 0 ? seat.Character :
         seat.Window is null ? "Unassigned" : $"Window {seat.Window.ProcessId}";
 
+    private GameViewResolution? LinkedSource(GameViewCustomDraft.Seat seat) =>
+        preserveRatios is null ? null : GameViewClientResolution.ForSlot(preserveRatios, seat.Character, seat.Window);
+
+    private Rectangle EditBounds(GameViewCustomDraft.Seat seat) =>
+        LinkedSource(seat) is { } size && seat.Bounds.Width > captionFrame.Width && seat.Bounds.Height > captionFrame.Height
+            ? GameViewSourceUi.FitCell(seat.Bounds, new(size.Width, size.Height), captionFrame) : seat.Bounds;
+
     private void Draw()
     {
         Undo.IsEnabled = draft.CanUndo;
         Redo.IsEnabled = draft.CanRedo;
-        Surface.Present(draft.Width, draft.Height, draft.Geometry.Slots, draft.Seats.Select(Label).ToArray(),
-            draft.Seats.Select(s => s.Color).ToArray(), draft.Order, IsPreview, Snap.IsChecked == true, Step, hideTitleBars);
+        var linked = LinkedSource(draft.Current);
+        Surface.Present(draft.Width, draft.Height, draft.Seats.Select(EditBounds).ToArray(), draft.Seats.Select(Label).ToArray(),
+            draft.Seats.Select(s => s.Color).ToArray(), draft.Order, IsPreview, Snap.IsChecked == true, Step, hideTitleBars,
+            linked ?? draft.Current.AspectRatio, linked is null ? Size.Empty : captionFrame);
     }
 
     private void RefreshEditor()
@@ -171,18 +188,39 @@ public partial class GameViewCustomWindow : W.Window
 
     private void ShowFields()
     {
-        var rect = draft.Current.Bounds;
+        var rect = EditBounds(draft.Current);
         LeftField.Text = rect.X.ToString();
         TopField.Text = rect.Y.ToString();
         WidthField.Text = rect.Width.ToString();
         HeightField.Text = rect.Height.ToString();
+        var linked = LinkedSource(draft.Current);
+        MaintainAspectRatio.IsEnabled = linked is null;
+        MaintainAspectRatio.IsChecked = linked != null || draft.Current.AspectRatio != null;
+        AspectHint.Text = linked != null ? $"Linked to {Label(draft.Current)}’s {linked} UI. Change this in Screens."
+            : draft.Current.AspectRatio is { } ratio
+            ? $"Linked to the proportions of {ratio}."
+            : preserveRatios != null ? "The window will fit the character’s UI when connected."
+            : scaledMaster != null ? $"Use the {scaledMaster} master proportions."
+            : "Keep this window’s current proportions.";
         FieldHint.Visibility = W.Visibility.Collapsed;
+    }
+
+    private void MaintainAspectRatio_Click(object sender, W.RoutedEventArgs e)
+    {
+        if (refreshing || IsPreview || LinkedSource(draft.Current) != null) return;
+        var rect = draft.Current.Bounds;
+        draft.SetAspectRatio(MaintainAspectRatio.IsChecked == true
+            ? scaledMaster ?? new GameViewResolution(rect.Width, rect.Height) : null);
+        ShowFields();
+        Draw();
     }
 
     private void SetValue(C.TextBox field, int increment = 0)
     {
         if (refreshing || IsPreview) return;
-        var r = draft.Current.Bounds;
+        var linked = LinkedSource(draft.Current);
+        var original = EditBounds(draft.Current);
+        var r = original;
         bool x = field == LeftField, y = field == TopField, width = field == WidthField;
         int min = x || y ? 0 : width ? Math.Min(r.Width, 320) : Math.Min(r.Height, 240);
         int max = x ? draft.Width - r.Width : y ? draft.Height - r.Height : width ? draft.Width : draft.Height;
@@ -193,15 +231,31 @@ public partial class GameViewCustomWindow : W.Window
             int n = (int)Math.Clamp(value, min, max);
             if (x) r.X = n;
             else if (y) r.Y = n;
+            else if ((linked ?? draft.Current.AspectRatio) is { } ratio)
+            {
+                // A focus change alone must not re-round the other dimension.
+                if (n != (width ? r.Width : r.Height))
+                {
+                    var canvas = new Size(draft.Width, draft.Height);
+                    var size = GameViewCustomAspect.Resize(r.Size, canvas, ratio, width, n,
+                        linked is null ? Size.Empty : captionFrame);
+                    r = GameViewCustomAspect.Place(r, size, canvas);
+                }
+            }
             else if (width) { r.Width = n; r.X = Math.Min(r.X, draft.Width - n); }
             else { r.Height = n; r.Y = Math.Min(r.Y, draft.Height - n); }
-            draft.Resize(r, true);
+            if (r != original) draft.Resize(r, true, linked is null ? null : original);
             Draw();
         }
         ShowFields();
         if (!parsed || value < min || value > max)
         {
             FieldHint.Text = $"Use a whole number from {min} to {max} px.";
+            FieldHint.Visibility = W.Visibility.Visible;
+        }
+        else if (!x && !y && value != (width ? r.Width : r.Height))
+        {
+            FieldHint.Text = "Adjusted to keep both dimensions within limits.";
             FieldHint.Visibility = W.Visibility.Visible;
         }
     }

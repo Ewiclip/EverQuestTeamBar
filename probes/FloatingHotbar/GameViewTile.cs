@@ -3,7 +3,7 @@ namespace TeamBar;
 internal sealed class GameViewPictureUnavailableException(string message, Exception inner)
     : InvalidOperationException(message, inner);
 
-internal sealed class GameViewTile : Form
+internal sealed partial class GameViewTile : Form
 {
     private enum PreviewAction { None, Promote, ClickGame, EndLayout }
     private readonly GameViewSession session;
@@ -17,14 +17,17 @@ internal sealed class GameViewTile : Form
     private Rectangle sourceClient;
     private Size sourceSurface;
     private readonly bool useSlotResolution;
+    private readonly bool maintainAspectRatio;
     private readonly ToolTip? selectionHint;
     private int pressedButtons;
     private PreviewAction pendingAction;
     private Rectangle clickTolerance;
     private bool ending;
+    private bool orderingControls;
     private long? pictureUnavailableAt;
     internal const int PictureRetryMilliseconds = 2000;
     internal nint Source { get; }
+    internal string PictureGeometry => $"Client {sourceClient}, frame {sourceFrame}, DWM {sourceSurface}, view {RectangleToScreen(displayedClient)}.";
     internal bool NeedsPictureReconnect { get; private set; } = true;
 #if !TEAMBAR_PUBLIC_RELEASE
     internal string? ThumbnailDiagnostics { get; private set; }
@@ -59,17 +62,25 @@ internal sealed class GameViewTile : Form
         return true;
     }
 
-    internal GameViewTile(GameViewSession session, nint source, int pid, string name, bool useSlotResolution, string? hint = null)
+    internal GameViewTile(GameViewSession session, nint source, int pid, string name, bool useSlotResolution,
+        string? hint = null, bool projected = false, bool interactive = false, bool caption = false,
+        bool maintainAspectRatio = true)
     {
         this.session = session; Source = source; this.pid = pid;
         this.useSlotResolution = useSlotResolution;
+        this.maintainAspectRatio = maintainAspectRatio;
+        this.projected = projected;
+        Interactive = interactive;
+        if (projected) GameViewWindows.TrackProjection(this);
         Text = $"Team Bar · {name}";
-        FormBorderStyle = FormBorderStyle.None;
+        FormBorderStyle = projected && caption ? FormBorderStyle.FixedSingle : FormBorderStyle.None;
+        if (projected) ControlBox = false;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.Black;
-        SetStyle(ControlStyles.Selectable, false);
+        SetStyle(ControlStyles.Selectable, interactive);
+        if (interactive) SetUpInteraction();
         if (hint is not null)
         {
             selectionHint = new ToolTip();
@@ -80,7 +91,7 @@ internal sealed class GameViewTile : Form
     protected override bool ShowWithoutActivation => true;
     protected override CreateParams CreateParams
     {
-        get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80; return p; } // NOACTIVATE | TOOLWINDOW
+        get { var p = base.CreateParams; p.ExStyle |= (Interactive ? 0 : 0x08000000) | 0x80; return p; }
     }
 
     internal void Open(Rectangle location, Size referenceSize)
@@ -141,7 +152,16 @@ internal sealed class GameViewTile : Form
         }
         Rectangle? sourceCrop = null;
         Rectangle clientDestination;
-        if (visibleFrame == client && frame != client)
+        if (projected)
+        {
+            var view = new InteractiveView(Source, pid, client.Size, new Rectangle(Point.Empty, client.Size), destination,
+                maintainAspectRatio);
+            sourceCrop = view.SourceCrop(MeasureBitmap(() => GameViewWindows.ClientThumbnailCrop(surface, frame, client)));
+            clientDestination = destination = view.Display;
+            if (projection != view) ReleaseInput();
+            projection = view;
+        }
+        else if (visibleFrame == client && frame != client)
         {
             // A clipped window can still supply its entire framed bitmap to DWM.
             // Crop in source pixels before scaling so each slot edge is a game pixel.
@@ -198,6 +218,7 @@ internal sealed class GameViewTile : Form
             // up. Never project input through its old coordinates during this gap.
             long now = PictureClock();
             pictureUnavailableAt ??= now;
+            ReleaseInput();
             ClearPress();
             if (now - pictureUnavailableAt.Value >= PictureRetryMilliseconds)
                 throw new InvalidOperationException("The game's live preview remained unavailable for two seconds. " + error.Message, error);
@@ -230,6 +251,24 @@ internal sealed class GameViewTile : Form
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == 0x0047 && !ending && !orderingControls) // WM_WINDOWPOSCHANGED
+        {
+            base.WndProc(ref m);
+            if (!Visible || !IsHandleCreated || ending) return;
+            orderingControls = true;
+            try { GameViewStacking.KeepSlotControlsAbove(this); }
+            catch (InvalidOperationException error) { session.SetPreviewNotice(error.Message); }
+            finally { orderingControls = false; }
+            return;
+        }
+        if (Interactive && !ending)
+        {
+            try { if (InteractiveMessage(ref m)) return; }
+            catch (Exception ex) { ReleaseInput(); session.SetPreviewNotice(ex.Message); return; }
+            base.WndProc(ref m);
+            return;
+        }
+        if (projected && m.Msg == 0xA1) return; // Caption is part of the slot, not a drag handle.
         if (m.Msg == 0x21) { m.Result = 3; return; } // WM_MOUSEACTIVATE: receive the click without taking keyboard focus.
         if (thumbnail != 0 && !ending)
         {
@@ -270,7 +309,7 @@ internal sealed class GameViewTile : Form
             session.CancelCursorReturn();
             if (pressedButtons == 0)
             {
-                if (!ClientRectangle.Contains(point)) return;
+                if (!ClientRectangle.Contains(point) || projected && !displayedClient.Contains(point)) return;
                 if (button == 2 && (m.WParam.ToInt64() & 12) == 12)
                     pendingAction = PreviewAction.EndLayout;
                 else if (session.IsFixedPreview(this))
@@ -299,7 +338,7 @@ internal sealed class GameViewTile : Form
         if (action == PreviewAction.EndLayout) session.Dispose();
         else if (action == PreviewAction.Promote)
         {
-            if (session.PromoteOnClick(this) && Native.GetForegroundWindow() == Source)
+            if (session.PromoteOnClick(this) && GameViewWindows.InputRoot(Native.GetForegroundWindow()) == Source)
                 AppInputSession.Current?.NoteCharacterSelection(Source, pid);
         }
         else if (action == PreviewAction.ClickGame && clickTolerance.Contains(point) && displayedClient.Contains(point) &&
@@ -328,6 +367,12 @@ internal sealed class GameViewTile : Form
         if (disposing && !ending)
         {
             ending = true;
+            // Form.Dispose also disposes owned forms. These controls belong to
+            // the character or slot and survive tile replacement and rollback.
+            foreach (var popup in OwnedForms)
+                if (popup is PassThroughIcon or GameViewSwapButton) popup.Owner = null;
+            inputTimer?.Dispose();
+            ReleaseInput();
             selectionHint?.Dispose();
             ClearPress();
             if (thumbnail != 0) { GameViewWindows.Unregister(thumbnail); thumbnail = 0; }

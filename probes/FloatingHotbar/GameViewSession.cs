@@ -10,19 +10,34 @@ internal sealed class GameViewWindowedModeException(IEnumerable<string> names) :
 internal sealed partial class GameViewSession : IDisposable
 {
     private sealed record Client(nint Handle, int Pid, long Started, string Name, bool SupportsPreviewInput = true);
-    private sealed record Plan(GameViewLayout Layout, Rectangle[] Slots, Client?[] Homes, int[] Order, nint PrimaryUi)
+    private readonly record struct RendererPlacement(Rectangle Bounds, Point WorkOrigin);
+    private sealed record Plan(GameViewLayout Layout, Rectangle[] Slots, Client?[] Homes, int[] Order, nint PrimaryUi, RendererPlacement Parking)
     {
+        // Cells are the saved layout geometry. The visible slots may be fitted
+        // to different characters on a swap without changing those cells.
+        internal Rectangle[] Cells { get; init; } = Slots;
+        internal GameViewSourceUi?[]? Preserved { get; init; }
         internal RelativePosition?[] ButtonPositions { get; set; } = [];
         internal Func<GameViewLayout, int, RelativePosition?>? PositionReader { get; set; }
         internal Client? At(int i) => Homes[Order[i]];
+        internal int SlotOf(nint source)
+        {
+            for (int i = 0; i < Order.Length; i++)
+                if (At(i)?.Handle == source) return i;
+            return -1;
+        }
         internal int Master => Layout.MasterIndex;
         internal bool MasterOccupied => Master >= 0 && At(Master) is not null;
-        internal bool UseMasterResolution => Layout.MatchMasterResolution && MasterOccupied;
+        internal bool UseMasterResolution => !Scaled && Layout.MatchMasterResolution && MasterOccupied;
+        internal bool Scaled => Layout.PreserveCurrentUi || Layout.ScaledMaster != null;
+        internal bool Projected(int i) => Layout.PreserveCurrentUi ||
+            Layout.ScaledMaster != null && (i == (Layout.MasterSlot ?? 0) || Layout.MatchMasterResolution);
+        internal bool Interactive(int i) => Projected(i) && (Master < 0 || i == Master);
         // A fixed preview needs an unobscured destination AND an unobscured
         // reference to project a click. Leave overlapping games interactive at
         // their own sizes. Quick Swap has its own promotion path and stays intact.
         private readonly HashSet<int> overlapping = Layout.OverlappingSlots();
-        internal bool FixedMatching => Master < 0 && Layout.MatchMasterResolution &&
+        internal bool FixedMatching => !Scaled && Master < 0 && Layout.MatchMasterResolution &&
             !overlapping.Contains(Layout.MasterSlot ?? 0);
         internal bool NeedsFixedPreview(int i) => FixedMatching && !overlapping.Contains(i) && Slots[i].Size != ReferenceSize;
         internal Size ReferenceSize => Slots[Layout.MasterSlot ?? 0].Size;
@@ -40,10 +55,24 @@ internal sealed partial class GameViewSession : IDisposable
                 return -1;
             }
         }
-        internal bool HasPreview(int i) => At(i) is not null && (Master >= 0 ? i != Master :
-            NeedsFixedPreview(i) && Cover >= 0);
-        internal Rectangle Target(int i) => UseMasterResolution ? Slots[Master] :
+        internal bool HasPreview(int i) => At(i) is not null && (Projected(i) || (Master >= 0 ? i != Master :
+            NeedsFixedPreview(i) && Cover >= 0));
+        internal Rectangle Target(int i) => Preserved?[i] is { } ui ? ui.Inside(Parking.Bounds, Parking.WorkOrigin) :
+            Projected(i) ? Parking.Bounds : UseMasterResolution ? Slots[Master] :
             FixedMatching && HasPreview(i) ? Slots[Cover] : Slots[i];
+    }
+
+    private RendererPlacement RendererParking(GameViewLayout layout, Rectangle[] slots, GameViewSourceUi?[]? preserved)
+    {
+        var size = preserved == null ? layout.ScaledMaster : GameViewSourceUi.Envelope(preserved);
+        if (size is null) return default;
+        var slot = slots[layout.DisplayMasterIndex];
+        var workOrigin = preserved == null ? Point.Empty : Screen.FromRectangle(slot).WorkingArea.Location;
+        IEnumerable<Rectangle> displays = Screen.AllScreens.Select(s => s.Bounds);
+#if !TEAMBAR_PUBLIC_RELEASE
+        if (DisplayBoundsForTest is { } fixture) displays = fixture;
+#endif
+        return new(GameViewRendererArea.Resolve(size, slot, displays, preserved, workOrigin), workOrigin);
     }
 
     private Plan? plan;
@@ -117,6 +146,14 @@ internal sealed partial class GameViewSession : IDisposable
 
     internal bool ManagesSource(nint source) => updating || plan?.Homes.Any(c => c?.Handle == source) == true;
 
+    internal bool? FocusScaledSlot(nint window, int pid)
+    {
+        if (ended || updating || AutomaticPromotionSuspended || plan is not { Scaled: true } current) return null;
+        int slot = current.SlotOf(window);
+        if (slot < 0 || previews[slot]?.Source != window || current.At(slot)?.Pid != pid) return null;
+        return SelectSlot(slot, current.Master);
+    }
+
     internal bool TryGetVisibleTile(nint source, out nint owner, out Rectangle visible, bool clipToSlot = false)
         => TryGetTileGeometry(source, out owner, out visible, out _, clipToSlot);
 
@@ -126,26 +163,24 @@ internal sealed partial class GameViewSession : IDisposable
         owner = 0;
         visible = display = Rectangle.Empty;
         if (ended || updating || plan is null || source == 0) return false;
-        for (int i = 0; i < plan.Homes.Length; i++)
-        {
-            if (plan.At(i) is not { } c || c.Handle != source || !GameViewWindows.Available(source, c.Pid)) continue;
-            if (previews[i] is { } tile)
-            {
-                if (clipToSlot && !tile.Visible) return false;
-                if (!tile.TryGetDisplayedClient(out visible)) return false;
-                owner = tile.Handle;
-            }
-            else
-            {
-                visible = GameViewPlacements.ClientBounds(source, c.Pid);
-                owner = source;
-            }
-            display = visible;
-            if (!clipToSlot) return true;
-            visible = Rectangle.Intersect(visible, plan.Slots[i]);
-            return visible.Width > 0 && visible.Height > 0;
-        }
-        return false;
+        int slot = plan.SlotOf(source);
+        return slot >= 0 && plan.At(slot) is { } client && GameViewWindows.Available(source, client.Pid) &&
+            MeasureTile(client, previews[slot], plan.Slots[slot], clipToSlot, out owner, out visible, out display);
+    }
+
+    // Both pointer mapping and swap buttons use the displayed client, including
+    // any inset from a caption or aspect fitting. Never guess an unavailable crop.
+    private static bool MeasureTile(Client client, GameViewTile? tile, Rectangle slot, bool clipToSlot,
+        out nint owner, out Rectangle visible, out Rectangle display)
+    {
+        owner = 0;
+        visible = display = Rectangle.Empty;
+        if (tile is null) display = GameViewPlacements.ClientBounds(client.Handle, client.Pid);
+        else if ((clipToSlot && !tile.Visible) || !tile.TryGetDisplayedClient(out display)) return false;
+        visible = clipToSlot ? Rectangle.Intersect(display, slot) : display;
+        if (visible.Width <= 0 || visible.Height <= 0) return false;
+        owner = tile?.Handle ?? client.Handle;
+        return true;
     }
 
     internal static Rectangle[] DisplaySlots(GameViewLayout layout)
@@ -195,6 +230,11 @@ internal sealed partial class GameViewSession : IDisposable
     internal static bool CanUsePreviewInput(GameSession current) => current.Installation is { Channel: "Live" };
 
 #if !TEAMBAR_PUBLIC_RELEASE
+    internal Func<nint, bool>? ActivateSurfaceForTest { get; set; }
+    internal Func<nint>? ViewFocusForTest { get; set; }
+    internal Func<nint, IInteractiveViewInput?>? ViewInputForTest { get; set; }
+    internal Rectangle[]? DisplayBoundsForTest { get; set; }
+    internal nint BackdropForTest => stacking.BackdropForTest;
     internal GameViewLayout? LayoutForTest => plan?.Layout;
     internal nint[] SurfaceHandles => plan is null ? [] : plan.Order.Select((_, i) =>
         previews[i]?.Handle ?? plan.At(i)?.Handle ?? 0).ToArray();
@@ -205,10 +245,10 @@ internal sealed partial class GameViewSession : IDisposable
 
     internal static GameViewSession StartForTest(GameViewLayout layout, Rectangle[] slots, IReadOnlyList<nint> handles,
         Func<GameViewLayout, Rectangle[]>? resolveDisplays = null, Func<nint, bool>? controlFilter = null,
-        Func<nint[]>? taskbars = null, GameViewTrace? trace = null)
+        Func<nint[]>? taskbars = null, GameViewTrace? trace = null, bool background = false)
     {
         var session = new GameViewSession(false, resolveDisplays, controlFilter ?? GameViewRuntimeTests.IsTeamBarControl, taskbars, trace);
-        try { session.ApplyForTest(layout, slots, handles); return session; }
+        try { session.ApplyForTest(layout, slots, handles, background); return session; }
         catch { session.Dispose(); throw; }
     }
 
@@ -239,7 +279,7 @@ internal sealed partial class GameViewSession : IDisposable
     }
 
     private bool SameLayoutSettings(GameViewLayout layout, Rectangle[] slots) =>
-        plan is { } current && current.Layout == layout && current.Slots.SequenceEqual(slots);
+        plan is { } current && current.Layout == layout && current.Cells.SequenceEqual(slots);
 
     private void ConfigureCore(GameViewLayout layout, Rectangle[] slots, Client?[] homes, bool background, int[]? promotedOrder)
     {
@@ -248,7 +288,7 @@ internal sealed partial class GameViewSession : IDisposable
         if (fixedClick != null)
         {
             if (background && plan is { } active && active.Layout == layout &&
-                active.Slots.SequenceEqual(slots) && active.Homes.SequenceEqual(homes)) return;
+                active.Cells.SequenceEqual(slots) && active.Homes.SequenceEqual(homes)) return;
             CancelFixedClick();
             ObjectDisposedException.ThrowIf(ended, this);
         }
@@ -263,7 +303,7 @@ internal sealed partial class GameViewSession : IDisposable
         if (homes.Length != slots.Length || homes.Length != layout.Characters.Length || homes.OfType<Client>().Select(c => c.Handle).Distinct().Count() != homes.Count(c => c is not null))
             throw new InvalidDataException("Assign a different EQ window to each occupied slot.");
         var old = plan;
-        bool sameGeometry = old is not null && slots.SequenceEqual(old.Slots) && old.Master == layout.MasterIndex;
+        bool sameGeometry = old is not null && slots.SequenceEqual(old.Cells) && old.Master == layout.MasterIndex;
         // Swapping controls what the next click does. Turning it off freezes
         // the games in their current seats, including a previously promoted game.
         bool sameLayout = old is not null && (old.Master == layout.MasterIndex || old.Layout.SwapOnClick != layout.SwapOnClick) &&
@@ -271,8 +311,20 @@ internal sealed partial class GameViewSession : IDisposable
             old.Layout.ScreenPlans.SequenceEqual(layout.ScreenPlans);
         var order = promotedOrder ?? (sameLayout ? OrderAfterSeatEdits(old!, layout) : Enumerable.Range(0, homes.Length).ToArray());
         var foreground = Native.GetForegroundWindow();
-        nint primaryUi = layout.MatchMasterResolution ? 0 : PrimaryUi(layout, homes, order);
-        var next = new Plan(layout, slots, homes, order, primaryUi);
+        nint primaryUi = layout.PreserveCurrentUi || layout.MatchMasterResolution || layout.ScaledMaster != null
+            ? 0 : PrimaryUi(layout, homes, order);
+        var cells = slots;
+        GameViewSourceUi?[]? preserved = null;
+        if (layout.PreserveCurrentUi)
+        {
+            // Read every source before moving any of them. The recovery journal
+            // retains the desktop UI when switching directly between layouts.
+            preserved = order.Select(index => homes[index] is { } client
+                ? placements.OriginalUi(client.Handle, client.Pid, client.Started) : (GameViewSourceUi?)null).ToArray();
+            slots = GameViewSourceUi.FitViews(layout, cells, preserved);
+        }
+        var next = new Plan(layout, slots, homes, order, primaryUi, RendererParking(layout, cells, preserved))
+            { Cells = cells, Preserved = preserved };
         RequireWindowedClients(next);
         LoadSwapButtonPositions(next, old);
         // A button can fill an empty reference slot. Until it does, leave each
@@ -282,9 +334,14 @@ internal sealed partial class GameViewSession : IDisposable
             throw new FixedSlotResolutionException("Matching fixed slots needs an occupied slot at the master resolution. " +
                 "Assign a game to a reference-size slot, or use the fixed slots at their own resolutions.");
         bool samePreviewSizing = old?.Layout.MatchMasterResolution == layout.MatchMasterResolution &&
+            old.Layout.PreserveCurrentUi == layout.PreserveCurrentUi &&
+            old.Layout.MaintainAspectRatio == layout.MaintainAspectRatio &&
+            old.Layout.ScaledMaster == layout.ScaledMaster && (!next.Scaled || old.Layout.MasterSlot == layout.MasterSlot) &&
             old.Layout.HideTitleBars == layout.HideTitleBars &&
             old.FixedMatching == next.FixedMatching && (!next.FixedMatching || old.Layout.MasterSlot == layout.MasterSlot);
-        bool samePresentation = sameGeometry && samePreviewSizing && old!.PrimaryUi == primaryUi && old.Order.SequenceEqual(order) &&
+        bool samePresentation = sameGeometry && samePreviewSizing && old!.Parking == next.Parking &&
+            old.Slots.SequenceEqual(next.Slots) &&
+            old.PrimaryUi == primaryUi && old.Order.SequenceEqual(order) &&
             old.Homes.SequenceEqual(homes) && (background || NativePositionsMatch(old));
         if (samePresentation)
         {
@@ -311,17 +368,20 @@ internal sealed partial class GameViewSession : IDisposable
         updating = true;
         try
         {
+            foreach (var tile in previews) tile?.ReleaseInput();
             if (promotedOrder is null) VisibleTilesChanging?.Invoke(this, EventArgs.Empty);
+            // The badge and Switch to Character can explicitly select a starred
+            // master even when click-to-swap and the floating label are off.
+            int promotedSlot = promotedOrder is null ? -1 : layout.MasterSlot ?? 0;
             Rectangle[] measured;
             try
             {
                 // The former master is becoming a selector. Release its layout-owned
                 // topmost flag before EQ maximizes it during the resize, so it can't
                 // jump in front of the still pictures on either monitor.
-                bool exchanging = promotedOrder is not null && old is not null && old.Layout.SwapTargetIndex >= 0 &&
-                    old.At(old.Layout.SwapTargetIndex) is not null;
-                if (exchanging && old!.At(old.Layout.SwapTargetIndex) is { } demoted)
-                    placements.SetPinned(demoted.Handle, demoted.Pid, false);
+                var demoted = promotedSlot >= 0 ? old?.At(promotedSlot) : null;
+                bool exchanging = demoted is not null;
+                if (demoted is not null) placements.SetPinned(demoted.Handle, demoted.Pid, false);
                 measured = Position(next, overlapRendererRefreshes: exchanging && !next.Layout.MatchMasterResolution);
             }
             catch (Exception error) when (old is not null && error is not LayoutRollbackException)
@@ -339,26 +399,31 @@ internal sealed partial class GameViewSession : IDisposable
                 {
                     if (!next.HasPreview(i) || next.At(i) is not { } client) continue;
                     var existing = i < previews.Length ? previews[i] : null;
-                    if (existing is not null && samePreviewSizing && old!.At(i) == client &&
-                        old.Slots[i] == slots[i] && old.Target(i) == next.Target(i) &&
-                        existing.MatchesSourceGeometry())
+                    if (existing is not null && samePreviewSizing && existing.Interactive == next.Interactive(i) && old!.At(i) == client &&
+                        old.Slots[i] == slots[i] && (old.Target(i) == next.Target(i) ? existing.MatchesSourceGeometry() :
+                            old.Projected(i) && next.Projected(i) && existing.RefreshSource()))
                         nextPreviews[i] = existing;
                     else nextPreviews[i] = OpenPreview(client, next, i, measured[i].Size);
                 }
                 // Joining a running team must not take the keyboard away from another app.
                 // The main game needs to stay above the native windows parked behind it.
-                if (!background && promotedOrder is not null) Raise(next.At(layout.SwapTargetIndex)!);
-                else if (!background && next.MasterOccupied) Raise(next.At(next.Master)!);
+                if (!background && promotedSlot >= 0 && !next.Projected(promotedSlot)) Raise(next.At(promotedSlot)!);
+                else if (!background && next.MasterOccupied && !next.Scaled) Raise(next.At(next.Master)!);
                 else if (!background)
                     for (int i = homes.Length - 1; i >= 0; i--)
-                        if (next.At(i) is { } c) Raise(c);
+                        if (!next.Projected(i) && next.At(i) is { } c) Raise(c);
                 if (!background && homes.OfType<Client>().Any())
                 {
-                    var preferred = promotedOrder is not null ? next.At(layout.SwapTargetIndex) :
-                        next.MasterOccupied ? next.At(next.Master) : homes.FirstOrDefault(c => c?.Handle == foreground) ??
+                    var preferred = promotedSlot >= 0 ? next.At(promotedSlot) :
+                        next.MasterOccupied ? next.At(next.Master) : (next.Scaled ? next.At(layout.MasterSlot ?? 0) : null) ??
+                        homes.FirstOrDefault(c => c?.Handle == foreground) ??
                         (next.FixedMatching && next.Cover >= 0 ? next.At(next.Cover) : null) ?? homes.FirstOrDefault(c => c?.Handle == primaryUi) ??
                         homes.First(c => c is not null);
-                    if (!GameViewWindows.TryFocus(preferred!.Handle) && promotedOrder is not null)
+                    if (preferred is null) throw new InvalidOperationException("The selected game window is no longer available.");
+                    var surface = next.Scaled ? nextPreviews.FirstOrDefault(t => t?.Source == preferred.Handle) : null;
+                    // An unoccupied master can leave only Quick Swap selectors.
+                    // Let the user promote one instead of focusing a parked game.
+                    if (surface is not { Interactive: false } && !ActivateSurface(surface?.Handle ?? preferred.Handle) && promotedOrder is not null)
                         throw new InvalidOperationException($"Windows declined to focus {preferred.Name} in its slot.");
                 }
                 UpdateStacking(next, nextPreviews);
@@ -394,6 +459,10 @@ internal sealed partial class GameViewSession : IDisposable
         finally { updating = false; }
         if (!next.FixedMatching || old is null || !old.Homes.SequenceEqual(homes) || promotedOrder is not null)
             SetPreviewNotice(null);
+        // Windows can deliver Activated synchronously, before CanRoute sees
+        // the committed plan. Also covers a reused viewer after a reconfigure.
+        if (next.Scaled)
+            foreach (var tile in previews) tile?.ResumeFocusedInput();
         if (old is null || !old.Homes.SequenceEqual(homes) || !previousFallbacks.SequenceEqual(placements.RestoredProfileFallbacks) ||
             previousMaximum != placements.NativeMaximumNotice)
             StatusChanged?.Invoke(this, EventArgs.Empty);
@@ -463,7 +532,9 @@ internal sealed partial class GameViewSession : IDisposable
             clients.Select(c => c.Name).ToArray(), occupied.Select(next.Target).ToArray(), next.PrimaryUi, surfaces,
             next.Layout.HideTitleBars, overlapRendererRefreshes,
             preserveWholeMasterHud: !next.Layout.MatchMasterResolution && swapSlot >= 0 &&
-                next.At(swapSlot)?.Handle == next.PrimaryUi);
+                next.At(swapSlot)?.Handle == next.PrimaryUi,
+            projected: occupied.Select(next.Projected).ToArray(),
+            preserved: next.Preserved == null ? null : occupied.Select(i => next.Preserved[i]!.Value).ToArray());
         var actual = new Rectangle[next.Homes.Length];
         for (int j = 0; j < occupied.Length; j++) actual[occupied[j]] = measured[j];
         return actual;
@@ -492,8 +563,9 @@ internal sealed partial class GameViewSession : IDisposable
         for (int i = 0; i < current.Homes.Length; i++)
             if (current.At(i) is { } c)
                 seats.Add(new(c.Handle, c.Pid, tiles[i]?.Handle ?? c.Handle, current.Slots[i],
-                    swapButtons.GetValueOrDefault(i)?.Widget.Handle ?? 0));
-        stacking.Apply(current.Layout, seats.ToArray(), current.Cover >= 0 ? current.At(current.Cover)!.Handle : 0);
+                    swapButtons.GetValueOrDefault(i)?.Widget.Handle ?? 0, current.Projected(i)));
+        stacking.Apply(current.Layout, seats.ToArray(), current.Cover >= 0 ? current.At(current.Cover)!.Handle : 0,
+            current.Parking.Bounds);
     }
 
     private GameViewTile OpenPreview(Client client, Plan view, int slot, Size reference)
@@ -502,8 +574,16 @@ internal sealed partial class GameViewSession : IDisposable
             ? $"Click to interact with {client.Name} in this slot."
             : $"Use the master slot or this slot's native resolution to interact with {client.Name}." : null;
         bool nativeSlot = !view.Layout.MatchMasterResolution;
-        var tile = new GameViewTile(this, client.Handle, client.Pid, client.Name, nativeSlot, hint);
-        try { tile.Open(view.Slots[slot], reference); return tile; }
+        var tile = new GameViewTile(this, client.Handle, client.Pid, client.Name, nativeSlot, hint,
+            projected: view.Projected(slot), interactive: view.Interactive(slot), caption: !view.Layout.HideTitleBars,
+            maintainAspectRatio: !view.Layout.PreserveCurrentUi || view.Layout.MaintainAspectRatio);
+        try
+        {
+            tile.Open(view.Slots[slot], reference);
+            if (view.Projected(slot))
+                trace?.Event("scaled-picture", $"Slot {slot + 1}. {tile.PictureGeometry}", client.Handle);
+            return tile;
+        }
         catch { tile.Dispose(); throw; }
     }
 
@@ -530,6 +610,14 @@ internal sealed partial class GameViewSession : IDisposable
         catch (InvalidOperationException) { return false; } // Source disappeared or changed during measurement.
     }
 
+    private bool ActivateSurface(nint window)
+    {
+#if !TEAMBAR_PUBLIC_RELEASE
+        if (ActivateSurfaceForTest is { } request) return request(window);
+#endif
+        return GameViewWindows.TryFocus(window);
+    }
+
     internal bool PromoteOnClick(GameViewTile tile)
     {
         using var scope = trace?.Enter("preview click");
@@ -540,32 +628,48 @@ internal sealed partial class GameViewSession : IDisposable
         if (ended || plan is not { } current) return false;
         if (current.Master < 0) return false;
         if (current.At(current.Master)?.Handle == tile.Source) return true;
-        return previews[index]?.Source == tile.Source && Promote(index);
+        return index < previews.Length && previews[index]?.Source == tile.Source && SelectSlot(index, current.Master) == true;
     }
 
-    private void SetPreviewNotice(string? message)
+    internal bool CanRoute(GameViewTile tile) => !ended && !updating && !AutomaticPromotionSuspended &&
+        !tile.WaitingForPicture && plan is { } current && Array.IndexOf(previews, tile) is var i && i >= 0 &&
+        current.Interactive(i) && current.At(i) is { SupportsPreviewInput: true } c && c.Handle == tile.Source &&
+        GameViewWindows.Available(c.Handle, c.Pid);
+
+    internal void TraceViewInput(nint source, string state) => trace?.Event("scaled-input", state, source);
+
+    internal void RefreshInterruptedView(GameViewTile tile)
+    {
+        if (CanRoute(tile) && plan?.At(Array.IndexOf(previews, tile)) is { } client)
+            RequestPictureRedraw(client);
+    }
+
+    internal void SetPreviewNotice(string? message)
     {
         if (PreviewNotice == message) return;
         PreviewNotice = message;
         StatusChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private bool Promote(int index)
+    // A caller chooses the destination (explicit character selection or Quick
+    // Swap). A slot already in place just needs focus. Return null for a direct
+    // window so the caller can perform its native foreground handshake.
+    private bool? SelectSlot(int index, int master)
     {
-        if (AutomaticPromotionSuspended) return false;
+        if (ended || updating || AutomaticPromotionSuspended || WaitingForGameDialog || plan is not { } current ||
+            (uint)index >= current.Order.Length || current.At(index) is not { } next ||
+            !GameViewWindows.Available(next.Handle, next.Pid)) return false;
+        var oldPreview = previews[index];
+        if (master < 0 || master == index)
+            return oldPreview is { Interactive: true } ? ActivateSurface(oldPreview.Handle) : null;
         using var scope = trace?.Enter("promote character");
         CancelFixedClick();
         CancelCursorReturn();
-        var current = plan!;
-        var next = current.At(index)!;
-        var oldPreview = previews[index];
         if (oldPreview is not null && !oldPreview.RefreshSource()) return false;
-        int master = current.Layout.SwapTargetIndex;
-        if (master < 0 || master == index) return false;
         trace?.Event("promotion-requested", $"From slot {index + 1} to slot {master + 1}; foreground 0x{Native.GetForegroundWindow():X}.", next.Handle);
         VisibleTilesChanging?.Invoke(this, EventArgs.Empty);
         RelockSwapButtons();
-        bool resizing = !current.Layout.MatchMasterResolution && current.At(master) is not null;
+        bool resizing = !current.Layout.PreserveCurrentUi && !current.Layout.MatchMasterResolution && current.At(master) is not null;
         if (resizing)
         {
             // The held pictures show the incoming occupants before EQ is ready.
@@ -577,13 +681,13 @@ internal sealed partial class GameViewSession : IDisposable
         try
         {
             using var cover = resizing ? CoverSwapScreens(current, master, index) : null;
-            if (!GameViewWindows.TryFocus(next.Handle)) return false;
+            if (!current.Scaled && !GameViewWindows.TryFocus(next.Handle)) return false;
             var order = current.Order.ToArray();
             (order[master], order[index]) = (order[index], order[master]);
             if (!current.UseMasterResolution)
             {
                 // Per-slot resolution and an empty master both need a real placement.
-                Configure(current.Layout, current.Slots, current.Homes, background: false, promotedOrder: order);
+                Configure(current.Layout, current.Cells, current.Homes, background: false, promotedOrder: order);
                 return true;
             }
             var swapped = current with { Order = order };
@@ -650,24 +754,35 @@ internal sealed partial class GameViewSession : IDisposable
         ObserveTraceSources();
         try
         {
-            if (resolveDisplays is not null && !resolveDisplays(current.Layout).SequenceEqual(current.Slots))
+            if (resolveDisplays is not null && !resolveDisplays(current.Layout).SequenceEqual(current.Cells))
                 throw new InvalidOperationException("A layout screen changed. Reapply the layout using the current screens.");
+            // A neighboring display can change the available renderer area
+            // even if the visible layout slots didn't move.
+            bool repark = current.Scaled && current.Parking != RendererParking(current.Layout, current.Cells, current.Preserved);
             // A native EQ dialog disables its game owner for input. Keep the
             // current seats, picture and z-order until EQ dismisses the dialog.
-            if (WaitingForGameDialog) return;
-            if (current.Homes.Any(c => c is not null && (!GameViewWindows.SameOwner(c.Handle, c.Pid) || GameViewWindows.Minimized(c.Handle))))
+            if (WaitingForGameDialog)
+            {
+                if (repark) throw new InvalidOperationException("A screen changed. Close the EQ dialog and reapply the layout.");
+                return;
+            }
+            if (repark || current.Homes.Any(c => c is not null && (!GameViewWindows.SameOwner(c.Handle, c.Pid) || GameViewWindows.Minimized(c.Handle))))
             {
                 var remaining = current.Homes.Select(c => c is not null && GameViewWindows.SameOwner(c.Handle, c.Pid) &&
                     !GameViewWindows.Minimized(c.Handle) ? c : null).ToArray();
-                Configure(current.Layout, current.Slots, remaining, background: true);
+                Configure(current.Layout, current.Cells, remaining, background: true);
                 return;
             }
             RequireWindowedClients(current);
             UpdateStacking(current, previews);
             var foreground = Native.GetForegroundWindow();
-            int selected = !AutomaticPromotionSuspended && current.MasterOccupied && IsPreviewSource(foreground)
-                ? Array.FindIndex(previews, tile => tile?.Source == foreground)
-                : -1;
+            int selected = AutomaticPromotionSuspended ? -1 : FindPreviewSlot(foreground);
+            if (selected >= 0 && previews[selected] is { Interactive: true } activeView)
+            {
+                if (activeView.Visible) SelectSlot(selected, current.Master);
+                selected = -1;
+            }
+            if (!current.MasterOccupied) selected = -1;
             var previousMaximum = placements.NativeMaximumNotice;
             for (int i = 0; i < current.Homes.Length; i++)
             {
@@ -684,10 +799,12 @@ internal sealed partial class GameViewSession : IDisposable
                 // EQ owns the frame. A change to its client insets updates both preview and overlay anchors.
                 nativeClients[i] = GameViewPlacements.ClientBounds(c.Handle, c.Pid);
                 previews[i]?.RefreshSource();
+                if (current.Projected(i)) previews[i]?.ResumeFocusedInput(onlyIfStopped: true);
             }
             if (previousMaximum != placements.NativeMaximumNotice) StatusChanged?.Invoke(this, EventArgs.Empty);
             RecoverPictures(current);
-            if (!AutomaticPromotionSuspended && selected >= 0 && Native.GetForegroundWindow() == foreground && IsPreviewSource(foreground)) Promote(selected);
+            if (selected >= 0 && plan == current && Native.GetForegroundWindow() == foreground && FindPreviewSlot(foreground) == selected)
+                SelectSlot(selected, current.Master);
         }
         catch (GameViewWindowedModeException ex)
         {

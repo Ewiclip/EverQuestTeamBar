@@ -132,6 +132,9 @@ internal static class GroupCommandTests
         var preset = new StandaloneButton(1, "group", "Follow me", [], [], [], []) { GroupAction = GroupCommand.Follow.Trigger };
         StandaloneButtons.Validate(preset);
         var auto = preset with { GroupAction = GroupCommand.Assist.Trigger };
+        StandaloneButton inviteButton = preset with { GroupAction = GroupCommand.Invite.Trigger };
+        StandaloneButtons.Validate(inviteButton);
+        check(auto.CanRepeat && !preset.CanRepeat && !inviteButton.CanRepeat, "Only Assist repeats. Follow and Invite always run once.");
         DetectedClient[] members = [leader, first, second];
         var fixedAssist = auto with { RepeatAssistLeader = first.Character.Name.ToUpperInvariant() };
         check(foreground.ResolveGroup(members, 1, fixedAssist, true).Leader == first &&
@@ -612,6 +615,13 @@ internal static class GroupCommandTests
 
         var pageTap = sent.Single(t => t.Key == "Shift+2");
         var movement = pageTap with { Key = "W", Scan = InputKeys.Scan("W"), Modifiers = 0 };
+        foreach (int modifier in new[] { 0x10, 0x11, 0x12 })
+        {
+            bool Allowed(RoutedTap tap) => TeamBarApplication.ButtonInputBlock(tap, false, [], vk => vk == modifier) == null;
+            check("1234567890".All(n => Allowed(GroupCommandRunner.Tap(first, n.ToString()))) &&
+                Allowed(pageTap) && Allowed(movement) && Allowed(GroupCommandRunner.Tap(first, "Ctrl+Shift+Y")),
+                $"Leader modifier {modifier} leaves background numbers, page switches, movement and Assist available.");
+        }
         bool Blocked(int key, bool foreground = false) =>
             TeamBarApplication.ButtonInputBlock(pageTap, foreground, [], vk => vk == key, restoringPage: true) != null;
         check(!Blocked('W') && !Blocked(0x02) && Blocked('W', true) && Blocked(0x02, true),
@@ -810,5 +820,11 @@ internal static class GroupCommandTests
                 && result.Contains("Hotbar page unconfirmed") == (mode == "unconfirmed"),
                 "Repeated Assist verifies the page and leader's target and restores only an unchanged page · " + mode);
         }
+        sent.Clear();
+        result = await GroupCommandRunner.Run(assist, leader, [leader, first], [],
+            c => c == leader ? source : left with { Target = Sent("F3") ? leaderTarget : wolf },
+            PartyKey, Send, () => true, default, readButtons: _ => Buttons(assist, 1));
+        check(sent.Select(t => t.Key).SequenceEqual(["F3", "Ctrl+Shift+T"]) && result.Contains("1 of 1"),
+            "A manual Assist on the active page never reuses the last run's page switch or restore.");
     }
 }

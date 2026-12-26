@@ -75,8 +75,7 @@ internal static partial class GameViewRuntimeTests
                 try
                 {
                     lastSample = null;
-                    // Foregrounding the current master before changing modes also
-                    // makes Explorer-style overlap independent of the preceding case.
+                    // Start each combination with the same seat focused.
                     AcquireFixtureFocus(games[Array.IndexOf(handles, expected[master])]);
                     if (session is null)
                         session = GameViewSession.StartForTest(layout, slots, handles, Resolve, _ => false, () => [taskbar.Handle]);
@@ -165,24 +164,23 @@ internal static partial class GameViewRuntimeTests
                             "The fixed slot delivers its click at the corresponding in-game coordinates without exchanging seats.");
                     }
 
-                    // Focusing a regular external-to-the-layout app removes the
-                    // temporary taskbar overlap pin, isolating the Always on Top bit.
                     AcquireFixtureFocus(ordinary);
-                    PumpUntil(() => session.SurfaceHandles.All(h => GameViewStacking.IsTopmost(h) == pinned),
-                        "Always on Top must determine every visible surface's band while a different app is active.");
+                    PumpUntil(() => session.SurfaceHandles.Select((h, i) =>
+                        GameViewStacking.IsTopmost(h) == (pinned || overlap && slots[i].IntersectsWith(taskbar.Bounds))).All(ok => ok),
+                        "Only Always on Top or a seat overlapping the taskbar keeps a surface pinned with another app active.");
+                    PumpUntil(() => OwnerAt(barPoint) == (overlap ? session.SurfaceHandles[master] : taskbar.Handle),
+                        "Taskbar coverage must persist when another app gains focus.");
                     Check(session.SourceHandles.SequenceEqual(expected), "Switching away keeps all seats assigned.");
                     if (!swap && match)
                     {
                         PumpUntil(() => session.SurfaceHandles[selected] != selectedGame.Handle && selectedGame.ClientSize == slots[master].Size,
                             "Leaving a focused fixed client keeps its reference-size preview.");
-                        PumpUntil(() => OwnerAt(barPoint) == (pinned && overlap ? session.SurfaceHandles[master] : taskbar.Handle),
-                            "With another app focused, the taskbar is exposed unless the overlapping game stays pinned.");
                         AcquireFixtureFocus(games[Array.IndexOf(handles, expected[master])]);
                         PumpUntil(() => OwnerAt(barPoint) == (overlap ? session.SurfaceHandles[master] : taskbar.Handle),
-                            "Returning to the game must restore its configured taskbar coverage.");
+                            "Returning to the game must preserve its configured taskbar coverage.");
                         CheckPictures();
                     }
-                    checks.Add("Verified Always on Top independently of the temporary taskbar cover.");
+                    checks.Add("Verified Always on Top independently of taskbar coverage.");
                 }
                 catch (Exception ex)
                 {

@@ -14,6 +14,9 @@ public sealed partial class GameViewScreenMap
     internal event Action<string, int>? SlotSelected;
     internal event Action<string, int, GameViewMapToken>? SlotDropped;
 
+    internal W.FrameworkElement? SlotAnchor(string device, int index) =>
+        tiles.TryGetValue(device, out var tile) ? tile.Editor?.Anchor(index) : null;
+
     internal bool IsEditing
     {
         get => editingSlots;
@@ -106,6 +109,8 @@ public sealed partial class GameViewScreenMap
         {
             foreach (var button in targets) button.Highlight();
         }
+
+        internal W.FrameworkElement? Anchor(int index) => (uint)index < targets.Count ? targets[index] : null;
 
         private sealed class SlotButton : C.Button
         {
