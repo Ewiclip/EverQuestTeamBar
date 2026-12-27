@@ -1,5 +1,10 @@
 # Team Bar release history
 
+## 0.1.0-beta.49
+
+- Settings → Diagnostics → Repair Display flags differences in DPI awareness between EQ windows and shows separate Windows scaling overrides for this user and all users.
+- Repair DPI settings backs up your settings and lets Windows scale EQ and LaunchPad for the selected installation. You can restore the originals from the same panel. Restart EQ and LaunchPad after either change.
+
 ## 0.1.0-beta.48
 
 - Settings → Diagnostics → Repair Display lets you refresh an EQ window, reset its size and compare Windows scaling and DPI overrides for EQ and LaunchPad.

@@ -1,4 +1,3 @@
-using Microsoft.Win32;
 using System.Runtime.InteropServices;
 
 namespace TeamBar;
@@ -12,15 +11,30 @@ internal readonly record struct DisplaySession(int Pid, long Started, nint Windo
 
 internal sealed record DisplaySize(Size Client, bool Maximized, uint MonitorDpi, uint WindowDpi, Size WorkArea)
 {
+    internal string Awareness { get; init; } = "Unknown";
     internal string Label => $"{Client.Width} × {Client.Height}" + (Maximized ? " · Maximized" : "");
     private static string Scale(uint dpi) => dpi == 0 ? "unknown" : $"{dpi * 100d / 96:F0}%";
-    internal string Scaling => $"Monitor {Scale(MonitorDpi)}  ·  EQ window {Scale(WindowDpi)}";
+    internal string Scaling => $"Monitor {Scale(MonitorDpi)}  ·  EQ reports {Scale(WindowDpi)}";
     internal bool SameScale(DisplaySize other) => MonitorDpi == other.MonitorDpi && WindowDpi == other.WindowDpi;
     internal static DisplaySize Read(nint h, Size client, bool maximized)
     {
         uint dpi = GetDpiForMonitor(MonitorFromWindow(h, 2), 0, out uint x, out _) == 0 ? x : 0;
-        return new(client, maximized, dpi, GetDpiForWindow(h), Screen.FromHandle(h).WorkingArea.Size);
+        return new(client, maximized, dpi, GetDpiForWindow(h), Screen.FromHandle(h).WorkingArea.Size)
+            { Awareness = ReadAwareness(h) };
     }
+    internal static string ReadAwareness(nint window)
+    {
+        nint context = GetWindowDpiAwarenessContext(window);
+        return context == 0 ? "Unknown" : GetAwarenessFromDpiAwarenessContext(context) switch
+        {
+            0 => "DPI unaware",
+            1 => "System aware",
+            2 => "Per-monitor aware",
+            _ => "Unknown"
+        };
+    }
+    [DllImport("user32.dll")] private static extern nint GetWindowDpiAwarenessContext(nint window);
+    [DllImport("user32.dll")] private static extern int GetAwarenessFromDpiAwarenessContext(nint context);
     [DllImport("user32.dll")] private static extern nint MonitorFromWindow(nint window, uint flags);
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(nint monitor, int type, out uint x, out uint y);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint window);
@@ -49,7 +63,7 @@ internal sealed class DisplayCheckpoints
     }
 }
 
-internal sealed record DisplayReport(DisplaySize Current, DisplaySize? Saved, string Overrides, string? SizeBlock, string Result)
+internal sealed record DisplayReport(DisplaySize Current, DisplaySize? Saved, string Folder, string? SizeBlock, string Result)
 {
     internal string? RestoreBlock => SizeBlock ?? (Saved == null ? "No saved resolution for this session." :
         !Current.SameScale(Saved) ? "The scale has changed. Return to the original display scale first." :
@@ -69,43 +83,14 @@ internal static class DisplayRepair
             current.Installation is not { Channel: "Live" } install || client.ClientChannel != "Live" ||
             !string.Equals(install.Executable, client.ExecutablePath, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The EQ session changed. Refresh the character list.");
-        string launcher = Path.Combine(install.Directory, "LaunchPad.exe");
-        string overrides = $"DPI overrides   ·   EQ: {Override(install.Executable)}   ·   LaunchPad: " +
-            (File.Exists(launcher) ? Override(launcher) : "not found in this folder");
-        return GameViewPlacements.RepairDisplay(session, action, layoutActive, Checkpoints, overrides);
-    }
-
-    // Compatibility flags are per executable. Inspect both scopes without modifying either.
-    private static string Override(string file)
-    {
-        const string layers = @"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
-        try
-        {
-            using var user = Registry.CurrentUser.OpenSubKey(layers);
-            using var machine = Registry.LocalMachine.OpenSubKey(layers);
-            return DescribeFlags($"{user?.GetValue(file)} {machine?.GetValue(file)}");
-        }
-        catch (Exception e) when (e is UnauthorizedAccessException or IOException or System.Security.SecurityException)
-        {
-            return "unavailable";
-        }
-    }
-
-    internal static string DescribeFlags(string flags)
-    {
-        var tokens = flags.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        bool app = tokens.Contains("HIGHDPIAWARE"), system = tokens.Contains("DPIUNAWARE");
-        if (app && system) return "conflicting settings";
-        if (app) return "Application";
-        if (system) return tokens.Contains("GDIDPISCALING") ? "System (Enhanced)" : "System";
-        return "none detected";
+        return GameViewPlacements.RepairDisplay(session, action, layoutActive, Checkpoints, install.Directory);
     }
 }
 
 internal sealed partial class GameViewPlacements
 {
     internal static DisplayReport RepairDisplay(DisplaySession session, DisplayAction action, bool layoutActive,
-        DisplayCheckpoints checkpoints, string overrides)
+        DisplayCheckpoints checkpoints, string folder)
     {
         var (pid, started, h) = session;
         using var process = System.Diagnostics.Process.GetProcessById(pid);
@@ -121,7 +106,7 @@ internal sealed partial class GameViewPlacements
             var current = DisplaySize.Read(h, ClientBounds(h, pid).Size, IsZoomed(h));
             string? block = layoutActive ? "End the active screen layout before saving or changing window sizes." :
                 (ReadStyle(h, styleIndex) & caption) != caption ? "Switch EQ to windowed mode first." : null;
-            return new(current, checkpoints.Find(session), overrides, block, message);
+            return new(current, checkpoints.Find(session), folder, block, message);
         }
 
         var report = Inspect("");
