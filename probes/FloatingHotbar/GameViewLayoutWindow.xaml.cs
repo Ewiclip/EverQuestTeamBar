@@ -84,6 +84,7 @@ public partial class GameViewLayoutWindow : W.Window
             HideTitleBars.IsChecked = layout?.HideTitleBars == true;
             OverlapTaskbar.IsChecked = layout?.AvoidTaskbar != true;
             AlwaysOnTop.IsChecked = layout?.AlwaysOnTop == true;
+            BlockAltEnter.IsChecked = layout?.BlockAltEnter == true;
             LoadScreens(layout);
             DesignPage.ScrollToTop();
             if (layout is not null && layout.Name.Equals(host.ActiveGameViewName, StringComparison.OrdinalIgnoreCase))

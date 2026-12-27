@@ -212,6 +212,7 @@ public partial class SetupWindow
             ScreenSwappingSwitch.ToolTip = draft.TotalSlots > 1 ? "Swap to the starred slot." : "Configure two slots to enable swapping.";
             ScreenOverlapTaskbarSwitch.IsChecked = !draft.AvoidTaskbar;
             ScreenAlwaysOnTopSwitch.IsChecked = draft.AlwaysOnTop;
+            ScreenBlockAltEnterSwitch.IsChecked = draft.BlockAltEnter;
             InlineScreenPicker.ItemsSource = draft.Screens.ToArray();
             InlineScreenPicker.SelectedItem = inlineScreen;
             InlineCapacity.IsEnabled = inlineScreen is not null;

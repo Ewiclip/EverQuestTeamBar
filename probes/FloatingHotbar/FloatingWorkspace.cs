@@ -609,7 +609,7 @@ internal sealed partial class FloatingWorkspace : Form
         }
         // These preflight rejections published no key-down. Cancel the finite
         // sequence, retain the controls, and require a fresh deliberate click.
-        if (reason is "Release the mapped key first" or "Release modifier keys first" or "A client is not reading input" or "Cancelled")
+        if (reason is "Release the mapped key first" or "Release modifier keys first" or "A client is not reading input" or "Cancelled" or "Team Bar blocked Alt+Enter")
         {
             // No key-down was published. A rejected manual tap must not
             // discard an unrelated repeat or a waiting keyboard shortcut.

@@ -43,6 +43,14 @@ internal sealed partial class KeyboardShortcutListener : IDisposable
     private int sharedModifiers;
     private readonly Action<int> releaseModifiers;
     private nint hook;
+    private Func<nint, bool>? blockAltEnter;
+
+    internal void SetLayoutGuard(Func<nint, bool>? guard)
+    {
+        blockAltEnter = guard;
+        if (guard != null && hook == 0) RegisterListener();
+        if (guard == null && bindings.Count == 0) Unhook();
+    }
 
     internal KeyboardShortcutListener(Dispatcher dispatcher, Func<ShortcutBinding, nint, bool> eligible,
         Action<ShortcutBinding> execute, Func<ShortcutBinding, nint, Task<ShortcutFocus>> readFocus,
@@ -72,14 +80,13 @@ internal sealed partial class KeyboardShortcutListener : IDisposable
     internal void Configure(ShortcutBinding[] choices)
     {
         var next = Index(choices);
-        if (next.Count > 0 && hook == 0) RegisterListener();
+        if ((next.Count > 0 || blockAltEnter != null) && hook == 0) RegisterListener();
         ResetSharing();
         bindings = next;
         foreach (var press in pressed.Values) Ignore(press, ShortcutIgnoreReason.Reconfigured);
         foreach (var pending in pendingKeys) Ignore(pending.Press, ShortcutIgnoreReason.Reconfigured);
         pressed.Clear();
         ClearPending();
-        if (next.Count == 0 && pressed.Count == 0) Unhook();
     }
 
     private void RegisterListener()
@@ -95,7 +102,7 @@ internal sealed partial class KeyboardShortcutListener : IDisposable
 
     internal void RefreshRegistration()
     {
-        if (bindings.Count > 0) RegisterListener();
+        if (bindings.Count > 0 || blockAltEnter != null) RegisterListener();
     }
 
     internal void SenderClosed()
@@ -123,11 +130,20 @@ internal sealed partial class KeyboardShortcutListener : IDisposable
         if (code == 0)
         {
             var key = Marshal.PtrToStructure<KeyEvent>(data);
-            Observe(key, Native.GetForegroundWindow(), Modifiers(), Down);
+            var foreground = Native.GetForegroundWindow();
+            int modifiers = Modifiers();
+            // A layout may consume Enter-down, including auto-repeat. Always
+            // pass releases so a key held before a layout change cannot stick.
+            if (BlockLayoutKey(key, foreground, modifiers, blockAltEnter)) return 1;
+            if (bindings.Count != 0) Observe(key, foreground, modifiers, Down);
         }
-        // Never consume the key. EQ must receive both edges, including Shift+F in chat.
+        // Ordinary shortcuts still reach the game, including Shift+F in chat.
         return CallNextHookEx(0, code, message, data);
     }
+
+    private static bool BlockLayoutKey(KeyEvent key, nint foreground, int modifiers, Func<nint, bool>? guard) =>
+        key.VirtualKey == 0x0d && (key.Flags & 0x80) == 0 &&
+        ((modifiers & 4) != 0 || (key.Flags & 0x20) != 0) && foreground != 0 && guard?.Invoke(foreground) == true;
 
     private void Observe(KeyEvent key, nint foreground, int modifiers, Func<int, bool> down)
     {
@@ -315,7 +331,7 @@ internal sealed partial class KeyboardShortcutListener : IDisposable
     {
         pendingKeys.Clear();
         releaseTimer.Stop();
-        if (bindings.Count == 0 && pressed.Count == 0) Unhook();
+        if (bindings.Count == 0 && pressed.Count == 0 && blockAltEnter == null) Unhook();
     }
 
     private void Unhook()

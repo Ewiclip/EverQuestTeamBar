@@ -335,6 +335,7 @@ public partial class GameViewLayoutWindow
             ScaledMaster = ScaledMaster.Value,
             HideTitleBars = HideTitleBars.IsChecked == true,
             AlwaysOnTop = AlwaysOnTop.IsChecked == true,
+            BlockAltEnter = BlockAltEnter.IsChecked == true,
             UiLayouts = uiLayouts?.ToArray()
         };
     }

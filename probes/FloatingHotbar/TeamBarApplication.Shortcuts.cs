@@ -29,6 +29,10 @@ internal sealed partial class TeamBarApplication
         groupKeys = bindings.Where(b => GroupCommand.IsOverride(b.Action)).ToArray();
         bindings = PassThroughSettings.Triggers(bindings).Where(b => !GroupCommand.IsOverride(b.Action) && !KeyboardShortcuts.IsForward(b.Action)).Concat(sharing.Bindings()).ToArray();
         if (shortcutListener is null && bindings.Length == 0) return;
+        EnsureShortcutListener().Configure(bindings);
+    }
+
+    private KeyboardShortcutListener EnsureShortcutListener() =>
         shortcutListener ??= new(application.Dispatcher, CanUseShortcut, RunShortcut, CheckShortcutFocus,
             (binding, focus) => keySharing.AllowsShortcut(binding, focus), ForwardEdge, StopSharedKeys, PulseSharedKeys, ReleaseSharedModifiers)
         {
@@ -39,8 +43,6 @@ internal sealed partial class TeamBarApplication
                     session.NoteCharacterSelection(window, (int)pid);
             }
         };
-        shortcutListener.Configure(bindings);
-    }
 
     internal static bool MatchesToggleWindow(DetectedClient expected, GameSession actual) =>
         expected.ClientChannel == "Live" && !expected.UserAssigned && actual.Installation?.Channel == "Live" &&

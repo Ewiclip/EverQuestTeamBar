@@ -615,6 +615,17 @@ internal static class GroupCommandTests
 
         var pageTap = sent.Single(t => t.Key == "Shift+2");
         var movement = pageTap with { Key = "W", Scan = InputKeys.Scan("W"), Modifiers = 0 };
+        var altSpell = GroupCommandRunner.Tap(first, "Alt+1");
+        foreach (var name in new[] { "Enter", "NumpadEnter" })
+        {
+            var enter = GroupCommandRunner.Tap(first, name);
+            check(TeamBarApplication.ButtonInputBlock(enter, false, [], vk => vk == 0x12) != null &&
+                TeamBarApplication.ButtonInputBlock(enter, false, [], _ => false) == null &&
+                TeamBarApplication.ButtonInputBlock(altSpell, false, [], vk => vk == 0x0d) != null &&
+                TeamBarApplication.ButtonInputBlock(altSpell, false, [[enter]], _ => false) != null &&
+                TeamBarApplication.ButtonInputBlock(movement, false, [[enter]], _ => false) == null,
+                $"A physical or shared {name} and a separate Alt action cannot combine on a background character.");
+        }
         foreach (int modifier in new[] { 0x10, 0x11, 0x12 })
         {
             bool Allowed(RoutedTap tap) => TeamBarApplication.ButtonInputBlock(tap, false, [], vk => vk == modifier) == null;

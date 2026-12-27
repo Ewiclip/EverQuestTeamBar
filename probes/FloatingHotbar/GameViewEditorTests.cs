@@ -43,7 +43,7 @@ internal static class GameViewEditorTests
         {
             Screens = [new(left.Device, GameViewKind.EqualSplit, 2, MonitorId: left.MonitorId),
                 new(right.Device, GameViewKind.Rows, 2, MonitorId: right.MonitorId)],
-            MasterSlot = 1, Windows = [paladin, null, cleric, manual], AlwaysOnTop = true, AvoidTaskbar = true
+            MasterSlot = 1, Windows = [paladin, null, cleric, manual], AlwaysOnTop = true, AvoidTaskbar = true, BlockAltEnter = true
         };
         var draft = new GameViewInlineDraft(original, [right, left]);
         var leftPlan = draft.Screens.Single(s => s.Device == left.Device);
@@ -53,7 +53,7 @@ internal static class GameViewEditorTests
         check(moved.Characters[0] == "" && moved.Characters[1] == "Bard" &&
             moved.Characters[2].Equals("Paladin", StringComparison.OrdinalIgnoreCase) && moved.Characters[3] == "" &&
             moved.Windows!.SequenceEqual([null, null, paladin, manual]) && moved.MasterIndex == 1 &&
-            moved.AlwaysOnTop && moved.AvoidTaskbar && moved.ScreenPlans.SequenceEqual(original.ScreenPlans),
+            moved.AlwaysOnTop && moved.AvoidTaskbar && moved.BlockAltEnter && moved.ScreenPlans.SequenceEqual(original.ScreenPlans),
             "Assigning a character across monitors moves their manual window too, evicts the destination occupant, and preserves unrelated seats and the star.");
         draft.Assign(leftPlan, 1, "Paladin", manual);
         var reconciled = draft.Build(original.Name);
@@ -222,7 +222,8 @@ internal sealed partial class TeamBarApplication
             {
                 check(Equals(dialog.Capacity.SelectedItem, 0) && dialog.EmptyScreenHint.IsVisible && dialog.SwapOnClick.IsChecked == false,
                     "A new layout shows the monitor map with no slots reserved.");
-                check(dialog.AlwaysOnTop.IsChecked == false, "New layouts start with ordinary window priority.");
+                check(dialog.AlwaysOnTop.IsChecked == false && dialog.BlockAltEnter.IsChecked == false,
+                    "New layouts start with ordinary window priority and allow manual Alt+Enter.");
                 check(dialog.HideTitleBars.IsChecked == false, "New layouts keep the game title bars visible.");
                 check(dialog.ScaledMaster.Mode == GameViewScalingMode.Preserve && !dialog.ScaledMaster.MatchMasterResolution,
                     "The wizard defaults to preserving each game’s UI.");
@@ -241,6 +242,7 @@ internal sealed partial class TeamBarApplication
                 dialog.LayoutName.Text = "Grid";
                 dialog.OverlapTaskbar.IsChecked = false;
                 dialog.AlwaysOnTop.IsChecked = true;
+                dialog.BlockAltEnter.IsChecked = true;
                 dialog.HideTitleBars.IsChecked = true;
                 dialog.ScaledMaster.ModePicker.SelectedValue = GameViewScalingMode.Native;
                 check(dialog.SwapRedrawNotice.Visibility == W.Visibility.Collapsed,
@@ -252,7 +254,7 @@ internal sealed partial class TeamBarApplication
                 dialog.SlotRows[2].Character.Text = "Bard";
                 Click(dialog.SaveLayoutButton);
                 var grid = GameViewLayouts.Load(profile).Single();
-                check(grid.AlwaysOnTop && !grid.MatchMasterResolution && grid.HideTitleBars,
+                check(grid.AlwaysOnTop && grid.BlockAltEnter && !grid.MatchMasterResolution && grid.HideTitleBars,
                     "The wizard saves priority, resolution and title bar visibility independently of swapping.");
                 check(grid.Kind == GameViewKind.Grid && grid.AvoidTaskbar && !grid.SwapOnClick &&
                     grid.Characters.SequenceEqual(["Paladin", "", "Bard", ""]) && dialog.Diagram.Children.Count == 4,
@@ -330,7 +332,7 @@ internal sealed partial class TeamBarApplication
                 Click(dialog.EndLayout);
                 check(host.ActiveGameViewName is null, "An empty active layout can be ended normally.");
                 SelectLayout(dialog, "Grid");
-                check(dialog.AlwaysOnTop.IsChecked == true && dialog.ScaledMaster.Mode == GameViewScalingMode.Native && dialog.HideTitleBars.IsChecked == true,
+                check(dialog.AlwaysOnTop.IsChecked == true && dialog.BlockAltEnter.IsChecked == true && dialog.ScaledMaster.Mode == GameViewScalingMode.Native && dialog.HideTitleBars.IsChecked == true,
                     "Reopening a saved layout restores its priority, resolution and title bar switches.");
                 check(dialog.SlotRows[0].Character.Text == "Paladin" && dialog.SlotRows[2].Character.Text == "Bard" &&
                     dialog.OverlapTaskbar.IsChecked == false, "Reopening the grid restores its assigned seats, gaps and work area.");

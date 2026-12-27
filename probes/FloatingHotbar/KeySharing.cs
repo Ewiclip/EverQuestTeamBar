@@ -126,6 +126,8 @@ internal sealed record KeySharing
         if (!Enabled || sender.Length != 1 || sender[0].ClientChannel != "Live" || sender[0].UserAssigned || !Includes(sender[0].Character.Name))
             return ([], "Pass-through needs an included, verified EQ window.");
         var key = SpellOverlayKey.Parse(chord);
+        if (key.Scan is 0x1c or 0x9c && (key.Modifiers & 4) != 0)
+            return ([], "Alt+Enter stays local to prevent display mode changes on other characters.");
         var canonical = SpellOverlayKey.Format(key.Key, key.Modifiers);
         if (!Shares(canonical)) return ([], "Key excluded by pass-through settings.");
         var taps = new List<RoutedTap>();

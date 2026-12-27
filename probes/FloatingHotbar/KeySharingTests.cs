@@ -24,9 +24,13 @@ internal static class KeySharingTests
         var allBindings = all.Bindings().ToArray();
         check(all.HasKeys && allBindings.Length == InputKeys.Names.Length * 8 &&
             allBindings.Select(b => SpellOverlayKey.Parse(b.Chord)).Distinct().Count() == allBindings.Length &&
-            all.Plan(roster, 10, "Ctrl+Shift+Alt+NumpadEnter").Taps is
-                [{ Modifiers: 7, Scan: 0x9c }, { Modifiers: 7, Scan: 0x9c }],
+            all.Plan(roster, 10, "Ctrl+Shift+Alt+NumpadDivide").Taps is
+                [{ Modifiers: 7, Scan: 0xb5 }, { Modifiers: 7, Scan: 0xb5 }],
             "All covers every supported scan and modifier combination once, even with an empty white list.");
+        check(all.Plan(roster, 10, "Alt+Enter").Taps.Length == 0 &&
+            all.Plan(roster, 10, "Ctrl+Shift+Alt+NumpadEnter").Taps.Length == 0 &&
+            all.Plan(roster, 10, "Alt+1").Taps.Length == 2 && all.Plan(roster, 10, "Enter").Taps.Length == 2,
+            "Do not mirror Alt+Enter to other games. Spells and plain Enter still pass through.");
         var except = all with { Mode = KeySharingMode.AllExceptBlacklist, Blacklist = ["F", "alt + shift + 1"] };
         check(except.Bindings().Count() == allBindings.Length - 2 &&
             !except.Bindings().Any(b => b.Chord is "F" or "Shift+Alt+1") &&
@@ -184,6 +188,14 @@ internal sealed partial class KeyboardShortcutListener
 
     internal static void TestGestures(Action<bool, string> check)
     {
+        static bool Protected(nint window) => window == 7;
+        var enterKey = new KeyEvent { VirtualKey = 13, Scan = 28 };
+        check(BlockLayoutKey(enterKey, 7, 4, Protected) &&
+            BlockLayoutKey(enterKey with { Flags = 0x21 }, 7, 0, Protected) &&
+            !BlockLayoutKey(enterKey with { Flags = 0x80 }, 7, 4, Protected) &&
+            !BlockLayoutKey(enterKey, 7, 0, Protected) && !BlockLayoutKey(enterKey, 9, 4, Protected) &&
+            !BlockLayoutKey(enterKey, 7, 4, null) && !BlockLayoutKey(new KeyEvent { VirtualKey = '1' }, 7, 4, Protected),
+            "Optional layout protection blocks both Alt+Enter downs only on assigned views. Other apps, key-up, plain Enter and Alt+1 pass.");
         List<string> fired = [];
         List<string> transitions = [];
         List<nint> selections = [];

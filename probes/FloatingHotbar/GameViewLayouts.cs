@@ -80,6 +80,7 @@ internal sealed record GameViewLayout(string Name, [property: JsonRequired] Game
     public GameViewEdge Edge { get; init; } = GameViewEdge.Bottom;
     public bool AvoidTaskbar { get; init; }
     public bool AlwaysOnTop { get; init; }
+    public bool BlockAltEnter { get; init; }
     public bool MatchMasterResolution { get; init; } = true;
     // Old files implicitly describe either matching, a custom resolution or native resizing.
     // Only a newly created preset should opt into preservation automatically.

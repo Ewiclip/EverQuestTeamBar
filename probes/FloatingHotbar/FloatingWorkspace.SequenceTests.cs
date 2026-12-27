@@ -59,6 +59,16 @@ internal sealed partial class FloatingWorkspace
         Tick(300);
         Check(sequence == 11 && repeatingActionKey == "numbers", "Both numbers repeat without waiting for Shift to be released.");
         StopRepeating("numbers");
+        var enter = one with { Key = "Enter", Scan = InputKeys.Scan("Enter"), PauseAfterMilliseconds = 0 };
+        held = 0x12;
+        busy = true;
+        BeginTapSequence([enter], actionKey: "enter", repeat: true);
+        Drain();
+        Tick(300);
+        Check(sequence == 11 && repeatingActionKey == "enter", "Holding Alt to cast defers a background Enter without stopping repeat.");
+        held = 0; Tick(200);
+        Check(sequence == 12 && repeatingActionKey == "enter", "Releasing Alt resumes the waiting Enter once.");
+        StopRepeating("enter");
         Write("repeat_test_pass", new { scenario = "modifier-routing", gameInput = false });
         Close();
     }

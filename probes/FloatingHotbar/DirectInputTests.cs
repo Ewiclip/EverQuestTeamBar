@@ -185,10 +185,10 @@ internal static class DirectInputTests
             if (entry.GetProperty("data").GetProperty("scenario").GetString() == "modifier-routing")
             {
                 int local = Environment.ProcessId;
-                StandaloneTests.Check(sent.Select(s => s.Length).SequenceEqual([1,1,1,1,1,1,2,1,1,1,1]) &&
+                StandaloneTests.Check(sent.Select(s => s.Length).SequenceEqual([1,1,1,1,1,1,2,1,1,1,1,1]) &&
                     sent.Take(6).Select(s => s[0] == local).SequenceEqual([false,false,true,false,false,false]) &&
                     sent[6].Contains(local) && sent.Skip(7).All(s => s[0] != local),
-                    "Ordinary background actions stay independent and the number sequence resumes on the same receiver.");
+                    "Background actions stay independent and the deferred Enter reaches only its receiver once.");
             }
             sinceLastScenario = waits = 0; sent.Clear();
         }

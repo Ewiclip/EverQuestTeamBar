@@ -112,6 +112,16 @@ internal sealed partial class TeamBarApplication
 
         activeLayoutProfile = file;
         activeGameView = new(layout, slots, session, clients, refresh);
+        if (layout.BlockAltEnter)
+        {
+            try { EnsureShortcutListener().SetLayoutGuard(IsProtectedLayoutWindow); }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                tray.ShowBalloonTip(5000, "Team Bar window layout",
+                    "Windows could not start Alt+Enter protection. Reapply the layout to retry.", F.ToolTipIcon.Warning);
+            }
+        }
+        else shortcutListener?.SetLayoutGuard(null);
         endGameViewMenu.Visible = true;
         layoutRosterTimer.Stop();
         layoutRosterTimer.Tick -= RefreshLayoutRoster;
@@ -122,6 +132,16 @@ internal sealed partial class TeamBarApplication
         }
         ShowLayoutStatus();
         LoadPreparedUis(activeGameView, pendingUis, inputStamp);
+    }
+
+    private bool IsProtectedLayoutWindow(nint foreground)
+    {
+        if (activeGameView is not { Layout.BlockAltEnter: true } view) return false;
+        var source = GameViewWindows.InteractiveSource(foreground);
+        foreach (var client in view.Clients)
+            if (client != null && client.Window == source.ToInt64() && GameViewWindows.SameOwner(source, client.ProcessId))
+                return true;
+        return false;
     }
 
     private void ShowLayoutStatus(string? detail = null)
@@ -214,6 +234,7 @@ internal sealed partial class TeamBarApplication
         running.Session.Ended -= GameViewEnded;
         running.Session.StatusChanged -= LayoutStatusChanged;
         activeGameView = null;
+        shortcutListener?.SetLayoutGuard(null);
         endGameViewMenu.Visible = false;
         GameViewStatus = running.Session.EndedForWindowMode
             ? $"{running.Layout.Name} ended when EQ switched to fullscreen. Apply the layout to restart it."

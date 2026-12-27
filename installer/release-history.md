@@ -1,5 +1,11 @@
 # Team Bar release history
 
+## 0.1.0-beta.47
+
+- Close EverQuest before installing so each client loads the updated input components.
+- Team Bar keeps Alt and Enter from combining during background repeats and other actions. It won’t send or mirror Alt+Enter, including numpad Enter. Alt+number spells and plain Enter still work.
+- Turn on Block Alt+Enter under Screens → Window options to also prevent manual display mode switches in that layout’s EQ windows. This option is off by default.
+
 ## 0.1.0-beta.46
 
 - Close EverQuest before installing this update so each client loads the updated input components.

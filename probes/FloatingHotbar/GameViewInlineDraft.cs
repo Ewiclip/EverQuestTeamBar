@@ -58,6 +58,7 @@ internal sealed class GameViewInlineDraft
     internal int TotalSlots => screens.Sum(s => s.Count);
     internal bool AvoidTaskbar { get; set; }
     internal bool AlwaysOnTop { get; set; }
+    internal bool BlockAltEnter { get; set; }
     internal bool MatchMasterResolution { get; set; }
     internal bool PreserveCurrentUi { get; set; }
     internal bool MaintainAspectRatio { get; set; }
@@ -69,6 +70,7 @@ internal sealed class GameViewInlineDraft
     {
         AvoidTaskbar = layout?.AvoidTaskbar ?? false;
         AlwaysOnTop = layout?.AlwaysOnTop ?? false;
+        BlockAltEnter = layout?.BlockAltEnter ?? false;
         PreserveCurrentUi = layout?.PreserveCurrentUi ?? true;
         MaintainAspectRatio = layout?.MaintainAspectRatio ?? true;
         MatchMasterResolution = layout?.MatchMasterResolution == true;
@@ -320,6 +322,7 @@ internal sealed class GameViewInlineDraft
             MasterSlot = master is null ? null : active.TakeWhile(s => s != master).Sum(s => s.Count) + chosenSeat,
             Windows = windows.Any(w => w is not null) ? windows : null,
             AvoidTaskbar = AvoidTaskbar, AlwaysOnTop = AlwaysOnTop,
+            BlockAltEnter = BlockAltEnter,
             MatchMasterResolution = MatchMasterResolution, ScaledMaster = ScaledMaster, PreserveCurrentUi = PreserveCurrentUi,
             MaintainAspectRatio = MaintainAspectRatio,
             HideTitleBars = HideTitleBars,

@@ -203,6 +203,7 @@ public partial class SetupWindow
         else if (toggle == ScreenHideTitleBarsSwitch) draft.HideTitleBars = enabled;
         else if (toggle == ScreenOverlapTaskbarSwitch) draft.AvoidTaskbar = !enabled;
         else if (toggle == ScreenAlwaysOnTopSwitch) draft.AlwaysOnTop = enabled;
+        else if (toggle == ScreenBlockAltEnterSwitch) draft.BlockAltEnter = enabled;
         DrawInlineEditor();
     }
 

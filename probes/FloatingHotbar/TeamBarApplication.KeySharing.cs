@@ -33,8 +33,14 @@ internal sealed partial class TeamBarApplication
             for (int key = 1; key < 256; key++)
                 if (down(key)) return "input on the receiving window";
         if (down(0x5b) || down(0x5c) || foreground && (down(0x10) || down(0x11) || down(0x12))) return "modifier held";
+        // A screen-mode switch is disruptive even on a background client. Wait
+        // before advancing this recipient, including Enter at the end of text.
+        bool sendsAlt = (tap.Modifiers & 4) != 0;
+        if ((tap.Scan is 0x1c or 0x9c && down(0x12)) || (sendsAlt && down(0x0d)))
+            return "Alt and Enter conflict";
         if (InputKeys.Held(tap.Scan, down)) return restoringPage ? "page key held" : "mapped key held";
-        if (held.Any(batch => batch.Any(t => t.ProcessId == tap.ProcessId && (t.Scan == tap.Scan || t.Modifiers != 0))))
+        if (held.Any(batch => batch.Any(t => t.ProcessId == tap.ProcessId &&
+            (t.Scan == tap.Scan || t.Modifiers != 0 || (sendsAlt && t.Scan is 0x1c or 0x9c)))))
             return "conflicting pass-through input";
         return null;
     }

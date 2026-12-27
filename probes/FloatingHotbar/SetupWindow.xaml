@@ -587,6 +587,8 @@
                    ToolTip="Keep slots that overlap the taskbar above it until the layout ends. These slots can also cover other apps." Checked="ScreenOption_Changed" Unchecked="ScreenOption_Changed"/>
           <CheckBox x:Name="ScreenAlwaysOnTopSwitch" Content="Always on top" Style="{StaticResource LayoutSwitch}"
                    ToolTip="Keep the games above other apps. Team Bar controls stay accessible." Checked="ScreenOption_Changed" Unchecked="ScreenOption_Changed"/>
+          <CheckBox x:Name="ScreenBlockAltEnterSwitch" Content="Block Alt+Enter" Style="{StaticResource LayoutSwitch}" Margin="0,7,0,0"
+                   ToolTip="Prevent Alt+Enter and Alt+Numpad Enter from switching display mode in this layout’s EQ windows, even when pressed manually." Checked="ScreenOption_Changed" Unchecked="ScreenOption_Changed"/>
        </StackPanel>
       </Border>
      </StackPanel>

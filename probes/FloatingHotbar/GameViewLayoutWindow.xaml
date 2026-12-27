@@ -92,6 +92,8 @@
                ToolTip="Keep slots that overlap the taskbar above it until the layout ends. These slots can also cover other apps." Checked="Preview_Changed" Unchecked="Preview_Changed"/>
      <CheckBox x:Name="AlwaysOnTop" Content="Always on Top" Style="{DynamicResource LayoutSwitch}"
                ToolTip="Keep game windows above other apps. Team Bar overlays and settings stay accessible."/>
+     <CheckBox x:Name="BlockAltEnter" Content="Block Alt+Enter" Style="{DynamicResource LayoutSwitch}" Margin="0,7,0,0"
+               ToolTip="Prevent Alt+Enter and Alt+Numpad Enter from switching display mode in this layout’s EQ windows, even when pressed manually."/>
      </StackPanel>
      <StackPanel Grid.Column="1">
       <local:GameViewScaledMaster x:Name="ScaledMaster"/>
