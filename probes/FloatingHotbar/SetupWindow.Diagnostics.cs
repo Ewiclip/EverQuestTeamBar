@@ -83,6 +83,7 @@ public partial class SetupWindow
         diagnosticRows = [];
         DiagnosticClients.ItemsSource = null;
         PerformanceClients.ItemsSource = null;
+        RepairClients.ItemsSource = null;
         MemoryFeedback.Text = "";
         DiagnosticFeedback.Text = "";
         if (!DiagnosticPreferencePanel.IsVisible) { DisplayIgnoredShortcuts([]); return; }
@@ -143,6 +144,7 @@ public partial class SetupWindow
             diagnosticRows = rows.ToArray();
             DiagnosticClients.ItemsSource = diagnosticRows;
             PerformanceClients.ItemsSource = diagnosticRows;
+            RefreshDisplayReports();
             MemoryFeedback.Text = "";
             UpdatePerformanceMonitor();
             DiagnosticClients.SelectedItem = selectedTrial != null && rows.Contains(selectedTrial)
@@ -200,7 +202,7 @@ public partial class SetupWindow
         DiagnosticRefresh.IsEnabled = !review && !diagnosticReading && !diagnosticSending && !refreshing && !applying;
         DiagnosticRefresh.Content = CanRetrySender ? "Retry sender" : "Refresh";
         DiagnosticClients.IsEnabled = !diagnosticSending;
-        IgnoredShortcutsTab.IsEnabled = PerformanceTab.IsEnabled = !diagnosticSending;
+        IgnoredShortcutsTab.IsEnabled = PerformanceTab.IsEnabled = RepairDisplayTab.IsEnabled = !diagnosticSending;
         string? groupCheck = TeamBarApplication.Current?.LastGroupButtonCheck;
         DiagnosticGroupCheck.Text = groupCheck ?? "";
         DiagnosticGroupCheck.Visibility = groupCheck == null ? W.Visibility.Collapsed : W.Visibility.Visible;

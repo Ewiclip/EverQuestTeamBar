@@ -1054,6 +1054,7 @@
        <RadioButton x:Name="InventoryTab" Content="Inventory key test" IsChecked="True" GroupName="DiagnosticSection" Style="{StaticResource Mode}" Padding="12,8" Margin="0,0,6,0"/>
        <RadioButton x:Name="IgnoredShortcutsTab" Content="Ignored shortcuts" GroupName="DiagnosticSection" Style="{StaticResource Mode}" Padding="12,8" Margin="0,0,6,0"/>
        <RadioButton x:Name="PerformanceTab" Content="Performance" GroupName="DiagnosticSection" Style="{StaticResource Mode}" Padding="12,8"/>
+       <RadioButton x:Name="RepairDisplayTab" Content="Repair Display" GroupName="DiagnosticSection" Style="{StaticResource Mode}" Padding="12,8" Margin="6,0,0,0"/>
       </WrapPanel>
      </DockPanel>
     <ScrollViewer x:Name="InventoryView" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,5,0"
@@ -1158,6 +1159,49 @@
       </ItemsControl>
      </ScrollViewer>
     </Grid>
+    <ScrollViewer x:Name="RepairDisplayView" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,5,0"
+                  IsVisibleChanged="RepairDisplayVisibility_Changed" Visibility="{Binding IsChecked,ElementName=RepairDisplayTab,Converter={StaticResource ShowWhenChecked}}">
+     <StackPanel>
+      <DockPanel Margin="0,4,0,8">
+       <Button DockPanel.Dock="Right" x:Name="CheckDisplayScale" Content="Check DPI scaling" Padding="12,5" MinHeight="30" Click="CheckDisplayScale_Click"/>
+       <TextBlock Text="Window size &amp; scaling" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center" TextWrapping="Wrap"/>
+      </DockPanel>
+      <TextBlock Style="{StaticResource Hint}" Text="Try Refresh display first. Reset window size briefly maximizes and restores the game, which can move UI panels. Use it while idle."/>
+      <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,0" Text="Team Bar remembers each window’s size before a layout starts. Save current size to keep a preferred size instead, until EQ or Team Bar closes."/>
+      <TextBlock x:Name="RepairStatus" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Foreground="{DynamicResource Accent}" Margin="0,12,0,10"/>
+      <ItemsControl x:Name="RepairClients" AutomationProperties.Name="Repair individual EQ windows">
+       <ItemsControl.ItemTemplate>
+        <DataTemplate>
+         <Border Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource PanelLine}" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,10">
+          <StackPanel>
+           <WrapPanel>
+            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Margin="0,0,14,0"/>
+            <TextBlock Text="{Binding Current}" Foreground="{DynamicResource Accent}"/>
+           </WrapPanel>
+           <TextBlock Text="{Binding Scale}" Style="{StaticResource Hint}" Margin="0,5,0,0"/>
+           <TextBlock Text="{Binding Overrides}" Style="{StaticResource Hint}"/>
+           <TextBlock Text="{Binding Warning}" TextWrapping="Wrap" Foreground="{DynamicResource WarningText}" Visibility="{Binding HasWarning,Converter={StaticResource ShowWhenChecked}}" Margin="0,6,0,0"/>
+           <WrapPanel Margin="0,4,0,0">
+            <Button Content="Refresh display" Padding="12,5" MinHeight="30" Margin="0,5,8,0" Tag="Refresh" Click="RepairDisplay_Click" IsEnabled="{Binding CanRefresh}"/>
+            <Button Content="Reset window size" Padding="12,5" MinHeight="30" Margin="0,5,0,0" Tag="Reset" Click="RepairDisplay_Click" IsEnabled="{Binding CanReset}"/>
+           </WrapPanel>
+           <Border BorderBrush="{DynamicResource PanelLine}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,9,0,0">
+            <StackPanel>
+             <TextBlock Text="{Binding Saved}" Style="{StaticResource Hint}"/>
+             <WrapPanel>
+              <Button Content="Save current size" Padding="12,5" MinHeight="30" Margin="0,6,8,0" Tag="Save" Click="RepairDisplay_Click" IsEnabled="{Binding CanSave}"/>
+              <Button Content="Restore saved resolution" Padding="12,5" MinHeight="30" Margin="0,6,0,0" Tag="Restore" Click="RepairDisplay_Click" IsEnabled="{Binding CanRestore}"/>
+             </WrapPanel>
+            </StackPanel>
+           </Border>
+          </StackPanel>
+         </Border>
+        </DataTemplate>
+       </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Style="{StaticResource Hint}" Text="Different DPI values can be normal. If LaunchPad is also small, compare Windows Display settings and each app’s High DPI settings. These checks leave Windows settings and EQ files unchanged."/>
+     </StackPanel>
+    </ScrollViewer>
     <ScrollViewer x:Name="PerformanceView" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,5,0"
                   Visibility="{Binding IsChecked,ElementName=PerformanceTab,Converter={StaticResource ShowWhenChecked}}">
      <StackPanel>

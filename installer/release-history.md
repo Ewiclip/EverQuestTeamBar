@@ -1,5 +1,10 @@
 # Team Bar release history
 
+## 0.1.0-beta.48
+
+- Settings → Diagnostics → Repair Display lets you refresh an EQ window, reset its size and compare Windows scaling and DPI overrides for EQ and LaunchPad.
+- Team Bar remembers each window’s resolution before a layout starts. You can save a preferred size instead and restore it after ending the layout. Saved sizes last until EQ or Team Bar closes.
+
 ## 0.1.0-beta.47
 
 - Close EverQuest before installing so each client loads the updated input components.

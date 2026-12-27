@@ -121,6 +121,7 @@ public partial class SetupWindow
             LightThemeChoice.IsChecked = true; Height = height; Width = width; Settle();
             RenderSettings(Path.Combine(directory, "diagnostics-light.png"));
             DarkThemeChoice.IsChecked = true;
+            TestDisplayRepair(directory, check, wait);
             TestPerformancePanel(directory, check, wait, Display);
             Click(GeneralPreferencesNav);
             check(!DiagnosticPreferencePanel.IsVisible && diagnosticRows.Length == 0 && !IgnoredShortcutList.HasItems && sent.Count == 2,

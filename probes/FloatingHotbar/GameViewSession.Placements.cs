@@ -139,6 +139,9 @@ internal sealed partial class GameViewPlacements
             RetainedFrame: true, RestoreDefaultRegion: false, InstallationDirectory: directory)
             { MaximizedClientInset = saved.Show == 3
                 ? GameViewSourceUi.MeasureInset(client.Location, Screen.FromHandle(h).WorkingArea.Location) : null };
+        if (persist)
+            DisplayRepair.Checkpoints.Remember(new(pid, entry.Started, h),
+                DisplaySize.Read(h, client.Size, saved.Show == 3), manual: false);
         return entry;
     }
 

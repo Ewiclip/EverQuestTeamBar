@@ -44,6 +44,7 @@ internal sealed partial class TeamBarApplication
     private int screenDetectionRevision;
     internal string? ActiveGameViewName => activeGameView?.Layout.Name;
     internal GameViewSession? ActiveGameViewSession => activeGameView?.Session;
+    internal bool RepairingDisplay { get; set; }
     internal void UpdateActiveUiBindings(string profilePath, GameViewLayout layout)
     {
         if (activeGameView is { } view && IsActiveGameView(profilePath, layout.Name))
@@ -74,6 +75,8 @@ internal sealed partial class TeamBarApplication
     private void ApplyGameView(string file, GameViewLayout layout, Rectangle[] slots, GameSession?[] clients,
         Func<GameSession?[], GameSession?[]>? refresh = null, bool keepFocus = false)
     {
+        if (RepairingDisplay)
+            throw new InvalidOperationException("Wait for the display repair to finish before applying a layout.");
         if (EqUiInputPause.Active || layoutUiLoad is not null)
             throw new InvalidOperationException("A saved EQ UI is loading. Wait for it to finish before changing screen layouts.");
         uint inputStamp = !keepFocus && layout.UiLayouts is { Length: > 0 } ? EqUiProfileCoordinator.InputStamp() : 0;
