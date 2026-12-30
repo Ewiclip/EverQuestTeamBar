@@ -54,7 +54,11 @@ public partial class SetupWindow
             "A conflict must keep editing, save, and connect available without flagging an unrelated ordered sequence.");
         var errorColor = ((M.SolidColorBrush)FindResource("Error")).Color;
         var name = SettingsDescendants(ButtonList).OfType<C.TextBlock>().Single(text => text.Name == "LibraryButtonName" && text.DataContext == conflicted);
-        var borders = SettingsDescendants(Sequences.RuleList).OfType<C.Border>().Where(border => border.Name == "MappingRule").ToArray();
+        var borders = Sequences.RecipientRows.Where(v => v.Actions.Length > 0).SelectMany(v =>
+        {
+            Sequences.SelectPage(v); Settle();
+            return SettingsDescendants(v).OfType<C.Border>().Where(border => border.Name == "MappingRule").ToArray();
+        }).ToArray();
         StandaloneTests.Check(((M.SolidColorBrush)name.Foreground).Color == errorColor && borders.Length == 2
             && borders.All(border => border.BorderThickness == new W.Thickness(2) && ((M.SolidColorBrush)border.BorderBrush).Color == errorColor),
             "The rendered library name and both conflicting mapping borders must use the red error color.");
@@ -63,7 +67,7 @@ public partial class SetupWindow
         StandaloneTests.Check(conflicted.HasConflict && ButtonConflictMessage.Text.Contains("saved persona") && CanConnectHotkeys
             && !conflicted.Dirty && persisted.SequenceEqual(File.ReadAllBytes(StandaloneButtons.PathFor(profilePath, conflicted.Id))),
             "An inactive conflict remains visible without disabling other clients, rewriting mappings, or marking diagnostic refreshes dirty.");
-        var legacy = SettingsDescendants(Sequences.CharacterKeyRows).OfType<InlineSequenceRow>().Single(v => v.Actions.Contains(Sequences.rows[1]));
+        var legacy = Sequences.RecipientRows.Single(v => v.Actions.Contains(Sequences.rows[1]));
         legacy.Edit(Sequences.rows[1]); Settle();
         Click(legacy.MoveTo);
         legacy.Options.SelectedItem = Sequences.rows[0].Target;
@@ -75,8 +79,12 @@ public partial class SetupWindow
             && saved.Rules.Select(rule => rule.Target).Distinct().Count() == 1, "Fixing the recipient must preserve both ordered keypresses.");
 
         ShowStandaloneLibrary("multi"); Settle();
-        InlineSequenceRow Find(string id) => SettingsDescendants(Sequences.CharacterKeyRows).OfType<InlineSequenceRow>()
-            .Single(v => (v.Recipient.Target.PersonaId ?? v.Recipient.Target.CharacterId) == id);
+        InlineSequenceRow Find(string id)
+        {
+            var view = Sequences.RecipientRows.Single(v => (v.Recipient.Target.PersonaId ?? v.Recipient.Target.CharacterId) == id);
+            Sequences.SelectPage(view); Settle();
+            return view;
+        }
         void Click(C.Button b)
         {
             StandaloneTests.Check(b.IsEnabled && b.IsVisible, "Expected a visible, enabled sequence control " + b.Content);
@@ -107,7 +115,21 @@ public partial class SetupWindow
         Click(Find("maple-ranger").Add); Click(Find("maple-ranger").NewKey); KeyRecorder.Complete("2"); Settle();
         var recipient = Find("maple-ranger");
         Click(SettingsDescendants(recipient.Steps).OfType<C.Button>().First(b => b.DataContext == recipient.Actions[0]));
+        Click(recipient.Add);
+        Click(recipient.NewDelay);
+        recipient.DelayPosition.SelectedIndex = 0;
         recipient.Pause.Text = "1.25"; Settle();
+        var delay = SettingsDescendants(recipient.Steps).OfType<C.Button>().Single(b =>
+            b.IsVisible && b.ToolTip is C.TextBlock t && t.Text.StartsWith("Delay ·"));
+        Click(delay);
+        StandaloneTests.Check(recipient.Pause.Text == "1.25" && recipient.DelayPosition.SelectedIndex == 0,
+            "Hover and click the clock for the selected wait.");
+        Click(recipient.RemoveDelay);
+        StandaloneTests.Check(!delay.IsVisible && recipient.Actions[0].PauseAfterMilliseconds == 0 &&
+            recipient.Actions.Length == 2, "Removing the delay leaves both actions intact.");
+        recipient.EditDelay(recipient.Actions[0]);
+        recipient.Pause.Text = "1.25"; Settle();
+        recipient.Edit(recipient.Actions[0]);
         Click(recipient.Later);
         StandaloneTests.Check(Find("maple-berserker").Actions[0].Chord == "1" &&
             Find("maple-ranger").Actions[1].Chord == "Alt+5" && Find("maple-ranger").Actions[1].PauseAfterMilliseconds == 1250,
@@ -128,8 +150,8 @@ public partial class SetupWindow
         string[] Keys(string persona) => Routing.Resolve(CurrentTeam() with { Buttons = [selected!.Build()] },
             selected!.Id, [new(persona, 11, 1)]).Select(tap => tap.Key).ToArray();
         string[] Preview(string persona) => Find(persona).Steps.Children.OfType<C.Border>()
-            .Where(b => !b.IsHitTestVisible).SelectMany(b => SettingsDescendants(b).OfType<C.TextBlock>())
-            .Where(t => t.Text.Length != 0).Select(t => t.Text).ToArray();
+            .Where(b => b.Visibility == W.Visibility.Visible && b.Child is not C.Button)
+            .Select(b => ((C.TextBlock)b.ToolTip).Text).ToArray();
         void Clear(string id)
         {
             var box = Find(id).EnabledKey;
@@ -142,7 +164,7 @@ public partial class SetupWindow
         var ranger = Find("maple-ranger");
         var muted = ((M.SolidColorBrush)FindResource("Muted")).Color;
         StandaloneTests.Check(!selected!.Dirty && ranger.Actions.Length == 0 && !ranger.Steps.AllowDrop
-            && ranger.SequenceStatus.Text == "Uses default" && Preview("maple-ranger").SequenceEqual(["1", " · 1.25 s", "2"])
+            && ranger.SequenceStatus.Text == "Uses default" && Preview("maple-ranger").SequenceEqual(["Press 1", "Delay · 1.25 s", "Press 2"])
             && ranger.Steps.Children.OfType<C.Border>().SelectMany(b => SettingsDescendants(b).OfType<C.TextBlock>())
                 .All(t => ((M.SolidColorBrush)t.Foreground).Color == muted)
             && Keys("maple-shaman").SequenceEqual(["1", "2"]) && Preview("maple-shaman").SequenceEqual(Preview("maple-ranger")),
@@ -154,25 +176,27 @@ public partial class SetupWindow
             "A checked empty row keeps its live default preview until the first recording.");
         var any = Find("maple");
         any.Edit(any.Actions[0]); Settle();
+        any.EditDelay(any.Actions[0]);
         any.Pause.Text = "2.5"; Settle();
+        any.Edit(any.Actions[0]);
         Click(any.Record); KeyRecorder.Complete("Alt+1"); Settle();
-        StandaloneTests.Check(Preview("maple-ranger").SequenceEqual(["Alt+1", " · 2.5 s", "2"])
+        StandaloneTests.Check(Preview("maple-ranger").SequenceEqual(["Press Alt+1", "Delay · 2.5 s", "Press 2"])
             && Keys("maple-berserker").SequenceEqual(["3", "4"]), "Default edits update inherited chips without changing overrides.");
+        Sequences.SelectPage(ranger); Settle();
         Click(ranger.Add); Click(ranger.NewKey); KeyRecorder.Complete("Ctrl+5"); Settle();
         StandaloneTests.Check(Keys("maple-ranger").SequenceEqual(["Ctrl+5"]) && Maple().Summary.Text == "2 overrides"
             && FlushAutoSave() && StandaloneButtons.Load(profilePath).Single(d => d.Value.Id == "defaults").Value.Rules.Length == 6,
             "Only explicit keys are saved and counted as overrides.");
         Clear("maple-ranger");
-        StandaloneTests.Check(Preview("maple-ranger").SequenceEqual(["Alt+1", " · 2.5 s", "2"])
+        StandaloneTests.Check(Preview("maple-ranger").SequenceEqual(["Press Alt+1", "Delay · 2.5 s", "Press 2"])
             && Keys("maple-ranger").SequenceEqual(["Alt+1", "2"]), "Unchecking an override restores the current default.");
         Clear("maple");
         StandaloneTests.Check(Maple().Summary.Text == "1 persona" && Find("maple-ranger").SequenceStatus.Text == "Off"
             && Keys("maple-ranger").Length == 0 && Keys("maple-berserker").SequenceEqual(["3", "4"])
-            && Find("maple-shaman").SequenceStatus.Text == "Uses legacy keys" && Preview("maple-shaman").SequenceEqual(["6"])
+            && Find("maple-shaman").SequenceStatus.Text == "Uses legacy keys" && Preview("maple-shaman").SequenceEqual(["Press 6"])
             && Keys("maple-shaman").SequenceEqual(["6"]) && FlushAutoSave(),
             "Saved class keys remain active when there is no character or persona sequence.");
-        var oldKeys = SettingsDescendants(Sequences.CharacterKeyRows).OfType<InlineSequenceRow>()
-            .Single(v => v.Recipient.Target is { CharacterId: null, PersonaId: null });
+        var oldKeys = Sequences.RecipientRows.Single(v => v.Recipient.Target is { Audience: null, CharacterId: null, PersonaId: null });
         StandaloneTests.Check(!oldKeys.Add.IsVisible && !oldKeys.EnabledKey.IsVisible && oldKeys.Actions.Single().Chord == "6",
             "An existing class-wide key stays accessible without offering a class selector or add button.");
         var berserker = Find("maple-berserker");
@@ -182,7 +206,7 @@ public partial class SetupWindow
             destinations.All(c => c.Target.Audience != null || c.Target.CharacterId != null || c.Target.PersonaId != null),
             "Move key offers All characters once and never offers a legacy class-wide destination.");
         oldKeys.Edit(oldKeys.Actions.Single()); Settle(); Click(oldKeys.MoveTo);
-        oldKeys.Options.SelectedItem = Find("maple-shaman").Recipient;
+        oldKeys.Options.SelectedItem = Sequences.RecipientRows.Single(v => v.Recipient.Target.PersonaId == "maple-shaman").Recipient;
         Click(oldKeys.Confirm);
         StandaloneTests.Check(Find("maple-shaman").Actions.Single().Chord == "6" && FlushAutoSave() &&
             StandaloneButtons.Load(profilePath).Single(b => b.Value.Id == "defaults").Value.Rules
@@ -191,7 +215,7 @@ public partial class SetupWindow
         var shared = (InlineSequenceRow)Sequences.AllEditor.Content;
         Enable(shared); Click(shared.Add); Click(shared.NewKey); KeyRecorder.Complete("End"); Settle();
         StandaloneTests.Check(FlushAutoSave() && Keys("maple-ranger").SequenceEqual(["End"])
-            && Preview("maple-ranger").SequenceEqual(["End"]) && Keys("maple-shaman").SequenceEqual(["6"])
+            && Preview("maple-ranger").SequenceEqual(["Press End"]) && Keys("maple-shaman").SequenceEqual(["6"])
             && Keys("maple-berserker").SequenceEqual(["3", "4"]) && !selected.Dirty,
             "Hot Keys saves All characters and previews inherited steps without replacing individual sequences.");
         Sequences.SkipActive.IsChecked = true;

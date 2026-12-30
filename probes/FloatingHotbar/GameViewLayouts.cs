@@ -2,7 +2,10 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 
 [JsonConverter(typeof(JsonStringEnumConverter<GameViewKind>))]
-internal enum GameViewKind { Corner, EqualSplit, Rows, Grid, MainStrip, Custom }
+internal enum GameViewKind { Corner, EqualSplit, Rows, Grid, MainStrip, Custom, Stacked }
+
+// Percent of the available travel from the normal position to either edge.
+internal readonly record struct GameViewOffset(int X, int Y);
 
 [JsonConverter(typeof(JsonStringEnumConverter<GameViewEdge>))]
 internal enum GameViewEdge { Bottom, Top, Left, Right }
@@ -15,6 +18,10 @@ internal sealed record GameViewScreen(string Monitor, [property: JsonRequired] G
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public GameViewCustom? Custom { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public GameViewOffset[]? Offsets { get; init; }
+    internal bool CanOverlap => Kind is GameViewKind.Custom or GameViewKind.Stacked;
+    internal bool NeedsVersion10 => Kind == GameViewKind.Stacked || Offsets != null;
 }
 
 // Store local pixels and the size of the canvas they were drawn on. A display
@@ -116,7 +123,9 @@ internal sealed record GameViewLayout(string Name, [property: JsonRequired] Game
         int offset = 0;
         foreach (var screen in ScreenPlans)
         {
-            if (screen.Custom is { } custom)
+            if (screen.Kind == GameViewKind.Stacked)
+                result.UnionWith(Enumerable.Range(offset, screen.Count));
+            else if (screen.Custom is { } custom)
                 for (int i = 0; i < screen.Count; i++)
                     if (custom.OverlapsAt(i)) result.Add(offset + i);
             offset += screen.Count;
@@ -175,7 +184,7 @@ internal static class GameViewLayouts
         return value.Trim();
     }
 
-    internal static GameViewLayout Normalize(GameViewLayout? layout, int version = 9)
+    internal static GameViewLayout Normalize(GameViewLayout? layout, int version = 10)
     {
         if (layout?.Characters is null) throw new InvalidDataException("Missing game layout or character slots.");
         if (version < 3 && (layout.Screens is not null || layout.MasterSlot.HasValue))
@@ -219,6 +228,8 @@ internal static class GameViewLayouts
                 throw new InvalidDataException("Custom screen arrangements require layout file version 6.");
             if (version < 7 && screen.Custom?.AspectRatios is not null)
                 throw new InvalidDataException("Custom aspect ratios require layout file version 7.");
+            if (version < 10 && screen.NeedsVersion10)
+                throw new InvalidDataException("Stacked screens and fitted window positions require layout file version 10.");
             GameViewGeometry.ValidateScreen(screen);
             if (!Enum.IsDefined(screen.Edge)) throw new InvalidDataException("Choose a valid edge for the preview strip.");
             screens[i] = screen with { Monitor = monitor, MonitorId = id };
@@ -250,6 +261,7 @@ internal static class GameViewLayouts
     }
 
     internal static int FileVersion(IEnumerable<GameViewLayout> layouts) =>
+        layouts.Any(layout => layout.ScreenPlans.Any(s => s.NeedsVersion10)) ? 10 :
         layouts.Any(layout => layout.PreserveCurrentUi && !layout.MaintainAspectRatio) ? 9 :
         layouts.Any(layout => layout.PreserveCurrentUi) ? 8 :
         layouts.Any(layout => layout.ScaledMaster is not null || layout.ScreenPlans.Any(s => s.Custom?.AspectRatios is not null)) ? 7 :
@@ -269,7 +281,7 @@ internal static class GameViewLayouts
         catch (FileNotFoundException) { return []; }
         catch (DirectoryNotFoundException) { return []; }
         catch (JsonException ex) { throw new InvalidDataException("The saved game layouts could not be read.", ex); }
-        if (file is not { Version: >= 1 and <= 9, Layouts: not null }) throw new InvalidDataException("Unsupported game layout file.");
+        if (file is not { Version: >= 1 and <= 10, Layouts: not null }) throw new InvalidDataException("Unsupported game layout file.");
         var layouts = file.Layouts.Select(layout => Normalize(layout, file.Version)).ToArray();
         if (layouts.Select(layout => layout.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != layouts.Length)
             throw new InvalidDataException("The saved game layouts contain duplicate names.");
@@ -342,7 +354,8 @@ internal static class GameViewGeometry
     internal static string Label(GameViewKind kind, int count) => kind switch
     {
         GameViewKind.EqualSplit => count switch { 1 => "Full monitor", 2 => "50/50 · side by side", _ => "Equal columns" },
-        GameViewKind.Rows => count == 2 ? "50/50 · stacked" : "Equal rows",
+        GameViewKind.Rows => count == 2 ? "50/50 · top and bottom" : "Equal rows",
+        GameViewKind.Stacked => "Stacked",
         GameViewKind.Grid => "Grid",
         GameViewKind.MainStrip => "Main + preview strip",
         GameViewKind.Corner => "Large + small corner",
@@ -354,7 +367,7 @@ internal static class GameViewGeometry
     {
         GameViewKind.Corner => count is 2 or 3,
         GameViewKind.EqualSplit or GameViewKind.Rows or GameViewKind.Custom => count is >= 1 and <= 6,
-        GameViewKind.Grid or GameViewKind.MainStrip => count is >= 2 and <= 6,
+        GameViewKind.Grid or GameViewKind.MainStrip or GameViewKind.Stacked => count is >= 2 and <= 6,
         _ => false
     };
 
@@ -366,6 +379,9 @@ internal static class GameViewGeometry
     internal static void ValidateScreen(GameViewScreen screen)
     {
         ValidateCount(screen.Kind, screen.Count);
+        if (screen.Offsets is { } offsets && (offsets.Length != screen.Count ||
+            offsets.Any(p => p.X is < -100 or > 100 || p.Y is < -100 or > 100)))
+            throw new InvalidDataException("Invalid fitted window positions.");
         if (screen.Kind != GameViewKind.Custom)
         {
             if (screen.Custom is not null) throw new InvalidDataException("Only custom screens can include saved slot positions.");
@@ -429,6 +445,7 @@ internal static class GameViewGeometry
         if (kind == GameViewKind.Custom) throw new InvalidDataException("Custom arrangements require saved slot positions.");
         ValidateBounds(bounds);
         if (!Enum.IsDefined(edge)) throw new ArgumentOutOfRangeException(nameof(edge));
+        if (kind == GameViewKind.Stacked) return Enumerable.Repeat(bounds, count).ToArray();
         var slots = new Rectangle[count];
         if (kind == GameViewKind.MainStrip)
         {

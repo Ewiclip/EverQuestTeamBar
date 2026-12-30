@@ -26,7 +26,7 @@ internal sealed partial class GameViewSession
         if (previews.Any(t => t?.Interactive == true && t.Handle == window)) return true;
         // Focusing the native reference in front of an overlapping preview
         // should take effect immediately, including across topmost bands.
-        if (!current.Layout.ScreenPlans.Any(screen => screen.Kind == GameViewKind.Custom)) return false;
+        if (!current.Layout.ScreenPlans.Any(screen => screen.CanOverlap)) return false;
         for (int i = 0; i < current.Slots.Length; i++)
         {
             if (current.At(i)?.Handle != window) continue;

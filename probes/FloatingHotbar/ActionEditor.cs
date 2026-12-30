@@ -66,6 +66,25 @@ public class ActionEditor : C.StackPanel
 
 public class ButtonSettingsEditor : ActionEditor
 {
+    // The outer editor owns these cards. Preserve the visibility bindings on
+    // each card while a step is using the whole available height.
+    internal void FocusBehavior(bool active)
+    {
+        foreach (var card in Children.OfType<C.Border>())
+        {
+            if (card.Child is not C.StackPanel panel || panel.Children.Contains(Behavior!)) continue;
+            if (active) card.SetCurrentValue(VisibilityProperty, W.Visibility.Collapsed);
+            else card.GetBindingExpression(VisibilityProperty)?.UpdateTarget();
+        }
+        if (Repeat != null)
+        {
+            if (active) previousRepeatVisibility ??= Repeat.Visibility;
+            if (previousRepeatVisibility is { } previous)
+                Repeat.Visibility = active ? W.Visibility.Collapsed : previous;
+            if (!active) previousRepeatVisibility = null;
+        }
+    }
+    private W.Visibility? previousRepeatVisibility;
     public ButtonSettingsEditor()
     {
         AddCard(Section.Identity, Section.Display);

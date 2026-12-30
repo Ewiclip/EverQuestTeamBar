@@ -117,15 +117,16 @@ internal sealed class SequenceActionEditor : ButtonSettingsEditor
             return;
         }
 
-        sequences = new ButtonSequenceEditor();
+        sequences = new ButtonSequenceEditor { ReviewOnly = review };
         Behavior = sequences;
+        repeat?.PlaceSwitch(sequences, true);
         sequences.RecordKey += record;
         sequences.CancelRecording += cancel;
         sequences.ReportError += error;
-        sequences.LoadButton(draft.AsTeam(), draft.Id, draft.Rules, draft.RestoreHotbarPages);
+        sequences.LoadButton(draft.AsTeam(), draft.Id, draft.Rules, draft.RestoreHotbarPages, draft.DisabledCharacterIds);
         void RefreshConflicts()
         {
-            var conflicts = Routing.Conflicts((draft with { Rules = sequences.Capture() }).AsTeam());
+            var conflicts = Routing.Conflicts((draft with { Rules = sequences.Capture(), DisabledCharacterIds = sequences.DisabledCharacterIds }).AsTeam());
             sequences.SetConflicts(conflicts);
             error(string.Join("\n", conflicts.Select(c => c.Message)));
         }
@@ -167,6 +168,7 @@ internal sealed class SequenceActionEditor : ButtonSettingsEditor
                 TrackedEffect = tracking == null ? original.TrackedEffect : tracking.Selection,
                 Rules = rules, TargetRequirement = (TargetRequirement)guard!.Requirement.SelectedIndex,
                 StopOnTargetChange = guard.Stop.IsChecked == true,
+                DisabledCharacterIds = sequences.DisabledCharacterIds,
                 RestoreHotbarPages = sequences.RestoreHotbarPages
             };
         }

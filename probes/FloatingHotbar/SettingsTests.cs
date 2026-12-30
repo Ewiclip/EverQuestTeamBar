@@ -66,7 +66,7 @@ public partial class SetupWindow
         }
         void ToggleKey(string label)
         {
-            var box = SettingsDescendants(Character()).OfType<C.CheckBox>().Single(c => c.Content as string == label);
+            var box = Sequences.RecipientRows.Single(v => v.Label == label).EnabledKey;
             box.IsChecked = !box.IsChecked;
             Click(box);
         }
@@ -75,8 +75,11 @@ public partial class SetupWindow
             ReferenceEquals(FloatButton.Template, ((W.Style)FindResource("FloatingToggle")).Setters.OfType<W.Setter>()
                 .Single(s=>s.Property==C.Control.TemplateProperty).Value),
             "Floating and target checks share the standard action button template.");
-        check(Character().Character == "Fellwort" && Character().IsVisible && !Character().IsExpanded, "Simple buttons open by character.");
-        Character().IsExpanded = true; Settle();
+        check(Character().Character == "Fellwort" && Character().IsVisible && Character().DefaultEditor.Content is InlineSequenceRow { IsVisible: true },
+            "Simple buttons open on the character default.");
+        void OpenTab(string label) => Click(SettingsDescendants(Sequences.PersonaTabs).OfType<C.Button>()
+            .Single(b => ((string)b.Content).StartsWith(label, StringComparison.Ordinal)));
+        OpenTab("Shaman");
         InlineSequenceRow Shaman() => SettingsDescendants(Character()).OfType<InlineSequenceRow>()
             .Single(v => v.Recipient.Target.PersonaId == "shaman");
         ToggleKey("Shaman");
@@ -84,9 +87,9 @@ public partial class SetupWindow
             "Checking a persona only reveals + and does not save a placeholder or intercept keys.");
         Click(Shaman().Add); Click(Shaman().NewKey);
         check(IsRecordingKeyboardShortcut && Sequences.rows.Count == 1, "Record key starts capturing the first shortcut.");
-        Character().IsExpanded = false; Settle();
-        check(!IsRecordingKeyboardShortcut && Sequences.rows.Count == 1, "Collapsing the character cancels pending recording.");
-        Character().IsExpanded = true; Settle();
+        OpenTab("Any class");
+        check(!IsRecordingKeyboardShortcut && Sequences.rows.Count == 1, "Switching personas cancels pending recording.");
+        OpenTab("Shaman");
         check(Shaman().Add.IsVisible && Shaman().EnabledKey.IsChecked == true, "Cancelling leaves + ready for another attempt.");
         ToggleKey("Shaman");
         check(!Shaman().Add.IsVisible && !selected!.Dirty, "Unchecking an empty row discards only the pending selection.");
@@ -105,6 +108,22 @@ public partial class SetupWindow
         KeyRecorder.Complete("E"); Settle();
         check(FlushAutoSave(), "A button can reuse a key with different modifiers.");
         var doc = StandaloneButtons.Load(profilePath).Single(b => b.Value.Id == "assist").Value;
+        void Include(bool enabled)
+        {
+            var toggle = SettingsDescendants(Sequences.Recipients).OfType<C.CheckBox>()
+                .Single(c => W.Automation.AutomationProperties.GetName(c) == "Include Fellwort");
+            toggle.IsChecked = enabled;
+            Click(toggle);
+            check(FlushAutoSave(), "The recipient toggle autosaves.");
+        }
+        Include(false);
+        var paused = StandaloneButtons.Load(profilePath).Single(b => b.Value.Id == "assist").Value;
+        check(paused.DisabledCharacterIds?.Single() == doc.Characters.Single().Id && paused.Rules.SequenceEqual(doc.Rules),
+            "Turning off a recipient preserves all saved steps.");
+        LoadButton(); Settle();
+        Include(true);
+        check(StandaloneButtons.Load(profilePath).Single(b => b.Value.Id == "assist").Value.DisabledCharacterIds == null,
+            "Turning the character on restores routing after reloading the editor.");
         check(doc.Rules.Select(r => r.Key).SequenceEqual(["Alt+E", "E"]), "E and Alt+E save as distinct ordered chords for the same character.");
         check(StandaloneButtons.Load(profilePath).Single(b => b.Value.Id == "alternate").Value.Rules.Single().Key == "Alt+E", "A key already used by another button remains available.");
         Settle();
@@ -372,6 +391,12 @@ public partial class SetupWindow
             "[HotButtons4]", "Page1Button1=E17,@-1,0000000000000000,0,Follow Target,"];
         string[] map = ["[KeyMaps]", "KEYMAPPING_HOT4_1_1=1610612756"];
         var simple = GroupHotbutton.Resolve(GroupCommand.Follow, social, map);
+        var inferred = GroupHotbutton.Resolve(GroupCommand.Follow,
+            [.. social[..3], "[HotButtons]", "Page1Button10=E17,@-1,0,0,,"], []);
+        check(GroupDisplay.For(GroupCommand.Follow, new("Oak", 5, 130), inferred, null) is
+            { Key: "0", Name: "Follow Target", Source: "Inferred default" } &&
+            GroupDisplay.For(GroupCommand.Follow, new("Oak", 5, 130), inferred, "Alt+F").Source.StartsWith("Manual override"),
+            "The grid shows the saved social name and inferred zero key unless overridden.");
         var multi = GroupHotbutton.Resolve(GroupCommand.Follow, ["[Socials]", "Page1Button2Name=Move", "Page1Button2Line1=/stand",
             "Page1Button2Line2=/follow", "[HotButtons11]", "Page3Button12=E1,@-1,0000000000000000,0,Follow Leader,"],
             ["[KeyMaps]", "KEYMAPPING_HOT11_12_1=268435491"]);

@@ -100,5 +100,11 @@
   </DockPanel>
  </Border>
  <Border x:Name="EditorOutline" CornerRadius="9" IsHitTestVisible="False" Visibility="Collapsed"/>
+ <Thumb x:Name="SizeGrip" Visibility="Collapsed" HorizontalAlignment="Right" Width="11" Cursor="SizeWE" DragDelta="ResizePencil"
+        ToolTip="Drag to resize button settings" AutomationProperties.Name="Resize button settings">
+  <Thumb.Template><ControlTemplate TargetType="Thumb"><Grid Background="Transparent">
+   <Border Background="{DynamicResource Muted}" CornerRadius="2" Width="3" Height="38"/>
+  </Grid></ControlTemplate></Thumb.Template>
+ </Thumb>
  </Grid>
 </Window>

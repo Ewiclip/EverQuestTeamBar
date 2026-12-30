@@ -94,6 +94,17 @@ internal sealed class ScheduledTapSequence
     internal void PrepareRoute(int pid, RoutedTap[] route) =>
         recipients.Single(r => r.Steps[0].ProcessId == pid).Steps = route;
 
+    // Expand only this cycle. A repeat always starts with the saved ability
+    // and discovers the current command or binding again.
+    internal void ExpandAbility(RoutedTap step, TeamBar.SequenceCommand command)
+    {
+        var r = recipients.Single(r => r.Steps[0].ProcessId == step.ProcessId);
+        if (InFlight || step.Ability == null || r.Steps[r.Next] != step)
+            throw new InvalidOperationException("The ability step changed.");
+        var text = command.Text.Expand(step with { Ability = null, Generated = command });
+        r.Steps = [.. r.Steps[..r.Next], .. text, .. r.Steps[(r.Next + 1)..]];
+    }
+
     internal bool Restoring(int pid) => recipients.Any(r => r.Steps[0].ProcessId == pid && r.Restoring);
 
     internal bool StartingCycle(int pid) => recipients.Any(r => r.Steps[0].ProcessId == pid && r.Next == 0);
@@ -174,7 +185,7 @@ internal sealed class ScheduledTapSequence
         return pending.Select(r =>
         {
             var step = r.Steps[r.Next++];
-            return step.RequiresConfirmation || step.ButtonStep != null ? selections![step.ProcessId] : step;
+            return step.RequiresConfirmation || step.ButtonStep != null || step.Ability != null ? selections![step.ProcessId] : step;
         }).ToArray();
     }
     private static void Released(Recipient recipient, long now)

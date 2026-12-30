@@ -488,6 +488,10 @@ public partial class SpellOverlayManagerWindow : W.Window
             var editingAbilities = definitionsToRead.Where(d => floating[d.Id].RefreshPencilAbility != null)
                 .Select(d => d.Character).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var placedIds = definitionsToRead.SelectMany(d => d.DockGroups ?? []).SelectMany(g => g.ButtonIds).ToHashSet();
+            var sequences = savedDockButtons.Select(b => b.Value).Where(b => b.HasAbility && placedIds.Contains(b.Id)).ToArray();
+            var steps = sequences.SelectMany(b => b.Rules).Select(r => AbilityStep.Parse(r.Key)).OfType<AbilityStep>().ToArray();
+            var checkNpc = steps.Any(s => s.Mode == AbilityMode.FirstMissing);
+            var sources = steps.SelectMany(s => s.Entries).ToArray();
             var timers = savedDockButtons.Where(b => placedIds.Contains(b.Value.Id)).Select(b => b.Value.Cooldown)
                 .OfType<ButtonCooldown>().Distinct().ToArray();
             var abilities = new Dictionary<string,AbilitySnapshot>(StringComparer.OrdinalIgnoreCase);
@@ -498,15 +502,17 @@ public partial class SpellOverlayManagerWindow : W.Window
                 try
                 {
                     var client = matches[0];
-                    var capture = CaptureTarget(client.ProcessId, client.StartedUtcTicks);
+                    var capture = checkNpc ? TargetBuffDecoder.CaptureTarget(client.ProcessId, client.StartedUtcTicks,
+                        MemoryFeature.SpellBarData, classifyPets: true) : CaptureTarget(client.ProcessId, client.StartedUtcTicks);
                     var installed = ReadSpellNames(client);
                     var watches = definitionsToRead.Where(d => d.Character.Equals(name, StringComparison.OrdinalIgnoreCase) &&
                         d.MatchesPersona(client.Character.Class)).SelectMany(d => d.Spells)
                         .Concat(timers.Where(t => t.Character.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(t => t.Watch())).ToArray();
-                    if (watches.Length != 0 && capture.CharacterClass == client.Character.Class && capture.CharacterName == client.Character.Name)
+                    if ((watches.Length != 0 || sources.Length != 0) && capture.CharacterClass == client.Character.Class && capture.CharacterName == client.Character.Name)
                         abilities[name] = AbilityReader.Capture(client, installed,
-                            includeAAs: editingAbilities.Contains(name) || watches.Any(s => s.Target == SpellTargetKind.AlternateAbility),
-                            includeItems: watches.Any(s => s.Target == SpellTargetKind.Item));
+                            includeAAs: editingAbilities.Contains(name) || watches.Any(s => s.Target == SpellTargetKind.AlternateAbility)
+                                || sources.Any(e => e.Kind == SpellTargetKind.AlternateAbility || e.Slow == SlowTracking.LanguidBite),
+                            includeItems: watches.Any(s => s.Target == SpellTargetKind.Item) || sources.Any(e => e.Kind == SpellTargetKind.Item));
                     return (Client: (DetectedClient?)client, Capture: (TargetCapture?)capture, Names: (SpellNames?)installed, Error: (string?)null);
                 }
                 catch (Exception e) { return (Client: (DetectedClient?)matches[0], Capture: (TargetCapture?)null, Names: (SpellNames?)null, Error: (string?)e.Message); }
@@ -514,6 +520,8 @@ public partial class SpellOverlayManagerWindow : W.Window
             if (closed || version != generation) return;
             Dictionary<ButtonCooldown,int?> timerValues = timers.Length == 0 ? [] :
                 await Task.Run(() => ButtonCooldownCatalog.Sample(timers, clients, abilities));
+            Dictionary<string,AbilityFeedback> feedback = sequences.Length == 0 ? [] :
+                await Task.Run(() => AbilityFeedback.Sample(sequences, clients, abilities, n => readings.GetValueOrDefault(n).Capture));
             if (closed || version != generation) return;
             RecordConnections(readings, abilities);
             // Reuse existing, character-scoped reads for icons on older watches with no saved icon ID.
@@ -539,7 +547,7 @@ public partial class SpellOverlayManagerWindow : W.Window
                 var reading = readings[definition.Character]; var window = floating[definition.Id];
                 var dockClients = detected.Select(c => reading.Capture is { } current && c.ProcessId == current.ProcessId
                     ? c with { Character = c.Character with { ClassId = Array.FindIndex(Identity.Classes, name => name == current.CharacterClass) + 1 } } : c).ToArray();
-                window.SetDockButtons(savedDockButtons, DockInputClients(dockClients), dockLibraryError, timerValues);
+                window.SetDockButtons(savedDockButtons, DockInputClients(dockClients), dockLibraryError, timerValues, feedback);
                 var state = EvaluateReading(definition, reading.Capture, reading.Error, reading.Names);
                 if (abilities.TryGetValue(definition.Character, out var snapshot) && reading.Names is not null)
                 {

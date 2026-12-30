@@ -100,7 +100,7 @@ public partial class GameViewLayoutWindow : W.Window
     {
         GameViewKind[] kinds = preferred == GameViewKind.Custom ? [GameViewKind.Custom] :
         [
-            GameViewKind.EqualSplit, GameViewKind.Rows, GameViewKind.Grid, GameViewKind.MainStrip, GameViewKind.Corner
+            GameViewKind.EqualSplit, GameViewKind.Rows, GameViewKind.Grid, GameViewKind.MainStrip, GameViewKind.Corner, GameViewKind.Stacked
         ];
         var choices = kinds.Where(kind => GameViewGeometry.SupportsCount(kind, SlotCount) &&
             (SlotCount != 1 || kind == GameViewKind.EqualSplit || kind == preferred))

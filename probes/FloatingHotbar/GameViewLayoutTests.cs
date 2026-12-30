@@ -110,11 +110,54 @@ internal static class GameViewLayoutTests
         {
             if (kind == GameViewKind.Custom || !GameViewGeometry.SupportsCount(kind, count)) continue;
             var cells = GameViewGeometry.Slots(kind, offset, count, edge);
+            if (kind == GameViewKind.Stacked)
+            {
+                if (cells.Length != count || cells.Any(c => c != offset))
+                    throw new InvalidOperationException("Each stack layer must fill the monitor.");
+                continue;
+            }
             if (cells.Length != count || cells.Any(c => c.Width < 1 || c.Height < 1 || !offset.Contains(c)) ||
                 cells.Where((cell, i) => cells.Skip(i + 1).Any(cell.IntersectsWith)).Any())
                 throw new InvalidOperationException($"{kind}/{edge} has invalid or overlapping geometry for {count} slots.");
         }
-        Check(true, "Every built-in arrangement and edge keeps one distinct, nonempty rectangle per anticipated slot.");
+        Check(true, "Stacked fills the same screen for every layer. Other presets keep distinct nonempty rectangles.");
+        {
+            var panel = new GameViewMonitor("Fit", new(-3440, 0, 3440, 1440), new(-3440, 0, 3440, 1392));
+            var draft = new TeamBar.GameViewInlineDraft(null, [panel]) { HideTitleBars = true };
+            var screen = draft.Screens.Single();
+            draft.Configure(screen, 4, GameViewKind.MainStrip, GameViewEdge.Bottom);
+            draft.Assign(screen, 0, "Bard");
+            TeamBar.GameViewClientResolution[] clients = [new("Bard", panel.Bounds, new(3440, 1369))];
+            var centered = draft.PreviewSlots(screen, clients: clients);
+            screen.SetOffset(0, new(-100, 0));
+            var leftFit = draft.PreviewSlots(screen, clients: clients);
+            screen.SetOffset(0, new(100, 0));
+            var rightFit = draft.PreviewSlots(screen, clients: clients);
+            Check(centered[0].Travel.Width > 900 && leftFit[0].Bounds.Left == panel.Bounds.Left &&
+                rightFit[0].Bounds.Right == panel.Bounds.Right && centered[0].Bounds.Size == rightFit[0].Bounds.Size &&
+                leftFit.Skip(1).SequenceEqual(rightFit.Skip(1)), "A four-box master slides to either edge without changing the preview strip.");
+            var file = Path.Combine(root, "positions.json");
+            GameViewLayouts.Save(file, draft.Build("Position"));
+            var stored = GameViewLayouts.Load(file).Single();
+            var raw = GameViewGeometry.Slots(stored, [panel]);
+            Check(GameViewLayouts.FileVersion([stored]) == 10 &&
+                TeamBar.GameViewSourceUi.FitViews(stored, raw, [new(new(3440,1369),false), null,null,null])
+                    .SequenceEqual(rightFit.Select(s => s.Bounds)), "The saved position is identical in the runtime layout and preview.");
+            Reject<InvalidDataException>(() => GameViewLayouts.Normalize(stored, 9), "Older schemas reject saved positions.");
+            Reject<InvalidDataException>(() => GameViewGeometry.ValidateScreen(screen.Plan with { Offsets = [new(110,0),default,default,default] }),
+                "Invalid positions cannot escape the monitor.");
+            draft.Configure(screen, 4, GameViewKind.Stacked, GameViewEdge.Bottom);
+            draft.AvoidTaskbar = true;
+            var stack = draft.Build("Stack");
+            Check(stack.OverlappingSlots().Count == 4 && stack.ScreenPlans[0].Offsets == null &&
+                GameViewGeometry.Slots(stack, [panel]).All(s => s == panel.WorkArea) &&
+                GameViewGeometry.Slots(screen.Plan, panel.Bounds, new(1920,1080), true, 0, true).Distinct().Count() == 1,
+                "Stacked respects the work area, removes old offsets and keeps scaled layers together.");
+            screen.SetOffset(0, new(0,100));
+            clients = [new("Bard", panel.Bounds, new(3440, 960))];
+            Check(draft.PreviewSlots(screen, clients: clients)[0].Bounds.Bottom == panel.WorkArea.Bottom,
+                "Wide sources can move vertically without covering the taskbar.");
+        }
         CheckCustomScreens();
 
         void CheckCustomScreens()

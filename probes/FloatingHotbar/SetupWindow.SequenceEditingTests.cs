@@ -37,10 +37,15 @@ public partial class SetupWindow
                 "The library groups click behavior with the long-press switch and reveals only the enabled timing.");
             SequenceControls.AllowRepeat.IsChecked = true;
             Settle();
-            Children(Sequences.RuleList).OfType<InlineSequenceRow>().Single(v => v.Actions.Contains(Sequences.rows[0])).Edit(Sequences.rows[0]);
+            var first = Sequences.RecipientRows.Single(v => v.Actions.Contains(Sequences.rows[0]));
+            first.Edit(Sequences.rows[0]);
+            check(!first.Pause.IsVisible, "Ordinary steps have no delay field.");
+            first.ChooseAction();
+            first.NewDelay.RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent, first.NewDelay));
+            first.DelayPosition.SelectedIndex = 0;
             Settle();
             var pause = Children(Sequences.RuleList).OfType<C.TextBox>().First(c => c.IsVisible &&
-                W.Automation.AutomationProperties.GetName(c) == "Pause after in seconds");
+                W.Automation.AutomationProperties.GetName(c) == "Delay in seconds");
             pause.Text = "5"; Settle();
             SequenceTargetRequirement.SelectedIndex = (int)TargetRequirement.Detrimental;
             StopSequenceOnTargetChange.IsChecked = true;
@@ -107,7 +112,11 @@ public partial class SetupWindow
             check(SequenceControls.Timing.Visibility == W.Visibility.Visible && SequenceControls.Read() == once.RepeatInterval,
                 "Re-enabling long press restores the last saved range.");
 
-            var last = Sequences.rows[^1]; Sequences.MoveRule(last, 0);
+            Sequences.ShowButtonKeys();
+            var moveView = FirstSequence();
+            check(Sequences.TestDragSteps(moveView.Steps, Sequences.rows[^1], Sequences.rows[0]),
+                "The configuration action strip accepts a drag over another step, highlights it and handles the drop.");
+            Settle();
             check(original.Rules[0].Key == "Alt+2" && original.Rules[0].PauseAfterMilliseconds == 4000,
                 "Reordering a keypress carries its pause with it.");
             SaveStandalone();
@@ -131,8 +140,12 @@ public partial class SetupWindow
                 control.RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent, control));
                 Settle();
             }
-            InlineSequenceRow FirstSequence() => Children(Sequences.RuleList).OfType<InlineSequenceRow>()
-                .Single(v => v.Actions.Contains(Sequences.rows[0]));
+            InlineSequenceRow FirstSequence()
+            {
+                var chosen = Sequences.RecipientRows.Single(v => v.Actions.Contains(Sequences.rows[0]));
+                Sequences.SelectPage(chosen); Settle();
+                return chosen;
+            }
             const string command = "/useitem Really Long Item Name";
             var textView = FirstSequence();
             int beforeText = Sequences.rows.Count;
@@ -150,12 +163,14 @@ public partial class SetupWindow
             textView = FirstSequence();
             var chip = Children(textView.Steps).OfType<C.Button>().Single(b => b.DataContext == typedRow);
             check(chip.ToolTip is C.TextBlock tip && tip.Text.Contains(command) &&
-                Children(chip).OfType<C.TextBlock>().Any(t => t.Text == new TypeTextStep(command, false).Summary),
-                "The text step shows its summary and offers the complete command on hover.");
+                Children(chip).OfType<C.TextBlock>().Any(t => t.FontFamily.Source == "Segoe MDL2 Assets"),
+                "The text step shows its icon and offers the complete command on hover.");
             Press(chip);
             check(textView.ChangeText.IsVisible && !textView.Record.IsVisible && !textView.ChooseKey.IsVisible,
                 "Editing text offers text controls instead of the single-key recorder.");
+            textView.EditDelay(typedRow);
             textView.Pause.Text = "1";
+            textView.Edit(typedRow);
             Press(textView.ChangeText);
             textView.TextEntry.Text = "Discard this edit";
             textView.PressEnter.IsChecked = true;
@@ -237,6 +252,66 @@ public partial class SetupWindow
             if (original.Document is { } doc) original.Document = doc with { Cooldown = originalCooldown };
             LoadButton(); MarkChanged(); SaveStandalone();
         }
+    }
+}
+
+// Exercise the same WPF routed events as a real drag without sending global mouse input.
+public partial class ButtonSequenceEditor
+{
+    internal bool DropRule(RuleHit from, RuleHit to)
+    {
+        var action = PlanDrop(from, to)?.Apply;
+        action?.Invoke();
+        return action != null;
+    }
+
+    internal bool TestTransfer(RuleHit from, W.FrameworkElement dest, Action? preview = null, bool after = false)
+    {
+        BeginDrag(from);
+        try
+        {
+            var view = dragView!;
+            var site = sites.Single(s => s.Element == dest);
+            Highlight(site, after);
+            view.UpdateLayout();
+            preview?.Invoke();
+            if (site.Apply == null) return dropMark == null ? false : throw new InvalidOperationException("Invalid target outlined");
+            if (dropMark == null || marks.Count != sites.Count(s => s.Apply != null))
+                throw new InvalidOperationException("Missing drag targets");
+            if (preview != null) return false;
+            EndDrag();
+            (after ? site.RightApply! : site.Apply)();
+            return true;
+        }
+        finally { EndDrag(); }
+    }
+
+    internal bool TestDragSteps(SequenceActionStrip strip, RuleRow source, RuleRow target)
+    {
+        W.Point Center(RuleRow row)
+        {
+            var frame = strip.Children.OfType<C.Border>().Single(f => f.DataContext == row);
+            return frame.TranslatePoint(new(frame.ActualWidth / 2, frame.ActualHeight / 2), strip);
+        }
+        var point = Center(target);
+        var data = new W.DataObject("TeamBar.SequenceMove", "move");
+        W.DragEventArgs Route(W.RoutedEvent type)
+        {
+            var args = (W.DragEventArgs)Activator.CreateInstance(typeof(W.DragEventArgs),
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null,
+                [data, W.DragDropKeyStates.LeftMouseButton, W.DragDropEffects.Move, strip, point], null)!;
+            args.RoutedEvent = type;
+            strip.RaiseEvent(args);
+            return args;
+        }
+        BeginDrag(HitRule(strip, Center(source))!);
+        try
+        {
+            if (!strip.AllowDrop || Route(W.DragDrop.DragOverEvent).Effects != W.DragDropEffects.Move ||
+                dropMark?.AdornedElement is not C.Button { DataContext: RuleRow marked } || marked != target) return false;
+            return Route(W.DragDrop.DropEvent) is { Handled: true, Effects: W.DragDropEffects.Move } && dropMark == null;
+        }
+        finally { EndDrag(); }
     }
 }
 #endif

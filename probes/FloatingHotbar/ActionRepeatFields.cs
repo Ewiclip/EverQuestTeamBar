@@ -17,9 +17,26 @@ public sealed class ActionRepeatFields : C.StackPanel
     internal C.StackPanel Timing { get; } = new() { Margin = new(8,10,0,0), Visibility = W.Visibility.Collapsed };
     internal event Action<bool>? AllowRepeatChanged;
 
+    private readonly C.Border divider;
+    internal void PlaceSwitch(ButtonSequenceEditor editor, bool inline)
+    {
+        if (inline == (editor.RepeatSwitch.Content == AllowRepeat)) return;
+        if (inline)
+        {
+            divider.Child = null;
+            editor.RepeatSwitch.Content = AllowRepeat;
+        }
+        else
+        {
+            editor.RepeatSwitch.Content = null;
+            divider.Child = AllowRepeat;
+        }
+        divider.Visibility = inline ? W.Visibility.Collapsed : W.Visibility.Visible;
+    }
+
     public ActionRepeatFields()
     {
-        var divider = new C.Border { BorderThickness = new(0,1,0,0), Padding = new(0,11,0,0),
+        divider = new C.Border { BorderThickness = new(0,1,0,0), Padding = new(0,11,0,0),
             Margin = new(0,12,0,0), Child = AllowRepeat };
         divider.SetResourceReference(C.Border.BorderBrushProperty, "Line");
         AllowRepeat.SetResourceReference(StyleProperty, "FloatingToggle");

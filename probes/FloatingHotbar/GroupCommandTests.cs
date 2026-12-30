@@ -232,6 +232,38 @@ internal static class GroupCommandTests
         byte[] selectedPages = new byte[11];
         selectedPages[5] = 2;
         var initial = HotbarPages.FromReadings(selectedPages, selectedPages);
+        foreach (var command in new[] { GroupCommand.Assist, GroupCommand.Follow })
+        {
+            string[] blank = ["[Socials]", $"Page3Button8Name={command.Name}", $"Page3Button8Line1={command.Slash}",
+                "[HotButtons6]", "Page10Button1=E31,@-1,0000000000000000,0,Red,",
+                "[HotButtons]", "Page1Button8=E31,@-1,0000000000000000,0,,"];
+            GroupHotbutton Find(params string[] entries) =>
+                GroupHotbutton.Resolve(command, blank, ["[KeyMaps]", .. entries], initial);
+            check(GroupHotbutton.Resolve(command, blank[..5], [], initial).MissingHotkey &&
+                Find() is { Key: "8", InferredDefault: true, MissingHotkey: false, Switch: null,
+                    Slot: { Bar: 1, Page: 1, Button: 8 } slot } && slot.Label == command.Name,
+                $"{command.Name} picks the newly placed blank-label social over an unbound renamed copy.");
+            check(Find("KEYMAPPING_HOT1_8_1=268435491") is { Key: "Alt+H", InferredDefault: false } &&
+                Find("KEYMAPPING_HOT1_8_2=268435491").Key == "Alt+H" &&
+                Find("KEYMAPPING_HOT1_8_1=0") is { Key: null, MissingHotkey: true } &&
+                GroupHotbutton.Resolve(command, [.. blank, "[KeyMaps]", "KEYMAPPING_HOT1_8_1=0"],
+                    ["[KeyMaps]", "KEYMAPPING_HOT1_8_1=9"], initial).MissingHotkey,
+                $"{command.Name} respects explicit primary, alternate and cleared bindings.");
+            check(Find("KEYMAPPING_HOT7_3_1=9") is { Key: null, MissingHotkey: false } &&
+                Find("KEYMAPPING_HOT1_8_1=bad").Key == null &&
+                GroupHotbutton.Resolve(command, blank, [], HotbarPages.FromReadings([], [])).Key == null &&
+                GroupHotbutton.Resolve(command, [.. blank, "Page1Button8=E121,@-1,0,0,,"], [], initial).Key == null &&
+                GroupHotbutton.Resolve(command, ["[Socials]", $"Page11Button2Line1={command.Slash}",
+                    "[HotButtons]", "Page1Button8=E121,@-1,0,0,,"], [], initial).Key == null,
+                $"{command.Name} rejects conflicts, malformed keys, unstable pages, duplicate slots and AA references.");
+            await GroupCommandRunner.Run(command, leader, [leader, first], [],
+                c => c == leader ? source : left with { Target = target }, SlotKey, Send, () => true, default,
+                readButtons: _ => new(blank, []) { Pages = initial },
+                chatGuard: (_, _) => throw new Exception("Unexpected typed fallback"));
+            check(sent.Count == 1 && sent[0] is [{ ProcessId: 2, Key: "8", Scan: 9, Modifiers: 0 }],
+                $"{command.Name} sends just the number-row 8 with no chat or page change.");
+            sent.Clear();
+        }
         var equalsBinding = new GroupHotbutton.SavedBindings(social, ["[KeyMaps]", "KEYMAPPING_HOT4_1_1=13"])
             { Pages = initial };
         var equalsTaps = new List<RoutedTap>();

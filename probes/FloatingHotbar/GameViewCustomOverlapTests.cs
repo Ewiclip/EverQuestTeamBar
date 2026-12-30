@@ -59,6 +59,16 @@ internal static partial class GameViewConditionalPlacementTests
             stacking.Apply(layout, seats, 0);
             check(games.All(g => g.Changed.Count == 0), "Stable and external foreground checks leave the stack untouched.");
 
+            var stack = layout with { Kind = GameViewKind.Stacked, Screens = null };
+            var layers = seats.Select(s => s with { Slot = slots[0] }).ToArray();
+            foreach (var layer in layers)
+            {
+                focus = layer.Source;
+                stacking.Apply(stack, layers, 0);
+                check(layers.All(other => other.Source == focus || Above(focus, other.Source)) && Above(overlay.Handle, focus),
+                    "The focused stacked game rises above its peers while Team Bar stays visible.");
+            }
+
             var taskbarLayout = layout with { AlwaysOnTop = false, AvoidTaskbar = false };
             focus = left.Handle;
             stacking.Apply(taskbarLayout, seats, 0);

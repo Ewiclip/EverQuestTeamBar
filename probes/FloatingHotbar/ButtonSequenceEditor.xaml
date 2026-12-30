@@ -3,13 +3,21 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  Foreground="{DynamicResource Text}" HorizontalContentAlignment="Stretch">
  <StackPanel>
-  <TextBlock Text="When clicked" Style="{DynamicResource ActionHeading}"/>
-  <TextBlock Text="Choose a recipient and use + to add a key, text, group target or hotbar action. A persona override replaces the whole default sequence." TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,0,10"/>
+  <Grid x:Name="ClickHeader" Margin="0,0,0,10" SizeChanged="ClickHeader_SizeChanged">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <TextBlock Text="When clicked" Style="{DynamicResource ActionHeading}" Margin="0,0,18,0" VerticalAlignment="Center"/>
+   <ContentControl x:Name="RepeatSwitch" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+  </Grid>
   <CheckBox x:Name="RestorePages" Style="{DynamicResource FloatingToggle}" Margin="0,0,0,10" Visibility="Collapsed"
             Content="Restore original hotbar pages"
             ToolTip="Return each character’s selected hotbars to the pages active at the start of each run or repeat cycle. Assign return shortcuts in EQ."/>
-  <StackPanel x:Name="RuleList" PreviewMouseMove="Rule_MouseMove" PreviewMouseLeftButtonUp="Rule_MouseUp">
-   <Border BorderBrush="{DynamicResource PanelLine}" BorderThickness="1" CornerRadius="7" Padding="12,5" Margin="0,0,0,6">
+   <WrapPanel x:Name="Recipients"/>
+   <Border Padding="8" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource PanelLine}" BorderThickness="1" CornerRadius="0,6,6,6">
+   <StackPanel x:Name="RuleList" PreviewMouseMove="Rule_MouseMove" PreviewMouseLeftButtonUp="Rule_MouseUp">
+   <TextBlock x:Name="ContextTitle" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" Margin="0,3,0,5"/>
+   <WrapPanel x:Name="PersonaTabs" Margin="0,0,0,4"/>
+   <TextBlock x:Name="EditNotice" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Muted}" Visibility="Collapsed" Margin="0,0,0,6"/>
+   <Border x:Name="SharedPanel">
     <StackPanel>
      <ContentControl x:Name="AllEditor" HorizontalContentAlignment="Stretch"/>
      <CheckBox x:Name="SkipActive" Style="{DynamicResource FloatingToggle}" Margin="22,3,0,5" Visibility="Collapsed"
@@ -19,6 +27,7 @@
    <StackPanel x:Name="CharacterKeyRows"/>
    <TextBlock x:Name="EmptyRoster" Visibility="Collapsed" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"
               Text="Detect or assign characters in Hot Keys to add individual overrides."/>
-  </StackPanel>
+   </StackPanel>
+   </Border>
  </StackPanel>
 </UserControl>

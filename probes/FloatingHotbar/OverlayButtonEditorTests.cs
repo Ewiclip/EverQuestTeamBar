@@ -64,6 +64,9 @@ internal partial class OverlayButtonEditor
         InlineSequenceRow Persona(OverlayButtonEditor panel)
         {
             Layout(panel);
+            var editor = Descendants(panel.PanelRoot).OfType<ButtonSequenceEditor>().Single();
+            editor.SelectPage(editor.RecipientRows.Single(v => v.Recipient.Target.PersonaId == "oak-shaman"));
+            Layout(panel);
             return Descendants(panel.PanelRoot).OfType<InlineSequenceRow>().Single(v => v.Recipient.Target.PersonaId == "oak-shaman");
         }
         InlineSequenceRow EditPersona(OverlayButtonEditor panel)
@@ -224,18 +227,37 @@ internal partial class OverlayButtonEditor
         }
         finally { assistEditor.Close(); }
         StandaloneButton? targetSaved = null;
-        var groupTargetEditor = (OverlayButtonEditor)CreateEditor(theme, value, false, 1, b => targetSaved = b);
+        var groupTargetEditor = (OverlayButtonEditor)CreateEditor(theme, value with
+        {
+            Characters = [.. characters, new("cypress", "Cypress")]
+        }, false, 1, b => targetSaved = b);
         try
         {
             var recipient = Persona(groupTargetEditor);
             Press(recipient.Add); Press(recipient.NewTarget);
-            check(recipient.Member.Text == "Birch", "Target list excludes the character running the sequence.");
+            Layout(groupTargetEditor);
+            C.TextBox MemberField() => (C.TextBox)recipient.Member.Template.FindName("PART_EditableTextBox", recipient.Member);
+            check(recipient.Member.Text == "Birch" && !recipient.Member.Items.Contains("Oak") && MemberField() is
+                { Text: "Birch", Visibility: W.Visibility.Visible, ActualWidth: > 0, ActualHeight: > 0 },
+                "The group target picker displays its initial name and excludes the acting character.");
+            MemberField().Text = "Another";
+            check(recipient.Member.Text == "Another", "The visible text field accepts an unlisted group member.");
+            recipient.Member.SelectedItem = "Cypress";
+            Layout(groupTargetEditor);
+            check(MemberField().Text == "Cypress", "The chosen name replaces typed text in the visible field.");
+            GroupEditorTests.Screenshot(groupTargetEditor.PanelRoot, output + ".target-member.png");
+            Press(recipient.UseMember);
+            recipient = Persona(groupTargetEditor);
+            recipient.Edit(recipient.Actions.Last());
+            Press(recipient.Retarget);
+            Layout(groupTargetEditor);
+            check(MemberField().Text == "Cypress", "The saved group member remains visible when editing the step.");
             Press(recipient.UseMember);
             var timer = new ButtonCooldown("Oak", SpellTargetKind.AlternateAbility, 99, "Fixture AA");
             Descendants(groupTargetEditor.PanelRoot).OfType<ButtonCooldownFields>().Single().Choose(timer);
             Click(groupTargetEditor, "Done");
             check(targetSaved?.Cooldown == timer, "The pencil saves an AA timer without requiring a column or target effect.");
-            check(targetSaved?.Rules.Any(r => r.Key == "Target Birch") == true,
+            check(targetSaved?.Rules.Any(r => r.Key == "Target Cypress") == true,
                 "The overlay pencil saves a named group member instead of a physical slot.");
         }
         finally { groupTargetEditor.Close(); }
@@ -334,6 +356,8 @@ internal partial class OverlayButtonEditor
                 sequences.choices.All(c => c.Target.PersonaId != null || c.Target.CharacterId != null),
                 "The pencil offers individual character and persona overrides without class-wide choices.");
             var shared = (InlineSequenceRow)sequences.AllEditor.Content;
+            sequences.SelectPage(shared);
+            Layout(creating);
             shared.EnabledKey.IsChecked = true;
             shared.EnabledKey.RaiseEvent(new W.RoutedEventArgs(C.Primitives.ButtonBase.ClickEvent, shared.EnabledKey));
             check(!creating.Recording && sequences.Capture().Length == 0 && shared.Add.Visibility == W.Visibility.Visible,
@@ -366,7 +390,10 @@ internal partial class OverlayButtonEditor
             shared.Edit(shared.Actions.Last());
             check(shared.ChangeHotbar.Visibility == W.Visibility.Visible && shared.Record.Visibility == W.Visibility.Collapsed,
                 "A page switch opens its own editor without a key recorder.");
+            Press(shared.Add);
+            Press(shared.NewDelay);
             shared.Pause.Text = "2";
+            shared.Edit(shared.Actions.Last());
             Press(shared.ChangeHotbar);
             check(shared.HotbarNumber.SelectedItem is 11 && shared.HotbarStepNumber.SelectedItem is 10,
                 "The pencil reopens on the stored hotbar and page.");
@@ -424,12 +451,12 @@ internal partial class OverlayButtonEditor
                 box.IsChecked = enabled;
                 box.RaiseEvent(new W.RoutedEventArgs(C.Primitives.ButtonBase.ClickEvent, box));
             }
-            int Inherited() => Persona(inline).Steps.Children.OfType<C.Border>().Count(b => !b.IsHitTestVisible);
-            check(Inherited() == 2 && Persona(inline).SequenceStatus.Text == "Uses default",
-                "The pencil shows muted, read-only inherited steps beside another persona's override.");
+            int Inherited() => Persona(inline).Steps.Children.OfType<C.Border>().Count(b => b.Visibility == W.Visibility.Visible && b.Child is not C.Button && b.ToolTip is C.TextBlock);
+            check(Inherited() == 3 && Persona(inline).SequenceStatus.Text == "Uses default",
+                "The pencil shows two muted inherited keys and their clock beside another persona's override.");
             GroupEditorTests.Screenshot(inline.PanelRoot, output + ".pencil-defaults.png");
             SelectPersona(true);
-            check(!inline.Recording && Inherited() == 2 && Persona(inline).Add.Visibility == W.Visibility.Visible,
+            check(!inline.Recording && Inherited() == 3 && Persona(inline).Add.Visibility == W.Visibility.Visible,
                 "Checking a persona only reveals + and keeps the default active.");
             Press(Persona(inline).Add); Press(Persona(inline).NewKey);
             long scan = InputKeys.Scan("3") << 16;
@@ -439,7 +466,7 @@ internal partial class OverlayButtonEditor
                 && Persona(inline).SequenceStatus.Text == "Override" && savedDefaults is null,
                 "The first key replaces the whole inherited sequence in the draft only.");
             SelectPersona(false);
-            check(Inherited() == 2 && savedDefaults is null, "Clearing the override immediately restores the default.");
+            check(Inherited() == 3 && savedDefaults is null, "Clearing the override immediately restores the default.");
             Click(inline, "Done");
             check(savedDefaults?.Rules.SequenceEqual(defaults.Rules) == true,
                 "The pencil saves only real steps without duplicating inherited keys or changing other personas.");
@@ -453,9 +480,12 @@ internal partial class OverlayButtonEditor
             Layout(sequenceEditor);
             var birch = Descendants(sequenceEditor.PanelRoot).OfType<InlineSequenceRow>()
                 .Single(v => v.Recipient.Target.CharacterId == "birch");
-            birch.Edit(birch.Actions.Single());
+            birch.EditDelay(birch.Actions.Single());
             check(birch.Pause.Text == "5", "The first key retains its saved pause.");
-            var pause = EditPersona(sequenceEditor).Pause;
+            var activePersona = Persona(sequenceEditor);
+            Press(activePersona.Add);
+            Press(activePersona.NewDelay);
+            var pause = activePersona.Pause;
             check(pause.Text == "0" && birch.Editing == null, "Opening another step moves the pause editor to that step.");
             foreach (string invalid in new[] { "", "-1", "NaN", "Infinity", "601", ActionSequenceSettings.FormatPauseSeconds(600001) })
             {
@@ -563,14 +593,56 @@ internal partial class OverlayButtonEditor
         var sequenceExample = value with
         {
             Label = "DoT sequence", TargetRequirement = TargetRequirement.Detrimental, StopOnTargetChange = true, RepeatInterval = null,
-            Rules = [new(new(PersonaId: "oak-shaman"), "Alt+1") { PauseAfterMilliseconds = 5000 },
-                new(new(PersonaId: "oak-shaman"), "Alt+2") { PauseAfterMilliseconds = 4000 }]
+            Rules = [new(new(PersonaId: "oak-shaman"), "Alt+H") { PauseAfterMilliseconds = 5000 },
+                new(new(PersonaId: "oak-shaman"), "Ctrl+Shift+F10") { PauseAfterMilliseconds = 4000 }]
         };
+        static ButtonSequenceEditor.RuleHit Hit(SequenceActionStrip strip, W.FrameworkElement element) =>
+            ButtonSequenceEditor.HitRule(strip, element.TranslatePoint(new(element.ActualWidth / 2, element.ActualHeight / 2), strip))
+                ?? throw new InvalidOperationException("No draggable icon at " + element.GetType().Name);
         var sequencePreview = (OverlayButtonEditor)CreateEditor(theme, sequenceExample, false, 1, _ => { });
         try
         {
-            Layout(sequencePreview);
+            var strip = Persona(sequencePreview).Steps;
+            var buttons = Descendants(strip).OfType<C.Button>().Where(b => b.Content is KeyboardGraphic).ToArray();
+            string[] Captions() => buttons.SelectMany(b => Descendants(b).OfType<C.TextBlock>())
+                .Where(t => t.Visibility == W.Visibility.Visible && t.FontFamily.Source != "Segoe MDL2 Assets")
+                .Select(t => t.Text).ToArray();
+            check(Captions().SequenceEqual(["Alt+H", "Ctrl+Shift+F10"]),
+                "Wide pencil rows show full shortcuts, including multiple modifiers and long keys.");
             GroupEditorTests.Screenshot(sequencePreview.PanelRoot, output + ".sequence-editor.png");
+            strip.Width = 236;
+            Layout(sequencePreview);
+            check(Captions().Length == 0 && buttons.All(b => b.ActualWidth >= 30) &&
+                Descendants(strip).OfType<C.TextBlock>().Any(t => t.Visibility == W.Visibility.Visible && t.Text == "5 s") &&
+                buttons.Select(b => ((C.TextBlock)b.ToolTip).Text).SequenceEqual(["Press Alt+H", "Press Ctrl+Shift+F10"]),
+                "Crowded rows keep the icons, waits and full tooltip for each shortcut.");
+            GroupEditorTests.Screenshot(sequencePreview.PanelRoot, output + ".compact-shortcuts.png");
+            var tip = (C.TextBlock)buttons[0].ToolTip;
+            var popup = new C.ToolTip { Content = tip, Background = M.Brushes.White, Foreground = M.Brushes.Black };
+            popup.Resources["Surface"] = M.Brushes.White;
+            popup.Measure(new W.Size(320, 100));
+            popup.Arrange(new W.Rect(popup.DesiredSize));
+            popup.UpdateLayout();
+            check(tip.ActualWidth > 0 && tip.ActualHeight > 0 && tip.Foreground == popup.Foreground,
+                "The shortcut tooltip uses the popup's text color on a light background.");
+            GroupEditorTests.Screenshot(popup, output + ".shortcut-tip.png");
+            popup.Content = null;
+            strip.Width = double.NaN;
+            Layout(sequencePreview);
+            check(Captions().SequenceEqual(["Alt+H", "Ctrl+Shift+F10"]),
+                "Widening the row restores both shortcut labels without rebuilding the editor.");
+            var owner = Descendants(sequencePreview.PanelRoot).OfType<ButtonSequenceEditor>().Single();
+            var tiles = strip.Children.OfType<C.Border>().ToArray();
+            var left = Hit(strip, tiles[0]);
+            var right = Hit(strip, tiles[2]);
+            check(!owner.DropRule(left, left) && owner.DropRule(left, right) &&
+                owner.Capture().Select(r => (r.Key, r.PauseAfterMilliseconds)).SequenceEqual([("Ctrl+Shift+F10", 4000), ("Alt+H", 5000)]),
+                "Dropping a shortcut onto a later step carries the wait, while a self-drop does nothing.");
+            strip = Persona(sequencePreview).Steps;
+            tiles = strip.Children.OfType<C.Border>().ToArray();
+            check(owner.DropRule(Hit(strip, tiles[3]), Hit(strip, tiles[0])) &&
+                owner.Capture().Select(r => r.PauseAfterMilliseconds).SequenceEqual([5000,4000]),
+                "Dragging a clock to an occupied step swaps delays without overwriting either one.");
         }
         finally { sequencePreview.Close(); }
         var repeatPreview = (OverlayButtonEditor)CreateEditor(theme, sequenceExample with
@@ -585,10 +657,205 @@ internal partial class OverlayButtonEditor
         }
         finally { repeatPreview.Close(); }
 
+        C.WrapPanel PriorityGroup(InlineSequenceRow view)
+        {
+            var button = Descendants(view.Steps).OfType<C.Button>().Single(b => b.Content is C.WrapPanel);
+            return (C.WrapPanel)button.Content;
+        }
+        string[] HoverNames(C.WrapPanel group) => group.Children.OfType<C.Border>().Select(b => ((C.TextBlock)b.ToolTip).Text).ToArray();
+        foreach (int count in new[] { 3, AbilityStep.Limit })
+        {
+            string[] samples = ["Chaotic Venom VI", "Curse XVII Rk. II", "Maniadry's Curse Rk. II"];
+            var spells = new AbilityStep(AbilityMode.FirstMissing, Enumerable.Range(0, count)
+                .Select(i => new AbilityEntry(SpellTargetKind.Cooldown, i + 1, i < samples.Length ? samples[i] : $"Spell {i+1}")).ToArray());
+            var preview = (OverlayButtonEditor)CreateEditor(theme, value with { Label = "Shaman DoTs",
+                Rules = [value.Rules[1] with { Key = spells.Key }], TargetRequirement = TargetRequirement.Detrimental,
+                AllowRepeat = false }, false, 1, _ => { });
+            try
+            {
+                var recipient = Persona(preview);
+                if (count > 3) recipient.Steps.Width = 220;
+                Layout(preview);
+                var group = PriorityGroup(recipient);
+                var books = Descendants(group).OfType<C.TextBlock>().Where(b => b.Text == "\uE736").ToArray();
+                check(books.Length == count && books.All(b => b.FontFamily.Source == "Segoe MDL2 Assets" &&
+                    b.FontSize == 16 && b.ActualWidth > 0 && Equals(b.Foreground, b.FindResource("Accent"))) &&
+                    HoverNames(group).SequenceEqual(spells.Entries.Select((e,i) => $"{i+1} of {count} · Spell · {e.Name}")),
+                    $"All {count} spells have individual books and ordered hover names in one action.");
+                if (count > 3) check(group.ActualHeight > 24 && group.ActualWidth <= 220,
+                    "A full list wraps inside its container in a narrow editor.");
+                GroupEditorTests.Screenshot(preview.PanelRoot, output + $".priority-books-{count}.png");
+                var owner = Descendants(preview.PanelRoot).OfType<ButtonSequenceEditor>().Single();
+                var first = Hit(recipient.Steps, books[0]);
+                var last = Hit(recipient.Steps, books[^1]);
+                check(owner.DropRule(first, last) && recipient.Editing == null &&
+                    AbilityStep.Parse(owner.Capture().Single().Key)!.Entries.SequenceEqual(spells.Entries.Skip(1).Append(spells.Entries[0])) &&
+                    HoverNames(PriorityGroup(recipient)).Last() == $"{count} of {count} · Spell · {spells.Entries[0].Name}",
+                    $"Dragging the first book to position {count} updates the priority and tooltip without opening the editor.");
+            }
+            finally { preview.Close(); }
+        }
+
+        var dragList = new AbilityStep(AbilityMode.FirstMissing,
+            [new(SpellTargetKind.Cooldown, 86, "One", ManualKey: "Alt+1"), new(SpellTargetKind.Cooldown, 87, "Two")],
+            RefreshSeconds: 4);
+        var dragExample = value with { Rules = [value.Rules[0], value.Rules[1] with { Key = "Alt+H" },
+            value.Rules[1] with { Key = dragList.Key, PauseAfterMilliseconds = 750 }] };
+        StandaloneButton? dragged = null;
+        var dragEditor = (OverlayButtonEditor)CreateEditor(theme, dragExample, false, 1, b => dragged = b);
+        try
+        {
+            var row = Persona(dragEditor);
+            var owner = Descendants(dragEditor.PanelRoot).OfType<ButtonSequenceEditor>().Single();
+            var group = PriorityGroup(row);
+            var last = Hit(row.Steps, (C.Border)group.Children[2]);
+            var first = Hit(row.Steps, (C.Border)group.Children[1]);
+            check(owner.DropRule(last, first), "A book can move earlier in a multi-step sequence.");
+            Layout(dragEditor);
+            var grip = Hit(row.Steps, (C.TextBlock)PriorityGroup(row).Children[0]);
+            var key = Hit(row.Steps, row.Steps.Children.OfType<C.Border>().First());
+            check(owner.DropRule(grip, key), "Dragging the grip onto a shortcut moves the entire list.");
+            row = Persona(dragEditor);
+            var tiles = row.Steps.Children.OfType<C.Border>().ToArray();
+            check(owner.DropRule(Hit(row.Steps, tiles[1]), Hit(row.Steps, tiles[2])),
+                "The clock can be moved to an action without a delay.");
+            Click(dragEditor, "Done");
+            var reordered = dragList with { Entries = [dragList.Entries[1], dragList.Entries[0]] };
+            check(dragged?.Rules is [var untouched, var priority, var shortcut] && untouched == dragExample.Rules[0] &&
+                priority.Key == reordered.Key && priority.PauseAfterMilliseconds == 0 &&
+                shortcut.Key == "Alt+H" && shortcut.PauseAfterMilliseconds == 750,
+                "Drag changes persist with manual bindings, refresh settings and the other recipient intact.");
+        }
+        finally { dragEditor.Close(); }
+
+        AbilityEntry aa = new(SpellTargetKind.AlternateAbility, 100, "Fixture AA", ManualKey: "Alt+4");
+        AbilityEntry item = new(SpellTargetKind.Item, 101, "Fixture item");
+        var ready = new AbilityStep(AbilityMode.FirstReady, [aa, item]);
+        var transferExample = value with { Rules = [value.Rules[0],
+            value.Rules[1] with { Key = dragList.Key, PauseAfterMilliseconds = 650 },
+            value.Rules[1] with { Key = ready.Key },
+            value.Rules[1] with { Key = new AbilityStep(AbilityMode.Single, [item]).Key }] };
+        StandaloneButton? savedTransfers = null;
+        var transfer = (OverlayButtonEditor)CreateEditor(theme, transferExample, false, 1, b => savedTransfers = b);
+        try
+        {
+            var row = Persona(transfer);
+            var owner = Descendants(transfer.PanelRoot).OfType<ButtonSequenceEditor>().Single();
+            C.Button Step(int i) => (C.Button)row.Steps.Children.OfType<C.Border>().ElementAt(2*i).Child;
+            C.Border Entry(int i, int n) => ((C.WrapPanel)Step(i).Content).Children.OfType<C.Border>().ElementAt(n);
+            ButtonSequenceEditor.RuleHit Pick(int i, int n) => Hit(row.Steps, Entry(i,n));
+            var old = owner.Capture();
+            check(!owner.TestTransfer(Pick(1,0), Entry(0,0)) &&
+                !owner.TestTransfer(Hit(row.Steps, Step(2)), Entry(1,0)) &&
+                owner.Capture().SequenceEqual(old), "Untracked AAs and duplicate items have no invalid drop target.");
+            owner.TestTransfer(Pick(0,0), Entry(1,1), () =>
+            {
+                Layout(transfer);
+                check(row.DragHint.Text.Contains(dragList.Entries[0].Name) && row.Trash.Visibility == W.Visibility.Visible,
+                    "The compact drop row keeps the dragged spell name and removal target.");
+                GroupEditorTests.Screenshot(transfer.PanelRoot, output + ".drop-guides.png");
+            });
+            check(row.DragTray.Visibility == W.Visibility.Collapsed && owner.Capture().SequenceEqual(old),
+                "Cancel hides drop hints and preserves both lists.");
+            check(owner.TestTransfer(Pick(0,0), Entry(1,1)), "A spell moves to the indicated priority in the second list.");
+            row = Persona(transfer);
+            var moved = AbilityStep.Parse(row.Actions[1].Chord)!;
+            check(moved.Entries.SequenceEqual([aa, dragList.Entries[0], item]) &&
+                row.Actions[0].PauseAfterMilliseconds == 650 && AbilityStep.Parse(row.Actions[0].Chord)!.RefreshSeconds == 4,
+                "Both lists retain their own tracking and wait settings.");
+            var beforeRejectedDrops = owner.Capture();
+            check(!owner.DropRule(Pick(1,0), Hit(row.Steps, Step(2))) &&
+                !owner.DropRule(Pick(0,0), Hit(row.Steps, Step(2))) &&
+                !owner.DropRule(Pick(1,1), Hit(row.Steps, (C.TextBlock)((C.WrapPanel)Step(0).Content).Children[0])) &&
+                !owner.DropRule(Pick(1,1), Hit(row.Steps, row.Steps.Children.OfType<C.Border>().ElementAt(1))) &&
+                owner.Capture().SequenceEqual(beforeRejectedDrops),
+                "Dropping a priority entry on a step, grip or delay cannot create a standalone step, even for the last entry.");
+            check(owner.TestTransfer(Pick(1,0), row.Trash), "Remove only the AA under the pointer.");
+            owner.AddRow(row.Recipient, new AbilityStep(AbilityMode.Single, [aa]).Key);
+            owner.FinishSequenceChange();
+            row = Persona(transfer);
+            check(AbilityStep.Parse(row.Actions[3].Chord) is { Mode: AbilityMode.Single, Entries: [var addedAA] } && addedAA == aa &&
+                owner.TestTransfer(Hit(row.Steps, Step(3)), Entry(1,1), after: true),
+                "An AA added as a standalone step can be dragged to the end of a priority list.");
+            row = Persona(transfer);
+            check(owner.TestTransfer(Pick(1,1), row.Trash), "Remove only the item under the pointer.");
+            row = Persona(transfer);
+            check(owner.TestTransfer(Hit(row.Steps, Step(2)), Entry(1,0)), "A standalone item can fill the first priority.");
+            Click(transfer, "Done");
+            check(savedTransfers?.Rules is [var untouchedRule, var one, var two] && untouchedRule == old[0] &&
+                one.PauseAfterMilliseconds == 650 && AbilityStep.Parse(one.Key) is { Mode: AbilityMode.FirstMissing, Entries: [var remaining] } &&
+                remaining == dragList.Entries[1] && AbilityStep.Parse(two.Key)!.Entries.SequenceEqual([item, dragList.Entries[0], aa]),
+                "Saving after transfers and removal preserves the single-entry list, other recipient and manual ability keys.");
+        }
+        finally { transfer.Close(); }
+
+        var full = ready with { Entries = Enumerable.Range(1, AbilityStep.Limit)
+            .Select(i => new AbilityEntry(SpellTargetKind.Cooldown, i, $"Spell {i}")).ToArray() };
+        var limits = (OverlayButtonEditor)CreateEditor(theme, value with { Rules = [
+            value.Rules[1] with { Key = new AbilityStep(AbilityMode.Single, [item]).Key, PauseAfterMilliseconds = 150 },
+            value.Rules[1] with { Key = (ready with { Entries = [aa] }).Key, PauseAfterMilliseconds = 300 },
+            value.Rules[1] with { Key = full.Key }] }, false, 1, _ => { });
+        try
+        {
+            var row = Persona(limits);
+            var owner = Descendants(limits.PanelRoot).OfType<ButtonSequenceEditor>().Single();
+            var limitGroups = Descendants(row.Steps).OfType<C.Button>().Where(b => b.Content is C.WrapPanel)
+                .Select(b => (C.WrapPanel)b.Content).ToArray();
+            var itemHit = Hit(row.Steps, row.Steps.Children.OfType<C.Border>().First());
+            var before = owner.Capture();
+            check(!owner.TestTransfer(itemHit, limitGroups[0].Children.OfType<C.Border>().First()) &&
+                !owner.TestTransfer(itemHit, limitGroups[1].Children.OfType<C.Border>().First()) &&
+                owner.Capture().SequenceEqual(before), "A full list or two existing waits cannot absorb a step.");
+            row.Actions[1].PauseSeconds = "0";
+            Layout(limits);
+            check(owner.TestTransfer(itemHit, limitGroups[0].Children.OfType<C.Border>().First()) &&
+                owner.Capture()[0].PauseAfterMilliseconds == 150, "A standalone wait moves to a list without its own wait.");
+        }
+        finally { limits.Close(); }
+
+        var mixed = new AbilityStep(AbilityMode.FirstReady,
+            [new(SpellTargetKind.Cooldown, 76, "Gem"), new(SpellTargetKind.Item, 77, "Item")]);
+        var withList = value with { Rules = [value.Rules[0], value.Rules[1] with { Key = mixed.Key }] };
+        StandaloneButton? listResult = null;
+        var listEditor = (OverlayButtonEditor)CreateEditor(theme, withList, false, 1, b => listResult = b);
+        try
+        {
+            var recipient = Persona(listEditor);
+            var initial = PriorityGroup(recipient);
+            check(HoverNames(initial).SequenceEqual(["1 of 2 · Spell · Gem", "2 of 2 · Item · Item"]),
+                "Mixed priorities keep their individual action types and hover names.");
+            Press((C.Button)initial.Parent);
+            Press(recipient.ChangeAbility);
+            Layout(listEditor);
+            var list = (AbilityStepEditor)recipient.AbilityPicker.Child;
+            var navigator = Descendants(listEditor.PanelRoot).OfType<ButtonSequenceEditor>().Single();
+            check(navigator.Recipients.Visibility == W.Visibility.Collapsed && navigator.PersonaTabs.Visibility == W.Visibility.Collapsed,
+                "The priority editor temporarily uses the recipient pane.");
+            GroupEditorTests.Screenshot(listEditor.PanelRoot, output + ".priority-editor.png");
+            var controls = Descendants(list).OfType<C.Button>().ToArray();
+            Press(controls.First(b => Equals(b.Content, "↓")));
+            Press(controls.Single(b => Equals(b.Content, "Use step")));
+            Layout(listEditor);
+            check(navigator.Recipients.Visibility == W.Visibility.Visible && navigator.ContextTitle.Text.Contains("Shaman"),
+                "Use step returns to the edited character and persona.");
+            check(HoverNames(PriorityGroup(Persona(listEditor))).SequenceEqual(["1 of 2 · Item · Item", "2 of 2 · Spell · Gem"]),
+                "Reordering refreshes both priority numbers and hover names.");
+            var include = Descendants(navigator.Recipients).OfType<C.CheckBox>().Single(c => W.Automation.AutomationProperties.GetName(c) == "Include Birch");
+            include.IsChecked = false;
+            include.RaiseEvent(new W.RoutedEventArgs(C.Primitives.ButtonBase.ClickEvent, include));
+            Click(listEditor, "Done");
+            check(listResult?.DisabledCharacterIds is ["birch"] && listResult.Rules[0] == value.Rules[0] &&
+                AbilityStep.Parse(listResult.Rules[1].Key)?.Entries.Select(e => e.Id).SequenceEqual([77, 76]) == true,
+                "Editing priority order through the pencil editor preserves other recipients and commits one step.");
+        }
+        finally { listEditor.Close(); }
         // Exercise the real HWND-scoped WPF filter with messages raised only in
         // this fixture dispatcher. These messages never enter the OS input queue.
         StandaloneButton? recorded = null;
         var shown = (OverlayButtonEditor)CreateEditor(theme, value, false, 1, b => recorded = b);
+        // The synthetic HWND messages below have no modifiers, independently
+        // of the keyboard state inherited by a hidden desktop from Windows.
+        shown.fixtureModifiers = I.ModifierKeys.None;
         var other = new W.Window { ShowInTaskbar = false };
         try
         {
@@ -633,7 +900,7 @@ internal partial class OverlayButtonEditor
             Click(shown, "Done");
             check(down && up && recorded?.Rules[1].Key == "Y" && recorded.Rules[1].Target == value.Rules[1].Target
                 && recorded.Rules[0] == value.Rules[0] && !shown.IsVisible,
-                "A focused editor consumes its own key messages and saves the recorded shortcut only on the selected recipient.");
+                $"A focused editor consumes its own key messages and saves the recorded shortcut only on the selected recipient. Down={down}, up={up}, saved={recorded?.Rules[1].Key}, visible={shown.IsVisible}, active={shown.IsActive}.");
         }
         finally { if (shown.IsVisible) shown.Close(); other.Close(); }
         TestIconGallery(theme, value, check, output);

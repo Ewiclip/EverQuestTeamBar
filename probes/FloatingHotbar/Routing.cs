@@ -19,6 +19,8 @@ internal sealed record ButtonRule(TargetSelector Target, string Key)
 }
 internal sealed record TeamButton(string Id, string Label, ButtonRule[] Rules)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? DisabledCharacterIds { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public TargetRequirement TargetRequirement { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
@@ -45,6 +47,8 @@ internal sealed record RoutedTap(int ProcessId, string PersonaId, string Label, 
     internal TeamBar.HotbarPageStep? PageStep { get; init; }
     internal TeamBar.HotbarButtonStep? ButtonStep { get; init; }
     internal TeamBar.TypeTextStep? TextStep { get; init; }
+    internal TeamBar.AbilityStep? Ability { get; init; }
+    internal TeamBar.SequenceCommand? Generated { get; init; }
     // One-based position within a typed step, or zero for an ordinary key.
     internal int TextIndex { get; init; }
     internal bool RestoreHotbarPages { get; init; }
@@ -97,6 +101,8 @@ internal static class Routing
                 && button.Rules is { Length: <= 24 } && (
                     button.Rules.Length > 0), "Invalid or duplicate button.");
             Check(Enum.IsDefined(button.TargetRequirement), "Choose any target, players and player pets, or NPCs excluding player pets.");
+            Check(button.DisabledCharacterIds == null || button.DisabledCharacterIds.All(characters.Contains),
+                "An excluded recipient is missing from this button’s roster.");
             ActionSequenceSettings.ValidateRepeatInterval(button.RepeatInterval);
 
             TeamAudience? audience = null;
@@ -106,7 +112,8 @@ internal static class Routing
                 Check(rule.PauseAfterMilliseconds is >= 0 and <= ActionSequenceSettings.MaxPauseAfterMilliseconds,
                     "Enter a pause from 0 to 600 seconds, with up to three decimal places.");
                 if (TeamBar.MemberTarget.Name(rule.Key) is null && TeamBar.HotbarPageStep.Parse(rule.Key) is null
-                    && TeamBar.HotbarButtonStep.Parse(rule.Key) is null && TeamBar.TypeTextStep.Parse(rule.Key) is null)
+                    && TeamBar.HotbarButtonStep.Parse(rule.Key) is null && TeamBar.TypeTextStep.Parse(rule.Key) is null
+                    && TeamBar.AbilityStep.Parse(rule.Key) is null)
                     TeamBar.SpellOverlayKey.Parse(rule.Key);
                 var selector = rule.Target;
                 Check(selector is not null, "A mapping needs a target.");
@@ -155,13 +162,14 @@ internal static class Routing
             var page = TeamBar.HotbarPageStep.Parse(entry.Rule.Key);
             var slot = TeamBar.HotbarButtonStep.Parse(entry.Rule.Key);
             var text = TeamBar.TypeTextStep.Parse(entry.Rule.Key);
-            var chord = member is null && page is null && slot is null && text is null ? TeamBar.SpellOverlayKey.Parse(entry.Rule.Key) : null;
+            var ability = TeamBar.AbilityStep.Parse(entry.Rule.Key);
+            var chord = member is null && page is null && slot is null && text is null && ability is null ? TeamBar.SpellOverlayKey.Parse(entry.Rule.Key) : null;
             return new RoutedTap(client.ProcessId, persona.Id, label,
-                chord is null ? text?.Description ?? entry.Rule.Key : TeamBar.SpellOverlayKey.Format(chord.Key, chord.Modifiers), chord?.Scan ?? 0, chord?.Modifiers ?? 0)
+                chord is null ? ability?.Summary ?? text?.Description ?? entry.Rule.Key : TeamBar.SpellOverlayKey.Format(chord.Key, chord.Modifiers), chord?.Scan ?? 0, chord?.Modifiers ?? 0)
             {
                 SkipActiveCharacter = skipActive,
                 RestoreHotbarPages = restorePages,
-                TargetMember = member, PageStep = page, ButtonStep = slot, TextStep = text,
+                TargetMember = member, PageStep = page, ButtonStep = slot, TextStep = text, Ability = ability,
                 PauseAfterMilliseconds = entry.Rule.PauseAfterMilliseconds,
                 TargetRequirement = button.TargetRequirement,
                 StopOnTargetChange = button.StopOnTargetChange,
@@ -171,6 +179,7 @@ internal static class Routing
     }
     internal static (ButtonRule Rule, int Index)[] WinningRules(TeamButton button, PersonaProfile persona)
     {
+        if (button.DisabledCharacterIds?.Contains(persona.CharacterId, StringComparer.OrdinalIgnoreCase) == true) return [];
         var matching = button.Rules.Select((rule, index) => (Rule: rule, Index: index)).Where(entry =>
         {
             var rule = entry.Rule;

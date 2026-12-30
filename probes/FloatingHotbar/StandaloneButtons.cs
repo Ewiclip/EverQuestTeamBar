@@ -15,6 +15,7 @@ internal sealed record StandaloneButton(int Version, string Id, string Label, Ch
     public string? RepeatAssistLeader { get; init; }
     internal bool ReceivesRepeatedAssist(string name) => Preset == TeamBar.GroupCommand.Assist &&
         (RepeatAssistCharacters is null || RepeatAssistCharacters.Contains(name, StringComparer.OrdinalIgnoreCase));
+    internal bool HasAbility => Rules.Any(r => r.Key.StartsWith(TeamBar.AbilityStep.Prefix, StringComparison.Ordinal));
     internal bool CanRepeat => Preset is not { } command || command == TeamBar.GroupCommand.Assist;
     // Older buttons allowed holding by default. New editors opt in explicitly.
     // A keyboard shortcut to toggle repeat is independent of the mouse gesture.
@@ -34,6 +35,8 @@ internal sealed record StandaloneButton(int Version, string Id, string Label, Ch
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool RestoreHotbarPages { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? DisabledCharacterIds { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public RepeatInterval? RepeatInterval { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Icon { get; init; }
@@ -42,6 +45,7 @@ internal sealed record StandaloneButton(int Version, string Id, string Label, Ch
     internal TeamButton AsTeamButton() => new(Id, Label, Rules)
     {
         TargetRequirement = TargetRequirement, StopOnTargetChange = StopOnTargetChange,
+        DisabledCharacterIds = DisabledCharacterIds,
         RestoreHotbarPages = RestoreHotbarPages, AllowRepeat = CanRepeatOnHold, RepeatInterval = RepeatInterval
     };
     internal TeamDefinition AsTeam() => new(1, Characters, Personas, Preset is not null ? [] : [AsTeamButton()]);

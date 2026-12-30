@@ -9,6 +9,7 @@ internal sealed record GroupHotbutton(string? Key, string Detail)
     // A null key can also mean the saved binding is ambiguous or unreadable.
     // Only a confirmed absence is eligible for a typed command.
     internal bool MissingHotkey { get; init; }
+    internal bool InferredDefault { get; private init; }
     internal sealed record Placement(int Bar, int Page, int Button, string Label, int Lines);
     internal Placement? Slot { get; private init; }
     internal sealed record PageSwitch(int OriginalPage, string SelectKey, string RestoreKey);
@@ -79,6 +80,7 @@ internal sealed record GroupHotbutton(string? Key, string Detail)
             var match = Button.Match(field);
             if (!match.Success || value.Length == 0) continue;
             int page = int.Parse(match.Groups[1].Value), button = int.Parse(match.Groups[2].Value);
+            if (page > 10) continue;
             if (section == "[SOCIALS]")
             {
                 int id = (page - 1) * 12 + button - 1;
@@ -106,15 +108,16 @@ internal sealed record GroupHotbutton(string? Key, string Detail)
         var issues = new List<GroupHotbutton>();
         foreach (var slot in slots)
         {
-            // EQ saves the zero-based social index in the E reference. Require a
-            // social label to exclude unlabeled abilities, but allow renamed buttons.
+            // The ten social pages occupy E0..E119. The optional slot label can
+            // be blank or unrelated to the social name. Higher IDs are not socials.
             var fields = slot.Data.Split(',');
             if (fields.Length < 5 || !fields[0].StartsWith('E') || !int.TryParse(fields[0].AsSpan(1), out int id) ||
-                !generic.TryGetValue(id, out var commands) || string.IsNullOrWhiteSpace(fields[4])) continue;
+                !generic.TryGetValue(id, out var commands)) continue;
+            string label = string.IsNullOrWhiteSpace(fields[4]) ? names.GetValueOrDefault(id) ?? slash : fields[4].Trim();
             string location = $"Hotbar {slot.Bar}, page {slot.Page}, button {slot.Button}";
             GroupHotbutton Result(string? key, string detail) => new(key, detail)
             {
-                Slot = new(slot.Bar, slot.Page, slot.Button, fields[4].Trim(), commands.Count),
+                Slot = new(slot.Bar, slot.Page, slot.Button, label, commands.Count),
                 SocialName = names.GetValueOrDefault(id),
                 SocialContent = $"{id}\n{string.Join('\n', commands)}"
             };
@@ -123,7 +126,11 @@ internal sealed record GroupHotbutton(string? Key, string Detail)
             // that slot, typing doesn't need a page change or page shortcuts.
             var prefix = $"KEYMAPPING_HOT{slot.Bar}_{slot.Button}_";
             bool Unbound(string name) => keys.Where(k => k.Name == name).ToArray() is [] or [{ Code: 0 }];
-            if (Unbound(prefix + "1") && Unbound(prefix + "2") &&
+            // Prefer any saved chord. Only infer a number-row key if EQ omitted
+            // the primary entirely. A zero, malformed entry or conflict is not a default.
+            bool unbound = Unbound(prefix + "1") && Unbound(prefix + "2");
+            bool infer = unbound && slot.Bar == 1 && slot.Button <= 10 && !keys.Any(k => k.Name == prefix + "1");
+            if (unbound && !infer &&
                 slots.Count(s => s.Bar == slot.Bar && s.Page == slot.Page && s.Button == slot.Button) == 1)
             {
                 issues.Add(Result(null, $"Found {slash} on {location}. {MissingButtonKey(slot.Bar, slot.Button)}")
@@ -153,7 +160,8 @@ internal sealed record GroupHotbutton(string? Key, string Detail)
                     ? "Another page uses this slot and the active page is unknown." : "This page has conflicting slot entries.")));
                 continue;
             }
-            string? chord = DirectButtonKey(keys, slot.Bar, slot.Button);
+            var buttonKeys = infer ? [.. keys, (prefix + "1", slot.Button + 1)] : keys;
+            string? chord = DirectButtonKey(buttonKeys, slot.Bar, slot.Button);
             if (chord is null)
             {
                 issues.Add(Result(null, $"Found {slash} on {location}. {MissingButtonKey(slot.Bar, slot.Button)}"));
@@ -162,7 +170,9 @@ internal sealed record GroupHotbutton(string? Key, string Detail)
             bool single = commands.Count == 1;
             string action = single ? slash : $"Runs the entire social, including {slash}";
             string route = change == null ? chord : $"{change.SelectKey} → {chord} → {change.RestoreKey}";
-            (single ? plain : combined).Add(Result(chord, $"{route} · {location} · {action}") with { Switch = change });
+            if (infer) route += " (inferred default)";
+            (single ? plain : combined).Add(Result(chord, $"{route} · {location} · {action}") with
+                { Switch = change, InferredDefault = infer });
         }
         var options = plain.Count > 0 ? plain : combined;
         if (options.Any(x => x.Switch is null)) options.RemoveAll(x => x.Switch is not null);

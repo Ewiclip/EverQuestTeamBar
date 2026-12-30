@@ -31,6 +31,7 @@ internal static class ActionSequenceModelTests
         ClientBinding[] oneClient = [new("ash-shaman", 11, 101)];
         Routing.Validate(legacy, oneClient);
         TypeTextStepTests.Run(legacy, oneClient, Check, Reject);
+        AbilityStepTests.Run(Check, Reject);
         var legacyTap = Routing.Resolve(legacy, "legacy", oneClient).Single();
         Check(legacyTap is { PauseAfterMilliseconds: 0, TargetRequirement: TargetRequirement.Any, StopOnTargetChange: false },
             "Existing profiles retain immediate, unconditional actions without enabling target cancellation.");

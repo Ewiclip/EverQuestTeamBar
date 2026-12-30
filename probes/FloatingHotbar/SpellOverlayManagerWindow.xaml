@@ -62,14 +62,17 @@
   </DataTemplate>
  </ResourceDictionary></Window.Resources>
  <Border x:Name="OverlayReviewRoot" Background="{DynamicResource AppBackground}" Padding="18,12,18,12">
-  <Grid>
+  <Grid x:Name="DockWorkspaceGrid">
+   <Grid.Resources>
+    <GridLength x:Key="DockInspectorWidth">0.78*</GridLength>
+   </Grid.Resources>
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
    <Grid.ColumnDefinitions>
     <ColumnDefinition Width="184"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/>
-    <ColumnDefinition MaxWidth="485">
+    <ColumnDefinition x:Name="InspectorSize" MaxWidth="485">
      <ColumnDefinition.Style>
       <Style TargetType="ColumnDefinition">
-       <Setter Property="Width" Value="0.78*"/>
+       <Setter Property="Width" Value="{DynamicResource DockInspectorWidth}"/>
        <Setter Property="MinWidth" Value="365"/>
        <Style.Triggers>
         <!-- Only a folded settings panel can give its space back to the preview. -->
@@ -432,11 +435,17 @@
      <ScrollViewer x:Name="AddContent" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,6,0"/>
     </DockPanel>
    </Border>
+   <Thumb Grid.Row="1" Grid.Column="3" Cursor="SizeWE" DragDelta="ResizeInspector" MouseDoubleClick="ResetInspector"
+          AutomationProperties.Name="Resize settings" ToolTip="Drag to resize settings. Double-click to reset.">
+    <Thumb.Template><ControlTemplate TargetType="Thumb"><Grid Background="Transparent">
+     <Border Background="{DynamicResource Muted}" CornerRadius="2" Width="3" Height="38"/>
+    </Grid></ControlTemplate></Thumb.Template>
+   </Thumb>
    <Border x:Name="AttachedInspector" Grid.Row="1" Grid.Column="4" Background="{DynamicResource Surface}" CornerRadius="10" Padding="14" Visibility="Collapsed" Panel.ZIndex="1" PreviewKeyDown="NavigatePreviewAction">
     <DockPanel>
      <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
       <TextBlock x:Name="AttachedError" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{DynamicResource Error}" Margin="0,0,0,6" AutomationProperties.LiveSetting="Polite"/>
-      <DockPanel LastChildFill="False">
+      <DockPanel x:Name="AttachedActions" LastChildFill="False">
        <Button x:Name="AttachedDone" DockPanel.Dock="Right" Content="Done" Click="DoneAttached_Click" FontWeight="SemiBold" Margin="6,0,0,0"/>
        <Button x:Name="AttachedDiscard" DockPanel.Dock="Right" Content="Discard unsaved" Click="DiscardAttached_Click" Visibility="Collapsed"/>
        <Button x:Name="AttachedRemove" Content="Remove" Click="RemoveAttached_Click" ToolTip="Remove this placement and keep the saved action."/>

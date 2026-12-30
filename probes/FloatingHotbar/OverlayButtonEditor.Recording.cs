@@ -13,6 +13,9 @@ internal partial class OverlayButtonEditor
     private RecordingTarget? recording;
     private nint editorHandle;
     private bool Recording => recording is not null;
+#if !TEAMBAR_PUBLIC_RELEASE
+    private I.ModifierKeys? fixtureModifiers;
+#endif
 
     private void BeginRecording(C.Button button, Action<string> save)
     {
@@ -60,7 +63,11 @@ internal partial class OverlayButtonEditor
         {
             case 0x0100: case 0x0104: // WM_KEYDOWN, WM_SYSKEYDOWN
             case 0x0101: case 0x0105: // WM_KEYUP, WM_SYSKEYUP
-                handled = ConsumeKey(msg.message, (int)msg.wParam, msg.lParam.ToInt64(), I.Keyboard.Modifiers);
+                var modifiers = I.Keyboard.Modifiers;
+#if !TEAMBAR_PUBLIC_RELEASE
+                modifiers = fixtureModifiers ?? modifiers;
+#endif
+                handled = ConsumeKey(msg.message, (int)msg.wParam, msg.lParam.ToInt64(), modifiers);
                 break;
             case 0x0102: case 0x0103: case 0x0106: case 0x0107: // char and dead-char messages
                 handled = true;

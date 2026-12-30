@@ -23,8 +23,15 @@ public sealed class ButtonCooldownFields : C.StackPanel
     private bool reviewOnly;
     internal ButtonCooldown? Selection { get; private set; }
 
-    public ButtonCooldownFields()
+    private readonly string? preferred;
+    internal Action<ButtonCooldown, AbilitySnapshot, SpellNames?>? AddAbility;
+    internal Action<AbilitySnapshot, SpellNames?>? OnCatalog;
+    private SpellNames? spellNames;
+    public ButtonCooldownFields() : this(null, false) { }
+    internal ButtonCooldownFields(string? recipient, bool sequence)
     {
+        preferred = recipient;
+        if (sequence) section.Header = "Choose a spell, AA or item";
         C.DockPanel.SetDock(clear, C.Dock.Right);
         chosen.Children.Add(clear);
         chosen.Children.Add(summary);
@@ -37,7 +44,8 @@ public sealed class ButtonCooldownFields : C.StackPanel
         Children.Add(chosen);
         body.Children.Add(new C.TextBlock
         {
-            Text = "Show one character’s cooldown on this button. Search by spell, AA or item name.",
+            Text = sequence ? "Search a connected character’s abilities. Each recipient uses their own shortcuts." :
+                "Show one character’s cooldown on this button. Search by spell, AA or item name.",
             TextWrapping = W.TextWrapping.Wrap, Margin = new(0,0,0,5)
         });
         var filter = new C.DockPanel();
@@ -53,7 +61,7 @@ public sealed class ButtonCooldownFields : C.StackPanel
         W.Automation.AutomationProperties.SetName(character, "Timer character");
         W.Automation.AutomationProperties.SetName(kind, "Timer source type");
         W.Automation.AutomationProperties.SetName(refresh, "Refresh timer sources");
-        W.Automation.AutomationProperties.SetName(search, "Search timer sources");
+        W.Automation.AutomationProperties.SetName(search, sequence ? "Search abilities" : "Search timer sources");
         clear.Click += (_, _) => Choose(null);
         section.Expanded += (_, _) => Refresh();
         section.Collapsed += (_, _) => ResetCatalog();
@@ -62,6 +70,8 @@ public sealed class ButtonCooldownFields : C.StackPanel
         kind.SelectionChanged += (_, _) => Search();
         search.TextChanged += (_, _) => Search();
     }
+
+    internal void Browse() => section.IsExpanded = true;
 
     internal void Load(ButtonCooldown? value, Action<ButtonCooldown?> changed, bool review)
     {
@@ -101,7 +111,7 @@ public sealed class ButtonCooldownFields : C.StackPanel
 
     private async void Refresh()
     {
-        var previous = character.SelectedItem as string ?? Selection?.Character;
+        var previous = character.SelectedItem as string ?? Selection?.Character ?? preferred;
         ResetCatalog();
         int ticket = request;
         if (reviewOnly || System.ComponentModel.DesignerProperties.GetIsInDesignMode(this))
@@ -142,9 +152,11 @@ public sealed class ButtonCooldownFields : C.StackPanel
         status.Text = $"Reading {name}’s abilities…";
         try
         {
-            var snapshot = await Task.Run(() => ButtonCooldownCatalog.Read(name));
+            var (snapshot, names) = await Task.Run(() => ButtonCooldownCatalog.ReadWithNames(name));
             if (ticket != request) return;
+            spellNames = names;
             catalog = snapshot;
+            OnCatalog?.Invoke(snapshot, names);
             search.IsEnabled = kind.IsEnabled = snapshot.Sources.Length > 0;
             Search();
         }
@@ -192,7 +204,11 @@ public sealed class ButtonCooldownFields : C.StackPanel
                 HorizontalContentAlignment = W.HorizontalAlignment.Left, ToolTip = $"{label} · {entry.Id}", Margin = new(0,3,0,0)
             };
             W.Automation.AutomationProperties.SetName(button, label);
-            button.Click += (_, _) => Choose(entry);
+            button.Click += (_, _) =>
+            {
+                if (AddAbility == null) Choose(entry);
+                else if (catalog != null) AddAbility(entry, catalog, spellNames);
+            };
             results.Children.Add(button);
         }
     }

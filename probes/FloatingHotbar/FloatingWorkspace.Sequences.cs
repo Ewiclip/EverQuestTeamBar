@@ -457,6 +457,10 @@ internal sealed partial class FloatingWorkspace
                 if (ready.SourceValid?.Invoke() == false)
                 { SkipStaleButton(ready, "Group targeting unavailable or settings changed", "settings_changed"); return; }
             }
+            Dictionary<int, (TeamBar.AbilityAction Source, TargetCapture Target)>? applied = null;
+            var abilities = plan.Due(due).Where(t => t.Ability != null ||
+                t.Generated != null && (t.TextIndex == 1 || t.TextIndex == t.Generated.Guard.EnterIndex)).ToArray();
+            if (abilities.Length > 0 && !await PrepareAbilities(ready, abilities, selections ??= [], applied = [], due, revision)) return;
             var command = ready.Command;
             var commandStep = command is null ? null : plan.Due(due).SingleOrDefault();
             if (command != null && commandStep is null) return;
@@ -496,6 +500,7 @@ internal sealed partial class FloatingWorkspace
                 }
             }
             HoldConflictingInputs(ready, due, selections);
+            CheckGeneratedCommands(ready, due);
             if (command != null)
             {
                 if (!plan.Due(due).Any()) return;
@@ -513,13 +518,18 @@ internal sealed partial class FloatingWorkspace
                 }
             }
             var batch = plan.TakeReady(due, selections);
-            if (batch.Any(t => t.Scan <= 0 || t.RequiresConfirmation || t.ButtonStep != null || t.GroupAction is not null))
+            if (batch.Any(t => t.Scan <= 0 || t.RequiresConfirmation || t.ButtonStep != null || t.Ability != null || t.GroupAction is not null))
                 throw new InvalidOperationException("Unresolved action cannot be sent.");
             if (batch.Length == 0) { status = SequenceStatus; return; }
             pendingSince = TapClock();
             tapInFlight = true;
             if (ready.SpellChannel) backend!.SpellTap(++sequence, batch.Single());
             else backend!.Tap(++sequence, batch);
+            if (applied != null)
+                foreach (var tap in batch)
+                    if ((tap.Generated == null || tap.TextIndex == tap.Generated.Guard.EnterIndex) &&
+                        applied.TryGetValue(tap.ProcessId, out var chosen))
+                        settling[EffectKey(chosen.Target, chosen.Source)] = TapClock() + 1800;
             // Do not reproduce typed text in the journal via individual key names or scans.
             Write("sequence_step", new { id = sequence, remaining = plan.Count,
                 targets = batch.Select(t => t.TextIndex == 0 ? t : t with { Key = "Text", Scan = 0, Modifiers = 0 }) });

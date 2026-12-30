@@ -11,7 +11,11 @@ internal sealed record GameViewMapToken(string? Character = null, GameViewWindow
     internal static readonly GameViewMapToken Star = new();
 }
 
-internal sealed record GameViewMapSlot(Rectangle Bounds, string Label, bool SwapTarget, GameViewMapToken? Assignment = null);
+internal sealed record GameViewMapSlot(Rectangle Bounds, string Label, bool SwapTarget, GameViewMapToken? Assignment = null)
+{
+    internal Rectangle Travel { get; init; }
+    internal bool Front { get; init; }
+}
 
 public sealed partial class GameViewScreenMap : C.Canvas
 {
@@ -205,6 +209,7 @@ public sealed partial class GameViewScreenMap : C.Canvas
                 double w = X(slot.Bounds.Right) - x, h = Y(slot.Bounds.Bottom) - y;
                 if (slot.SwapTarget) swapTarget = new W.Rect(x, y, w, h);
                 var visual = DrawSlot(i, slot, w, h, out var starIcon);
+                if (slot.Front) SetZIndex(visual, 1);
                 Place(visual, x, y, w, h);
                 Editor?.SetSlot(i, slot, Describe(i, slot), new W.Rect(x, y, w, h), starIcon);
             }

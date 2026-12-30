@@ -120,6 +120,8 @@ public partial class SetupWindow
                 caption = string.IsNullOrEmpty(caption) ? $"Social · {social}" : $"{social} · {caption}";
             string source = typed ? "Typed in EQ chat" : manual is not null ? "Manual override" : detected.Switch is { } change
                 ? $"Select {change.SelectKey} · Restore {change.RestoreKey}" : "";
+            if (manual is null && detected.InferredDefault)
+                source = source.Length == 0 ? "Inferred default" : $"Inferred default\n{source}";
             if (manual is not null && detected.Key is not null && detected.Key != manual)
                 source += $"\nEQ · {detected.Key}";
             return new(character.Name, character.Class, slot?.Label ?? detected.SocialName ?? "—", caption,

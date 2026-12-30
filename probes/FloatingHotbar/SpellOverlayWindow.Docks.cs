@@ -36,9 +36,14 @@ internal sealed partial class SpellOverlayWindow
     }
     private readonly Dictionary<C.Border, (ButtonCooldown Timer, SpellTile Tile)> reuseTiles = [];
     private Dictionary<ButtonCooldown,int?>? reuseSeconds;
+    private Dictionary<string,AbilityFeedback>? sequenceFeedback;
+    private readonly Dictionary<C.Border, (string Id, SpellTile Tile)> sequenceTiles = [];
     internal void SetDockButtons(SavedButton[] buttons, DetectedClient[] clients, string? error = null,
-        Dictionary<ButtonCooldown,int?>? timers = null)
-    { dockButtons = buttons; dockClients = clients; dockError = error; reuseSeconds = timers; }
+        Dictionary<ButtonCooldown,int?>? timers = null, Dictionary<string,AbilityFeedback>? feedback = null)
+    { dockButtons = buttons; dockClients = clients; dockError = error; reuseSeconds = timers; sequenceFeedback = feedback; }
+
+    private Action<SpellTile>? TrackSequence(StandaloneButton? button) =>
+        button is { HasAbility: true, Cooldown: null } ? tile => sequenceTiles.Add(tile.Border, (button.Id, tile)) : null;
 
     private void TrackReuse(ButtonCooldown timer, SpellTile tile) => reuseTiles.Add(tile.Border, (timer, tile));
 
@@ -46,29 +51,30 @@ internal sealed partial class SpellOverlayWindow
     // own label, artwork, click target and independent input route.
     internal static W.FrameworkElement SavedFace(C.Border border, FloatingTheme theme, string name, string? icon,
         ButtonCooldown? timer, OverlayButtonView view, M.Brush foreground, Action<ButtonCooldown, SpellTile> bind,
-        bool tight = false, bool shared = false)
+        bool tight = false, bool shared = false, Action<SpellTile>? sequence = null)
     {
         var artwork = EqIconArtwork.Shared;
-        if (timer is null)
+        if (timer is null && sequence is null)
             return DockButtonFace(view == OverlayButtonView.IconOnly ? "" : name, icon, artwork, foreground, theme);
         var source = artwork.Get(icon);
         var glyph = OverlayButtonIcons.Glyph(icon);
         var tile = BuildActionTile(border, theme, view, name, source, tight, glyph: glyph);
         tile.Name.Foreground = foreground;
-        tile.Time.ToolTip = $"{timer.Character} · {timer.Name}";
+        if (timer != null) tile.Time.ToolTip = $"{timer.Character} · {timer.Name}";
         if (glyph.Length > 0) tile.Symbol.FontFamily = new("Segoe UI Symbol");
         if (source != null) M.RenderOptions.SetBitmapScalingMode(tile.Icon, M.BitmapScalingMode.HighQuality);
         if (string.IsNullOrWhiteSpace(name)) tile.Name.Visibility = W.Visibility.Collapsed;
         if (shared) border.Margin = new(3);
         else border.MinHeight = 0;
-        bind(timer, tile);
+        if (timer != null) bind(timer, tile);
+        else sequence!(tile);
         return tile.Face;
     }
     private void RenderDockGroups(SpellOverlayDefinition definition)
     {
         var groups = (definition.DockGroups ?? []).Where(g => g.ButtonIds.Length > 0 && (!UnifiedMember || g.Side==SpellDockSide.Inline)).ToArray();
         var entries = groups.SelectMany(g => g.ButtonIds).Distinct().ToDictionary(id => id, id => SpellDockRules.Describe(id, dockButtons, dockClients));
-        var facesById = dockButtons.Where(b => entries.ContainsKey(b.Value.Id)).ToDictionary(b => b.Value.Id, b => new { b.Value.Icon, b.Value.ManagementName, b.Value.TrackedEffect, b.Value.Cooldown, b.Value.View });
+        var facesById = dockButtons.Where(b => entries.ContainsKey(b.Value.Id)).ToDictionary(b => b.Value.Id, b => new { b.Value.Icon, b.Value.ManagementName, b.Value.TrackedEffect, b.Value.Cooldown, b.Value.View, b.Value.HasAbility });
         var artwork = EqIconArtwork.Shared;
         string key = System.Text.Json.JsonSerializer.Serialize(new { groups, definition.TightSpacing, definition.ActionOrder, definition.Scale, definition.Width, edit = CanEdit, editingButtons, dockError, entries, facesById });
         if (key == dockLayoutKey && ReferenceEquals(dockArtwork, artwork)) return;
@@ -81,7 +87,7 @@ internal sealed partial class SpellOverlayWindow
         }
         dockArtwork = artwork;
         if(definition.ActionOrder is not null) layoutKey="";
-        trackedLabels.Clear(); reuseTiles.Clear();
+        trackedLabels.Clear(); reuseTiles.Clear(); sequenceTiles.Clear();
         dockLayoutKey = key; CancelSpellClick(); dockRows.Clear(); dockPanels.Clear(); dockDropGrids.Clear();
         foreach (var stack in dockSides.Values) stack.Children.Clear();
         foreach (var old in dockRoot.Children.OfType<C.Button>().ToArray()) dockRoot.Children.Remove(old);
@@ -134,7 +140,8 @@ internal sealed partial class SpellOverlayWindow
                     CornerRadius = new(5), Padding = new(8), Margin = new(3), MinHeight = 42, Opacity = editingButtons || entry.HasConflict || entry.Available && dockError is null ? 1 : .5,
                     ToolTip = editingButtons ? $"Click to edit {managementName} · Drag to move" : dockError ?? entry.Hint, Cursor = editingButtons || entry.Available ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow };
                 var face = SavedFace(button, theme, entry.Label, savedFace?.Icon, savedFace?.Cooldown, OverlayButtonView.Compact,
-                    entry.HasConflict ? conflictBrush : Brush(theme.Text), TrackReuse, shared: true);
+                    entry.HasConflict ? conflictBrush : Brush(theme.Text), TrackReuse, shared: true,
+                    sequence: TrackSequence(dockButtons.FirstOrDefault(b => b.Value.Id == id)?.Value));
                 if (editingButtons)
                 {
                     var editButton = new C.Button { Content = face, Template = EditControlTemplate(), Background = M.Brushes.Transparent,

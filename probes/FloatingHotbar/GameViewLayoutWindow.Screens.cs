@@ -22,7 +22,10 @@ public partial class GameViewLayoutWindow
         internal object CapacityChoice => Custom is null ? Count : GameViewCustomDraft.Option;
         internal readonly string[] Characters = Enumerable.Repeat("", GameViewCustomDraft.Limit).ToArray();
         internal readonly GameViewWindow?[] Windows = new GameViewWindow?[GameViewCustomDraft.Limit];
-        internal GameViewScreen Plan => new(Device, Kind, Count, Edge, MonitorId) { Custom = this.Custom };
+        private readonly GameViewScreen original = plan;
+        internal GameViewScreen Plan => new(Device, Kind, Count, Edge, MonitorId) { Custom = this.Custom,
+            Offsets = Kind == original.Kind && Count == original.Count && Edge == original.Edge && Custom == original.Custom
+                ? original.Offsets : null };
         internal bool HasAssignments => Characters.Any(name => !string.IsNullOrEmpty(name)) || Windows.Any(w => w is not null);
 
         internal void Use(Display? display)
@@ -321,7 +324,7 @@ public partial class GameViewLayoutWindow
         var first = plans[0];
         return new(name, first.Kind, first.Monitor, swapping, characters)
         {
-            Screens = plans.Length > 1 || first.MonitorId is not null || first.Custom is not null ? plans : null,
+            Screens = plans.Length > 1 || first.MonitorId is not null || first.Custom is not null || first.Offsets != null ? plans : null,
             MasterSlot = masterIndex,
             AddSwapButton = AddSwapButton.IsChecked == true,
             SwapButtonStyle = ButtonAppearance.ButtonStyle,

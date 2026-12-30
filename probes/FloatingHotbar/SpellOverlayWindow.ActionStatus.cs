@@ -104,6 +104,7 @@ internal sealed partial class SpellOverlayWindow
                     + entry.Hint + RecipientHint(saved);
                 if (saved?.Cooldown is { } timer)
                     hover += $"\n{timer.Character} · {timer.Name} · {AbilityAction.FormatCountdown(reuseSeconds?.GetValueOrDefault(timer))}";
+                if (sequenceFeedback?.GetValueOrDefault(entry.Id) is { } pick) hover += "\n" + pick.Detail;
                 Show(border, hover, reason);
                 border.Cursor = CanEdit ? I.Cursors.SizeAll : repeating || entry.Available && !state.Blocked ? I.Cursors.Hand : I.Cursors.Arrow;
             }

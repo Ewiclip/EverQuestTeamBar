@@ -4,19 +4,36 @@
  xmlns:local="clr-namespace:TeamBar"
  Foreground="{DynamicResource Text}" HorizontalContentAlignment="Stretch">
  <StackPanel>
-  <Grid>
+  <AdornerDecorator>
+  <StackPanel>
+  <Grid Margin="0,4,0,0">
    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-   <CheckBox x:Name="EnabledKey" Style="{DynamicResource FloatingToggle}" VerticalAlignment="Top" Margin="0,8,10,6"/>
-   <WrapPanel x:Name="Steps" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+   <TextBlock x:Name="ActionLabel" Text="Actions" Margin="0,0,10,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
+   <local:SequenceActionStrip x:Name="Steps" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
     <TextBlock x:Name="SequenceStatus" Foreground="{DynamicResource Muted}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
     <Button x:Name="Add" Content="+" MinHeight="30" MinWidth="32" Padding="7,3" Margin="0,2,0,2" Foreground="{DynamicResource Accent}"
-            ToolTip="Add a key, text, group target or hotbar action" AutomationProperties.Name="Add action"/>
-   </WrapPanel>
+            ToolTip="Add an action or delay" AutomationProperties.Name="Add action"/>
+   </local:SequenceActionStrip>
   </Grid>
+  <DockPanel x:Name="DragTray" Visibility="Collapsed" Margin="0,5,0,2">
+    <Border x:Name="Trash" DockPanel.Dock="Right" Padding="9,6" Background="{DynamicResource Field}" CornerRadius="5">
+     <StackPanel Orientation="Horizontal">
+      <TextBlock Text="&#xE74D;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource Error}" VerticalAlignment="Center"/>
+      <TextBlock x:Name="TrashLabel" Text="Remove" FontSize="12" Margin="5,0,0,0"/>
+     </StackPanel>
+    </Border>
+    <TextBlock x:Name="DragHint" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}" FontSize="12"
+               VerticalAlignment="Center" Margin="0,0,8,0"/>
+  </DockPanel>
+  </StackPanel>
+  </AdornerDecorator>
   <Border x:Name="NewStep" Background="{DynamicResource Field}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Padding="9,7" Margin="0,5,0,3" Visibility="Collapsed">
    <StackPanel>
-    <WrapPanel>
+    <WrapPanel x:Name="ActionChoices">
      <Button x:Name="NewKey" Style="{DynamicResource StepAction}" Content="Record key" AutomationProperties.Name="Record new key" Margin="0,0,6,5"/>
+     <Button x:Name="NewAbility" Style="{DynamicResource StepAction}" Content="Spell, AA or item" Margin="0,0,6,5"/>
+     <Button x:Name="NewPriority" Style="{DynamicResource StepAction}" Content="Priority list" Margin="0,0,6,5"/>
+     <Button x:Name="NewDelay" Style="{DynamicResource StepAction}" Content="Delay" Margin="0,0,6,5" ToolTip="Wait after an action before continuing this sequence."/>
      <Button x:Name="NewText" Style="{DynamicResource StepAction}" Content="Type text" Margin="0,0,6,5"/>
      <Button x:Name="NewTarget" Style="{DynamicResource StepAction}" Content="Target group member" Margin="0,0,6,5"/>
      <Button x:Name="NewPage" Style="{DynamicResource StepAction}" Content="Switch hotbar page" Margin="0,0,6,5"/>
@@ -25,6 +42,7 @@
     <local:KeyChoice x:Name="NewKeyChoice"/>
    </StackPanel>
   </Border>
+  <Border x:Name="AbilityPicker" Visibility="Collapsed" Background="{DynamicResource Field}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Padding="9,7" Margin="0,5,0,3"/>
   <Border x:Name="TextPicker" Visibility="Collapsed" Background="{DynamicResource Field}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Padding="9,7" Margin="0,5,0,3">
    <StackPanel>
     <DockPanel Margin="0,0,0,6">
@@ -71,19 +89,28 @@
     <TextBlock x:Name="HotbarHint" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,3,0,0"/>
    </StackPanel>
   </Border>
+  <Border x:Name="DelayPicker" Background="{DynamicResource Field}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Padding="9,7" Margin="0,5,0,3" Visibility="Collapsed">
+   <StackPanel>
+    <TextBlock Text="Delay after" FontWeight="SemiBold" Margin="0,0,0,5"/>
+    <ComboBox x:Name="DelayPosition" AutomationProperties.Name="Delay after action" MinHeight="30"/>
+    <WrapPanel Margin="0,7,0,0">
+     <TextBox x:Name="Pause" Width="74" MaxLength="12" MinHeight="30" Padding="5,4" AutomationProperties.Name="Delay in seconds" ToolTip="0 to 600 seconds. Set to 0 to remove the delay."/>
+     <TextBlock Text="seconds" VerticalAlignment="Center" Margin="6,0,12,0"/>
+     <Button x:Name="RemoveDelay" Style="{DynamicResource StepAction}" Content="Remove delay"/>
+     <Button x:Name="CloseDelay" Style="{DynamicResource Primary}" Content="Close" MinHeight="30" Padding="10,4"/>
+    </WrapPanel>
+    <TextBlock x:Name="DelayError" Text="Enter 0 to 600 seconds, with up to three decimal places." TextWrapping="Wrap" Foreground="{DynamicResource Error}" Margin="0,4,0,0" Visibility="Collapsed"/>
+   </StackPanel>
+  </Border>
   <Border x:Name="Details" Background="{DynamicResource Field}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Padding="9,7" Margin="0,5,0,3" Visibility="Collapsed">
    <StackPanel>
+    <TextBlock x:Name="StepName" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,6"/>
     <WrapPanel x:Name="StepTools">
      <Button x:Name="ChangeHotbar" Style="{DynamicResource StepAction}" Visibility="Collapsed"/>
      <Button x:Name="ChangeText" Style="{DynamicResource StepAction}" Content="Edit text" Visibility="Collapsed"/>
+     <Button x:Name="ChangeAbility" Style="{DynamicResource StepAction}" Content="Edit ability" Visibility="Collapsed"/>
      <Button x:Name="Retarget" Style="{DynamicResource StepAction}" Content="Change target" Visibility="Collapsed"/>
      <Button x:Name="Record" Style="{DynamicResource StepAction}" Content="Record again" AutomationProperties.Name="Record keypress"/>
-     <StackPanel Orientation="Horizontal" Margin="4,2,10,2">
-      <TextBlock Text="Pause after" VerticalAlignment="Center"/>
-      <TextBox x:Name="Pause" Width="65" MaxLength="12" Margin="7,0,5,0" MinHeight="30" Padding="5,4"
-               AutomationProperties.Name="Pause after in seconds" ToolTip="Wait 0–600 seconds after this step. Use 0 for no pause."/>
-      <TextBlock Text="s" VerticalAlignment="Center"/>
-     </StackPanel>
      <Button x:Name="Earlier" Style="{DynamicResource StepAction}" Content="←" ToolTip="Move earlier" AutomationProperties.Name="Move earlier"/>
      <Button x:Name="Later" Style="{DynamicResource StepAction}" Content="→" ToolTip="Move later" AutomationProperties.Name="Move later"/>
      <Button x:Name="Remove" Style="{DynamicResource StepAction}" Foreground="{DynamicResource Error}" Content="Remove step"/>

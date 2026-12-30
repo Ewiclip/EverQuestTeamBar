@@ -25,6 +25,7 @@ internal sealed partial class FloatingWorkspace : Form
     private readonly List<Surface> surfaces = [];
     private SavedButton[] appliedButtons;
     private Dictionary<string,int?> reuseTimers = [];
+    private Dictionary<string,AbilityFeedback> abilityFeedback = [];
     private bool refreshingReuse;
     private LiveSetup live;
     private readonly StreamWriter log;
@@ -98,6 +99,8 @@ internal sealed partial class FloatingWorkspace : Form
             if ((surface.Condition != null || surface.Group != null) && reuseTimers.TryGetValue(id, out var seconds) &&
                 appliedButtons.FirstOrDefault(b => b.Value.Id == id)?.Value.Cooldown is { } timer)
                 hint += $"\n{timer.Character} · {timer.Name} · {AbilityAction.FormatCountdown(seconds)}";
+            if ((surface.Condition != null || surface.Group != null) && abilityFeedback.TryGetValue(id, out var pick))
+                hint += "\n" + pick.Detail;
             actionTooltip.Show(hint, this, point.X + 12, point.Y + 20, 5000);
         };
         VisibleChanged += (_, _) => { if (!Visible) ClearActionTooltip(); };
@@ -391,19 +394,24 @@ internal sealed partial class FloatingWorkspace : Form
     {
         if (refreshingReuse || IsDisposed) return;
         var saved = appliedButtons;
-        if (reuseTimers.Count == 0 && !saved.Any(b => b.Value.Cooldown != null)) return;
+        if (reuseTimers.Count == 0 && abilityFeedback.Count == 0 && !saved.Any(b => b.Value.Cooldown != null || b.Value.HasAbility)) return;
         var ids = surfaces.Where(s => s.Visible && (s.Group != null || s.Condition != null))
             .SelectMany(s => s.Actions).Select(a => a.Id).ToHashSet();
         var watches = saved.Where(b => b.Value.Cooldown != null && ids.Contains(b.Value.Id)).Select(b => b.Value).ToArray();
+        var sequences = saved.Select(b => b.Value).Where(b => ids.Contains(b.Id) && b.HasAbility).ToArray();
         var clients = current;
         refreshingReuse = true;
         try
         {
-            if (watches.Length == 0 && reuseTimers.Count == 0) return;
+            if (watches.Length == 0 && reuseTimers.Count == 0 && sequences.Length == 0 && abilityFeedback.Count == 0) return;
+            Dictionary<string,AbilityFeedback> feedback = sequences.Length == 0 ? [] :
+                await Task.Run(() => AbilityFeedback.Sample(sequences, clients));
             var values = await Task.Run(() => ButtonCooldownCatalog.Sample(watches.Select(b => b.Cooldown!).Distinct().ToArray(), clients));
             if (IsDisposed || appliedButtons != saved || !clients.SequenceEqual(current)) return;
             var next = watches.ToDictionary(b => b.Id, b => values.GetValueOrDefault(b.Cooldown!));
-            if (next.Count == reuseTimers.Count && next.All(kv => reuseTimers.TryGetValue(kv.Key, out var value) && kv.Value == value)) return;
+            if (next.Count == reuseTimers.Count && next.All(kv => reuseTimers.TryGetValue(kv.Key, out var value) && kv.Value == value)
+                && feedback.Count == abilityFeedback.Count && feedback.All(kv => abilityFeedback.GetValueOrDefault(kv.Key) == kv.Value)) return;
+            abilityFeedback = feedback;
             reuseTimers = next;
             Invalidate();
         }
@@ -423,7 +431,8 @@ internal sealed partial class FloatingWorkspace : Form
                     ? RepeatActionKeys.Saved(a.Id) : RepeatActionKeys.Team(a.Id))),
                 repeatingAssist: assistRepeat is null || surface.Condition is null && surface.Group is null
                     ? -1 : Array.FindIndex(surface.Actions, a => assistRepeat.Key == RepeatActionKeys.Saved(a.Id)),
-                assistLeader: AssistLeaderName, reuse: surface.Condition != null || surface.Group != null ? reuseTimers : null);
+                assistLeader: AssistLeaderName, reuse: surface.Condition != null || surface.Group != null ? reuseTimers : null,
+                feedback: surface.Condition != null || surface.Group != null ? abilityFeedback : null);
             g.Restore(state);
         }
     }

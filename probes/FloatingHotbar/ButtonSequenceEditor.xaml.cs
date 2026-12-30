@@ -9,6 +9,7 @@ public partial class ButtonSequenceEditor : C.UserControl
     internal event Action<C.Button, Action<string>>? RecordKey;
     internal event Action? CancelRecording;
     internal event Action<string>? ReportError;
+    internal bool ReviewOnly { get; init; }
     private TeamDefinition team = null!;
     private string buttonId = "";
     internal readonly ObservableCollection<RuleRow> rows = [];
@@ -39,6 +40,7 @@ public partial class ButtonSequenceEditor : C.UserControl
     {
         CancelRecording?.Invoke();
         sequenceButtonId = null;
+        ClearNavigation();
         AllEditor.Content = null;
         SkipActive.Visibility = System.Windows.Visibility.Collapsed;
         SkipActive.IsChecked = false;
@@ -49,8 +51,11 @@ public partial class ButtonSequenceEditor : C.UserControl
         openSequence = null;
     }
 
-    internal void LoadButton(TeamDefinition roster, string id, ButtonRule[] rules, bool restoreHotbarPages = false)
+    internal void LoadButton(TeamDefinition roster, string id, ButtonRule[] rules, bool restoreHotbarPages = false, string[]? disabledIds = null)
     {
+        if (id != sequenceButtonId) ClearNavigation();
+        disabled.Clear();
+        disabled.UnionWith(disabledIds ?? []);
         team = roster;
         buttonId = id;
         if (sequenceButtonId != id) pendingRecipients.Clear();
@@ -96,16 +101,23 @@ public partial class ButtonSequenceEditor : C.UserControl
     }
 
     internal void AddRow(RecipientChoice target, string key, int pauseAfterMilliseconds = 0)
+        => rows.Add(CreateRow(target, key, pauseAfterMilliseconds));
+
+    private RuleRow CreateRow(RecipientChoice target, string key, int pauseAfterMilliseconds)
     {
         var row = new RuleRow(target, key, pauseAfterMilliseconds);
         row.PropertyChanged += (_, change) =>
         {
             if (change.PropertyName is not (nameof(RuleRow.Target) or nameof(RuleRow.Chord) or nameof(RuleRow.PauseSeconds))) return;
-            if (change.PropertyName == nameof(RuleRow.Chord)) UpdateRestoreOption();
+            if (change.PropertyName == nameof(RuleRow.Chord))
+            {
+                UpdateRestoreOption();
+                RenderNavigation();
+            }
             Changed?.Invoke();
             if (change.PropertyName == nameof(RuleRow.Target)) ShowButtonKeys();
         };
-        rows.Add(row);
+        return row;
     }
 
     private string? sequenceButtonId;
@@ -121,10 +133,8 @@ public partial class ButtonSequenceEditor : C.UserControl
         CancelRecording?.Invoke();
         pendingRuleDrag = null;
         var button = new TeamButton(buttonId, "", Capture());
-        bool same = buttonId == sequenceButtonId;
         sequenceButtonId = buttonId;
-        var expanded = CharacterKeyRows.Children.OfType<PersonaKeyAccordion>().Where(a => a.IsExpanded)
-            .Select(a => a.Character).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        BeginNavigation();
         openSequence = null;
         CharacterKeyRows.Children.Clear();
         var assigned = rows.ToLookup(row => row.Target);
@@ -132,6 +142,7 @@ public partial class ButtonSequenceEditor : C.UserControl
         var shared = assigned[AllChoice].ToArray();
         bool hasAll = shared.Length != 0;
         AllEditor.Content = Editor(AllChoice, AllChoice.Label, "");
+        AddNavigation(null, SharedPanel, [(InlineSequenceRow)AllEditor.Content]);
         SkipActive.Visibility = hasAll ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
         if (!hasAll) SkipActive.IsChecked = false;
         var legacy = assigned.Where(group => group.Key.Target is { CharacterId: null, PersonaId: null, Class: not null }).ToArray();
@@ -148,25 +159,16 @@ public partial class ButtonSequenceEditor : C.UserControl
             int count = personas.Count(c => assigned.Contains(c));
             bool hasDefault = assigned.Contains(any);
             var group = new PersonaKeyAccordion(character.Name, personas.Length, count, hasDefault || hasAll)
-                { IsExpanded = same ? expanded.Contains(character.Name) : count > 0 };
+                { IsExpanded = true };
+            group.Heading.Margin = new(0);
+            ((C.Border)group.Content).BorderThickness = new(0);
+            group.Expand.Visibility = System.Windows.Visibility.Collapsed;
             var defaultRow = Editor(any, "Any class", hasAll && hasDefault ? "Override" : "", hasDefault ? [] : shared);
             group.DefaultEditor.Content = defaultRow;
-            // In the pencil editor a character's name can use half the row.
-            // Let a text step span the full width underneath that header.
-            void SpanHeader(bool full)
-            {
-                if (full && group.Heading.RowDefinitions.Count == 0)
-                {
-                    group.Heading.RowDefinitions.Add(new() { Height = System.Windows.GridLength.Auto });
-                    group.Heading.RowDefinitions.Add(new() { Height = System.Windows.GridLength.Auto });
-                }
-                C.Grid.SetRow(group.DefaultEditor, full ? 1 : 0);
-                C.Grid.SetColumn(group.DefaultEditor, full ? 0 : 1);
-                C.Grid.SetColumnSpan(group.DefaultEditor, full ? 2 : 1);
-                group.DefaultEditor.HorizontalAlignment = full ? System.Windows.HorizontalAlignment.Stretch : System.Windows.HorizontalAlignment.Right;
-            }
-            if (defaultRow.HasTextStep) SpanHeader(true);
-            else defaultRow.TextPicker.IsVisibleChanged += (_, e) => SpanHeader(e.NewValue is true);
+            C.Grid.SetColumn(group.DefaultEditor, 0);
+            C.Grid.SetColumnSpan(group.DefaultEditor, 2);
+            group.DefaultEditor.HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch;
+            List<InlineSequenceRow> pages = [defaultRow];
             foreach (var persona in personas)
             {
                 var profile = persona.Target.PersonaId is { } id ? profiles[id]
@@ -194,17 +196,23 @@ public partial class ButtonSequenceEditor : C.UserControl
                         _ => "Uses legacy keys"
                     };
                 }
-                group.PersonaRows.Children.Add(Wrap(Editor(persona, label, status, inherited), 34));
+                var page = Editor(persona, label, status, inherited);
+                pages.Add(page);
+                group.PersonaRows.Children.Add(Wrap(page, 0));
             }
             CharacterKeyRows.Children.Add(group);
+            AddNavigation(character, group, pages);
         }
 
         foreach (var group in legacy)
         {
             var view = Editor(group.Key, group.Key.Label, "Legacy · " + group.Key.Label);
             view.EnabledKey.Visibility = view.Add.Visibility = System.Windows.Visibility.Collapsed;
-            CharacterKeyRows.Children.Add(Wrap(view, 12));
+            var holder = Wrap(view, 8);
+            CharacterKeyRows.Children.Add(holder);
+            AddNavigation(null, holder, [view]);
         }
+        RenderNavigation();
 
         InlineSequenceRow Editor(RecipientChoice choice, string label, string status, RuleRow[]? inherited = null)
         {
@@ -215,7 +223,7 @@ public partial class ButtonSequenceEditor : C.UserControl
         }
         static C.Border Wrap(InlineSequenceRow editor, int indent)
         {
-            var border = new C.Border { BorderThickness = new(0, 1, 0, 0), Padding = new(indent, 5, 12, 5), Child = editor };
+            var border = new C.Border { BorderThickness = new(0, 1, 0, 0), Padding = new(indent, 5, 0, 0), Child = editor };
             border.SetResourceReference(C.Border.BorderBrushProperty, "PanelLine");
             return border;
         }
@@ -225,20 +233,31 @@ public partial class ButtonSequenceEditor : C.UserControl
     {
         view.OpeningDetails += current =>
         {
+            CancelRecording?.Invoke();
+            SelectPage(current);
             if (openSequence != current) openSequence?.CloseDetails();
             openSequence = current;
         };
         var target = view.Recipient;
+        view.EnabledKey.ToolTip = target == AllChoice ? "Set the fallback steps for all characters." :
+            "Set steps for this selection. Clearing this checkbox removes these steps and restores any inherited sequence.";
         var steps = view.Actions;
         if (steps.Length > 0)
         {
             view.Steps.PreviewMouseLeftButtonDown += RuleGrip_MouseDown;
-            view.Steps.AllowDrop = true;
-            view.Steps.DragOver += Rule_DragOver;
-            view.Steps.Drop += Rule_Drop;
+            foreach (var area in new C.Panel[] { view.Steps, view.DragTray })
+            {
+                area.AllowDrop = true;
+                area.DragEnter += Rule_DragOver;
+                area.DragOver += Rule_DragOver;
+                area.DragLeave += (_, _) => Highlight(null);
+                area.Drop += Rule_Drop;
+            }
+            view.ActionLabel.ToolTip = "Drag a step to reorder or remove it. Drag abilities into or between lists. Use the grip to move the whole list.";
         }
         view.EnabledKey.Click += (_, _) =>
         {
+            SelectPage(view);
             bool enabled = view.EnabledKey.IsChecked == true;
             if (steps.Length == 0)
             {
@@ -246,6 +265,7 @@ public partial class ButtonSequenceEditor : C.UserControl
                 else pendingRecipients.Remove(target.Id);
                 if (!enabled) view.CloseDetails();
                 view.ShowAddKey(enabled);
+                RenderNavigation();
             }
             else if (!enabled)
             {
@@ -255,12 +275,13 @@ public partial class ButtonSequenceEditor : C.UserControl
         };
         view.Add.Click += (_, _) =>
         {
-            if (rows.Count >= MaxButtonSteps)
+            SelectPage(view);
+            if (rows.Count >= MaxButtonSteps && steps.Length == 0)
             {
                 ReportError?.Invoke($"A button can have up to {MaxButtonSteps} actions.");
                 return;
             }
-            view.ChooseAction();
+            view.ChooseAction(rows.Count < MaxButtonSteps);
         };
         void CommitStep(string label)
         {
@@ -268,6 +289,32 @@ public partial class ButtonSequenceEditor : C.UserControl
             if (view.Editing is { } existing) existing.Chord = label;
             else AddRow(target, label);
             FinishSequenceChange();
+        }
+        void ChooseAbility(AbilityMode mode)
+        {
+            CancelRecording?.Invoke();
+            string? own = target.Target.CharacterId ?? team.Personas.FirstOrDefault(p => p.Id == target.Target.PersonaId)?.CharacterId;
+            var name = team.Characters.FirstOrDefault(c => c.Id == own)?.Name;
+            view.NewStep.Visibility = view.Details.Visibility = System.Windows.Visibility.Collapsed;
+            var previous = view.Editing == null ? null : AbilityStep.Parse(view.Editing.Chord);
+            view.AbilityPicker.Child = new AbilityStepEditor(previous ?? new(mode, []), name,
+                (button, save) => RecordKey?.Invoke(button, save), CommitStep,
+                () => { CancelRecording?.Invoke(); view.CloseDetails(); EndAbility(); }, ReviewOnly);
+            view.AbilityPicker.Visibility = System.Windows.Visibility.Visible;
+            FocusStep(true);
+            view.Steps.Visibility = view.ActionLabel.Visibility = System.Windows.Visibility.Collapsed;
+            RenderNavigation();
+            view.AbilityPicker.BringIntoView();
+        }
+        view.NewAbility.Click += (_, _) => ChooseAbility(AbilityMode.Single);
+        view.NewPriority.Click += (_, _) => ChooseAbility(AbilityMode.FirstReady);
+        view.ChangeAbility.Click += (_, _) => ChooseAbility(AbilityMode.Single);
+        void EndAbility()
+        {
+            FocusStep(false);
+            view.Steps.Visibility = view.ActionLabel.Visibility = System.Windows.Visibility.Visible;
+            if (target == AllChoice || choices.Contains(target)) view.EnabledKey.Visibility = System.Windows.Visibility.Visible;
+            RenderNavigation();
         }
         view.UseHotbar.Click += (_, _) =>
         {

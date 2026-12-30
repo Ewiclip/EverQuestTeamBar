@@ -11,6 +11,12 @@ internal sealed class GameViewInlineDraft
         internal int Count => Plan.Count;
         internal GameViewKind Kind => Plan.Kind;
         internal GameViewEdge Edge => Plan.Edge;
+        internal void SetOffset(int index, GameViewOffset value)
+        {
+            var offsets = Plan.Offsets?.ToArray() ?? new GameViewOffset[Count];
+            offsets[index] = value;
+            Plan = Plan with { Offsets = offsets.Any(p => p != default) ? offsets : null };
+        }
         internal GameViewMonitor? Display { get; private set; }
         public string Label => MonitorIdentification.Label(Device) + (Display is null ? " · disconnected" : "");
         public override string ToString() => Label;
@@ -34,7 +40,8 @@ internal sealed class GameViewInlineDraft
                 Characters = names;
                 Windows = windows;
             }
-            Plan = Plan with { Count = count, Kind = kind, Edge = edge, Custom = kind == GameViewKind.Custom ? Plan.Custom : null };
+            Plan = Plan with { Count = count, Kind = kind, Edge = edge, Custom = kind == GameViewKind.Custom ? Plan.Custom : null,
+                Offsets = kind == Kind && count == Count && edge == Edge ? Plan.Offsets : null };
         }
 
         internal void Replace(GameViewScreen plan, string[] characters, GameViewWindow?[] windows)
@@ -178,7 +185,7 @@ internal sealed class GameViewInlineDraft
         GameViewWindow?[] windows, int[] originalSeats)
     {
         RequireScreen(screen);
-        var plan = screen.Plan with { Kind = GameViewKind.Custom, Count = characters.Length, Custom = custom };
+        var plan = screen.Plan with { Kind = GameViewKind.Custom, Count = characters.Length, Custom = custom, Offsets = null };
         GameViewGeometry.ValidateScreen(plan);
         if (windows.Length != plan.Count || originalSeats.Length != plan.Count ||
             originalSeats.Any(seat => seat < -1 || seat >= screen.Count) ||
@@ -294,8 +301,9 @@ internal sealed class GameViewInlineDraft
             : new(0, 0, screen.Plan.Custom?.Width ?? 1920, screen.Plan.Custom?.Height ?? 1080);
         int star = ShowMaster && MasterScreen == screen ? chosenSeat : -1;
         var bounds = GameViewGeometry.Slots(screen.Plan, area, ScaledMaster, MatchMasterResolution, star, HideTitleBars);
+        Rectangle[]? travel = null;
         if (PreserveCurrentUi && MaintainAspectRatio && clients is { Length: > 0 })
-            GameViewSourceUi.FitPreview(screen.Plan, bounds, HideTitleBars,
+            travel = GameViewSourceUi.FitPreview(screen.Plan, bounds, HideTitleBars,
                 i => GameViewClientResolution.ForSlot(clients, screen.Characters[i], screen.Windows[i]));
         return bounds.Select((rect, i) =>
         {
@@ -303,7 +311,7 @@ internal sealed class GameViewInlineDraft
             var window = screen.Windows[i];
             string label = name.Length == 0 && window is not null ? windowLabel?.Invoke(window) ?? $"EQ window {window.ProcessId}" : name;
             var assignment = name.Length == 0 && window is null ? null : new GameViewMapToken(name.Length > 0 ? name : null, window);
-            return new GameViewMapSlot(rect, label, i == star, assignment);
+            return new GameViewMapSlot(rect, label, i == star, assignment) { Travel = travel?[i] ?? default };
         }).ToArray();
     }
 
@@ -317,7 +325,7 @@ internal sealed class GameViewInlineDraft
         var windows = active.SelectMany(s => s.Windows).ToArray();
         return GameViewLayouts.Normalize(new(name, first.Kind, first.Monitor, swapping, active.SelectMany(s => s.Characters).ToArray())
         {
-            Edge = first.Edge, Screens = active.Length > 1 || first.MonitorId is not null || first.Custom is not null
+            Edge = first.Edge, Screens = active.Length > 1 || first.MonitorId is not null || first.Custom is not null || first.Offsets != null
                 ? active.Select(s => s.Plan).ToArray() : null,
             MasterSlot = master is null ? null : active.TakeWhile(s => s != master).Sum(s => s.Count) + chosenSeat,
             Windows = windows.Any(w => w is not null) ? windows : null,

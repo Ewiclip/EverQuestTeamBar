@@ -129,16 +129,7 @@ internal sealed class EqIconArtwork
             {
                 int fastAxis = cell % TilesPerRow * Tile, slowAxis = cell % TilesPerSheet / TilesPerRow * Tile;
                 var rect = grid.Vertical ? new Int32Rect(slowAxis, fastAxis, Tile, Tile) : new Int32Rect(fastAxis, slowAxis, Tile, Tile);
-                var pixels = new byte[Tile * Tile * 4];
-                sheet.CopyPixels(rect, pixels, Tile * 4, 0);
-                // Unused atlas slots are occasionally fully transparent.
-                for (int alpha = 3; alpha < pixels.Length; alpha += 4)
-                {
-                    if (pixels[alpha] == 0) continue;
-                    result = BitmapSource.Create(Tile, Tile, 96, 96, PixelFormats.Bgra32, null, pixels, Tile * 4);
-                    result.Freeze();
-                    break;
-                }
+                result = CopyTile(sheet, rect);
             }
             // A copied cell can outlive its sheet without retaining the full atlas.
             if (tiles.Count >= 512) tiles.RemoveAt(0);
@@ -146,6 +137,22 @@ internal sealed class EqIconArtwork
             tiles[key] = result;
             return result;
         }
+    }
+
+    private static BitmapSource? CopyTile(BitmapSource sheet, Int32Rect rect)
+    {
+        int stride = rect.Width * 4;
+        var pixels = new byte[stride * rect.Height];
+        sheet.CopyPixels(rect, pixels, stride, 0);
+        // Unused atlas slots are occasionally fully transparent.
+        for (int alpha = 3; alpha < pixels.Length; alpha += 4)
+        {
+            if (pixels[alpha] == 0) continue;
+            var result = BitmapSource.Create(rect.Width, rect.Height, 96, 96, PixelFormats.Bgra32, null, pixels, stride);
+            result.Freeze();
+            return result;
+        }
+        return null;
     }
 
     private BitmapSource? ReadSheet(string path)

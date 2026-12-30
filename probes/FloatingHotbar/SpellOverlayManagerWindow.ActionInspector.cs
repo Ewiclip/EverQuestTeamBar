@@ -49,6 +49,14 @@ public partial class SpellOverlayManagerWindow
             inline && bar != null ? () => ActionEffectNames(bar) : null, view, settingsOwner,
             places, () => ChangeAttachedPlacement(detach: true), review);
         attached = new(profile, ownerId, shared, group, source, view, fields);
+        if (fields.Behavior is ButtonSequenceEditor sequences)
+            sequences.StepFocusChanged += active =>
+            {
+                if (attached?.Fields != fields) return;
+                AttachedActions.Visibility = active ? W.Visibility.Collapsed : W.Visibility.Visible;
+                AttachedScroll.ScrollToHome();
+            };
+        AttachedActions.Visibility = W.Visibility.Visible;
         if (draft.CanRepeat) fields.Advanced = ShortcutOptions(profile, () => attached?.Fields == fields ? attached.Source : source, Record);
         AttachedScroll.Content = fields;
         AttachedScroll.ScrollToHome();

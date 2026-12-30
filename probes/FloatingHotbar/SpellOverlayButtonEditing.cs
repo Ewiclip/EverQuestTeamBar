@@ -131,7 +131,7 @@ internal static class SpellOverlayButtonEditing
     {
         Label = draft.Label, Icon = draft.Icon, Rules = draft.Rules, TrackedEffect = draft.TrackedEffect, Cooldown = draft.Cooldown,
         TargetRequirement = draft.TargetRequirement, StopOnTargetChange = draft.StopOnTargetChange,
-        RestoreHotbarPages = draft.RestoreHotbarPages,
+        DisabledCharacterIds = draft.DisabledCharacterIds, RestoreHotbarPages = draft.RestoreHotbarPages,
         AllowRepeat = draft.AllowRepeat, RepeatInterval = draft.RepeatInterval, RepeatAssistCharacters = draft.RepeatAssistCharacters,
         RepeatAssistLeader = draft.RepeatAssistLeader,
         Characters = draft.Characters, Personas = draft.Personas

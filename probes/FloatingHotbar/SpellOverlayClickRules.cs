@@ -63,6 +63,7 @@ internal static class SpellOverlayClickRules
     }
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SpellNames, SpellOverlayCatalog> Catalogs = new();
+    internal static SpellOverlayCatalog Catalog(SpellNames names) => Catalogs.GetValue(names, source => new(source));
     internal static AbilityAction? ReadAction(DetectedClient client, SpellWatch rule)
         => ReadAction(client, rule, out _);
 
@@ -76,7 +77,7 @@ internal static class SpellOverlayClickRules
 
     internal static AbilityAction? Match(AbilitySnapshot snapshot, SpellNames names, SpellWatch rule)
     {
-        var catalog = Catalogs.GetValue(names, source => new(source));
+        var catalog = Catalog(names);
         lock (catalog) return snapshot.Find(rule, catalog);
     }
 }

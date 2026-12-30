@@ -30,7 +30,7 @@ internal sealed partial class SpellOverlayWindow
                 border.BorderThickness = new(2); border.Opacity = 1;
             }
             W.Automation.AutomationProperties.SetName(border, saved?.ManagementName ?? entry.Label);
-            var face = SavedFace(border, theme, entry.Label, saved?.Icon, saved?.Cooldown, view, Brush(theme.Text), TrackReuse, definition.TightSpacing);
+            var face = SavedFace(border, theme, entry.Label, saved?.Icon, saved?.Cooldown, view, Brush(theme.Text), TrackReuse, definition.TightSpacing, sequence: TrackSequence(saved));
             if(saved?.TrackedEffect is { } effect)
             {
                 var panel=new C.DockPanel();

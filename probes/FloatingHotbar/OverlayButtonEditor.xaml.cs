@@ -29,7 +29,7 @@ internal static class OverlayButtonIcons
             _ => Choices.FirstOrDefault(c => c.Id == icon)?.Label
         };
         if (string.IsNullOrWhiteSpace(shortcut)) return description ?? "Unnamed button";
-        shortcut = TypeTextStep.Parse(shortcut)?.Summary ?? shortcut;
+        shortcut = AbilityStep.Parse(shortcut)?.Summary ?? TypeTextStep.Parse(shortcut)?.Summary ?? shortcut;
         return description is null ? shortcut : description + " · " + shortcut;
     }
 }
@@ -223,10 +223,18 @@ internal partial class OverlayButtonEditor : W.Window
         Func<IReadOnlyDictionary<int,string>>? effects, OverlayButtonView? view,
         string[]? places, Action? detach, bool review)
     {
+        if (draft.Preset == null) SizeGrip.Visibility = W.Visibility.Visible;
         var editor = new SequenceActionEditor(draft, placements, BeginRecording, StopRecording, Error,
             OpenIconBrowser, () => currentArtwork?.Invoke(), effects, view, places: places,
             detach: detach == null ? null : () => Commit(detach), review: review);
         Body.Children.Add(editor);
+        if (editor.Behavior is ButtonSequenceEditor sequences)
+            sequences.StepFocusChanged += active =>
+            {
+                if (Footer.Content is W.UIElement bar)
+                    bar.Visibility = active ? W.Visibility.Collapsed : W.Visibility.Visible;
+                BodyScroll.ScrollToHome();
+            };
         return editor;
     }
 

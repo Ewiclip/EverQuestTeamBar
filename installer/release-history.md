@@ -1,5 +1,16 @@
 # Team Bar release history
 
+## 0.1.0-beta.50
+
+- Edit one character and persona at a time in Action Buttons, Action Docks and the overlay pencil. Turn a recipient off without losing their steps. Drag the edge of the dock settings or pencil editor to resize it.
+- Keyboard actions show the full shortcut when space allows. Crowded rows switch to keyboard icons. Hover for the full shortcut. The group target picker shows the selected or typed name.
+- Drag steps to reorder them. Use + to add a delay after an action. Delays move with their actions, or you can drag a clock to move or swap delays.
+- Add spells, AAs and items to button sequences in either editor. Each recipient uses its own detected shortcut or a recorded key. Unbound AAs and items can use a verified command when chat is clear.
+- Priority lists choose one action per recipient on each pass. First ready checks cooldowns in order. First missing also checks effects on the targeted NPC, with options for caster and early refresh. Drag spells, AAs and items into or between priority lists, or reorder them within a list. Use the grip to move a list. Dotted outlines show valid destinations, including a trash icon for removal.
+- On Screens, select a fitted window to move it within the unused space while keeping its aspect ratio. Use Reset to return it to its original position.
+- Choose Stacked to give every slot on a monitor the full display area. Select a layer in the preview to edit a covered slot.
+- Follow and Assist recognize EQ socials even when their hotbar labels are blank. When EQ omits a default number key on Hotbar 1, Team Bar can use it instead of typing the command. Keyboard Shortcuts marks these keys as inferred defaults.
+
 ## 0.1.0-beta.49
 
 - Settings → Diagnostics → Repair Display flags differences in DPI awareness between EQ windows and shows separate Windows scaling overrides for this user and all users.

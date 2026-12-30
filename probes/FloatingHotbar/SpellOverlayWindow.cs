@@ -168,6 +168,12 @@ internal sealed partial class SpellOverlayWindow : W.Window
             if (tile.SetTimer(seconds)) measureNeeded = true;
             W.Automation.AutomationProperties.SetName(tile.Time, $"{timer.Character} · {timer.Name} · {AbilityAction.FormatCountdown(seconds)}");
         }
+        foreach (var (id, tile) in sequenceTiles.Values)
+        {
+            var pick = sequenceFeedback?.GetValueOrDefault(id);
+            if (tile.SetTimer(pick?.Seconds, effect: pick?.Status)) measureNeeded = true;
+            W.Automation.AutomationProperties.SetName(tile.Time, pick?.Status ?? "Unknown");
+        }
         foreach(var (id,label) in trackedLabels)
         {
             var tracked=state.Tracked.GetValueOrDefault(id);

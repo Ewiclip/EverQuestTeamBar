@@ -80,6 +80,7 @@ public partial class SetupWindow
         Cooldown = draft.Document?.Cooldown, TrackedEffect = draft.Document?.TrackedEffect,
         Extra = draft.Document?.Extra, Icon = draft.Document?.Icon, View = draft.View,
         TargetRequirement = draft.TargetRequirement, StopOnTargetChange = draft.StopOnTargetChange,
+        DisabledCharacterIds = draft.DisabledCharacterIds,
         RestoreHotbarPages = draft.RestoreHotbarPages, AllowRepeat = draft.AllowRepeat, RepeatInterval = draft.RepeatInterval
     };
     private void Library_Changed(object sender, W.RoutedEventArgs e)

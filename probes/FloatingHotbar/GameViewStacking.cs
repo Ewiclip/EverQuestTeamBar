@@ -107,10 +107,10 @@ internal sealed class GameViewStacking(GameViewPlacements placements, Func<nint,
         var activeSurface = Array.Find(seats, s => s.Surface == foreground && s.Surface != s.Source);
         nint activeGame = activeSurface.Source != 0 ? activeSurface.Source :
             games.Contains(foreground) ? foreground : GetAncestor(foreground, 3);
-        var focused = activeGame != 0 && layout.ScreenPlans.Any(s => s.Kind == GameViewKind.Custom)
+        var focused = activeGame != 0 && layout.ScreenPlans.Any(s => s.CanOverlap)
             ? Array.Find(seats, s => s.Source == activeGame) : default;
         // Overlap belongs to the visible slot for the life of the layout.
-        // Focus only chooses which of two overlapping custom slots wins.
+        // Focus chooses which overlapping slot wins.
         var bars = new Dictionary<nint, Rectangle>();
         if (!layout.AvoidTaskbar)
             foreach (var bar in findTaskbars?.Invoke() ?? Taskbars())

@@ -39,8 +39,19 @@ public partial class SetupWindow
         var displays = draft.Screens.Select(s => s.Display).OfType<GameViewMonitor>().ToArray();
         var all = AllScreensView.IsChecked == true;
         var offline = !all && screen is { Display: null, Count: > 0 };
-        var slots = draft.Screens.Where(s => s.Display != null).ToDictionary(s => s.Device,
-            s => draft.PreviewSlots(s, inlineDraft == null ? null : InlineWindowLabel, clients), StringComparer.OrdinalIgnoreCase);
+        GameViewMapSlot[] Slots(GameViewInlineDraft.Screen s)
+        {
+            var views = draft.PreviewSlots(s, inlineDraft == null ? null : InlineWindowLabel, clients);
+            if (s.Kind == GameViewKind.Stacked && views.Length > 0)
+            {
+                int front = s == screen && inlineSeat >= 0 && inlineSeat < views.Length
+                    ? inlineSeat : Math.Max(0, Array.FindIndex(views, v => v.SwapTarget));
+                views[front] = views[front] with { Front = true };
+            }
+            return views;
+        }
+        var slots = draft.Screens.Where(s => s.Display != null).ToDictionary(s => s.Device, Slots, StringComparer.OrdinalIgnoreCase);
+        var selectedViews = screen == null ? [] : offline ? Slots(screen) : slots.GetValueOrDefault(screen.Device) ?? [];
         ScreenOverview.Update(displays, screen?.Display?.Device, device => slots[device]);
         SavedScreenMap.Update(all ? displays : screen?.Display is { } display ? [display] : [],
             all ? null : screen?.Device, device => slots[device]);
@@ -51,7 +62,7 @@ public partial class SetupWindow
         {
             var bounds = new Rectangle(0, 0, screen!.Plan.Custom?.Width ?? 1920, screen.Plan.Custom?.Height ?? 1080);
             InlineOfflineMap.Update([new GameViewMonitor(screen.Device, bounds, bounds)], screen.Device,
-                _ => draft.PreviewSlots(screen, InlineWindowLabel, clients));
+                _ => selectedViews);
             InlineOfflineMap.SelectSlot(screen.Device, inlineSeat);
         }
 
@@ -67,6 +78,27 @@ public partial class SetupWindow
         ScreenMapHint.Text = draft.TotalSlots == 0 || (!all && screen?.Count == 0)
             ? "Choose a slot count under Arrangement to start."
             : "Select a slot to assign a character or choose the master.";
+        StackLayers.Children.Clear();
+        StackLayers.Visibility = W.Visibility.Collapsed;
+        if (screen is { Kind: GameViewKind.Stacked } && selectedViews.Length > 0)
+        {
+            StackLayers.Visibility = W.Visibility.Visible;
+            ScreenMapHint.Text = "Select a layer to edit it. The focused game comes to the front.";
+            for (int i = 0; i < selectedViews.Length; i++)
+            {
+                int index = i;
+                var slot = selectedViews[i];
+                var layer = new C.Primitives.ToggleButton
+                {
+                    Content = $"{(slot.SwapTarget ? "★ " : "")}{i + 1} · {(slot.Label.Length == 0 ? "Unassigned" : slot.Label)}",
+                    Style = (W.Style)FindResource("LayoutAssignmentChip"), IsChecked = slot.Front,
+                    Margin = new W.Thickness(0, 0, 6, 4), Padding = new W.Thickness(10, 5, 10, 5)
+                };
+                layer.Click += (_, _) => ActivateInlineSlot(screen, index);
+                StackLayers.Children.Add(layer);
+            }
+        }
+        ShowFitPosition(selectedViews.ElementAtOrDefault(inlineSeat)?.Travel ?? default);
         ScreenFitStatus.Text = "";
         if (draft.PreserveCurrentUi && screen is { Count: > 0 })
         {
@@ -80,6 +112,51 @@ public partial class SetupWindow
         ScreenButtonAppearance.SampleCharacter =
             new[] { screen?.Characters.ElementAtOrDefault(inlineSeat), draft.MasterScreen?.Characters.ElementAtOrDefault(draft.MasterSeat) }
                 .Concat(active.SelectMany(s => s.Characters)).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n)) ?? "";
+    }
+
+    private bool updatingFit;
+
+    private void ShowFitPosition(Rectangle travel)
+    {
+        FitPosition.Visibility = W.Visibility.Collapsed;
+        if (inlineDraft is not { PreserveCurrentUi: true, MaintainAspectRatio: true } ||
+            inlineScreen is not { } screen || inlineSeat < 0 || inlineSeat >= screen.Count) return;
+        var position = screen.Plan.Offsets?[inlineSeat] ?? default;
+        if (travel.Width <= 1 && travel.Height <= 1 && position == default) return;
+        static void Axis(C.DockPanel row, C.Slider slider, int min, int max, int value)
+        {
+            row.Visibility = max - min > 1 ? W.Visibility.Visible : W.Visibility.Collapsed;
+            slider.Minimum = min < 0 ? -100 : 0;
+            slider.Maximum = max > 0 ? 100 : 0;
+            slider.Value = value;
+        }
+        updatingFit = true;
+        try
+        {
+            Axis(FitHorizontal, FitX, travel.Left, travel.Right, position.X);
+            Axis(FitVertical, FitY, travel.Top, travel.Bottom, position.Y);
+            ResetFitPosition.IsEnabled = position != default;
+            FitPosition.Visibility = W.Visibility.Visible;
+        }
+        finally { updatingFit = false; }
+    }
+
+    private void FitPosition_Changed(object sender, W.RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (updatingFit || loadingInline || inlineScreen == null || inlineSeat < 0) return;
+        var position = inlineScreen.Plan.Offsets?[inlineSeat] ?? default;
+        int value = (int)Math.Round(e.NewValue);
+        MoveFittedSlot(sender == FitX ? position with { X = value } : position with { Y = value });
+    }
+
+    private void ResetFitPosition_Click(object sender, W.RoutedEventArgs e) => MoveFittedSlot(default);
+
+    private void MoveFittedSlot(GameViewOffset position)
+    {
+        if (inlineDraft is not { } draft || inlineScreen is not { } screen ||
+            inlineSeat < 0 || inlineSeat >= screen.Count) return;
+        screen.SetOffset(inlineSeat, position);
+        DrawScreenPreview(draft, previewClients);
     }
 
     private void UpdateSlotEditor()

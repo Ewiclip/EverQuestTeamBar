@@ -106,6 +106,7 @@ public partial class SetupWindow : W.Window
         if (loading || selected is null) return;
         selected.Rules = Sequences.Capture();
         selected.RestoreHotbarPages = Sequences.RestoreHotbarPages;
+        selected.DisabledCharacterIds = Sequences.DisabledCharacterIds;
     }
     private void LoadButton()
     {
@@ -125,9 +126,10 @@ public partial class SetupWindow : W.Window
             ButtonGuard.Visibility = Sequences.Visibility = preset is null ? W.Visibility.Visible : W.Visibility.Collapsed;
             ButtonAdvanced.Visibility = SequenceControls.Visibility =
                 selected.Document?.CanRepeat == false ? W.Visibility.Collapsed : W.Visibility.Visible;
+            SequenceControls.PlaceSwitch(Sequences, preset is null && SequenceControls.Visibility == W.Visibility.Visible);
             SequenceControls.AllowRepeat.IsChecked = selected.AllowRepeat;
             SequenceControls.SetAssistSettings(selected.Document, team.Characters);
-            Sequences.LoadButton(team, selected.Id, selected.Rules, selected.RestoreHotbarPages);
+            Sequences.LoadButton(team, selected.Id, selected.Rules, selected.RestoreHotbarPages, selected.DisabledCharacterIds);
             SequenceTargetRequirement.SelectedIndex = (int)selected.TargetRequirement;
             StopSequenceOnTargetChange.IsChecked = selected.StopOnTargetChange;
             RepeatMinimumSeconds.Text = selected.RepeatMinimumSeconds;

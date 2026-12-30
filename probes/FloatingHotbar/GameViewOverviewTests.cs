@@ -84,6 +84,25 @@ internal static class GameViewOverviewTests
                 map.SlotAnchor("DISPLAY4", 1) is C.Button && setup.ScreenLayoutDescription.Text.Contains("5 slots"),
                 "All screens preserves the first screen's slots while configuring an unused monitor.");
             Capture("all-screens.png");
+            Click(Display(2));
+            setup.InlineCapacity.SelectedItem = 4;
+            setup.InlineArrangement.SelectedValue = GameViewKind.MainStrip;
+            Click(Slot(0));
+            var home = ((GameViewMapSlot)Slot(0).Tag).Bounds;
+            setup.FitX.Value = -100;
+            setup.UpdateLayout();
+            check(setup.FitHorizontal.IsVisible && ((GameViewMapSlot)Slot(0).Tag).Bounds.Left == -3440 &&
+                setup.ResetFitPosition.IsEnabled, "Selecting a fitted window exposes its space and moves it to the left edge.");
+            Capture("fit-position.png");
+            Click(setup.ResetFitPosition);
+            check(((GameViewMapSlot)Slot(0).Tag).Bounds == home, "Reset returns the master to the default position.");
+            setup.InlineArrangement.SelectedValue = GameViewKind.Stacked;
+            setup.UpdateLayout();
+            check(setup.StackLayers.IsVisible && setup.StackLayers.Children.Count == 4, "Stacked exposes all covered slots.");
+            Click((W.FrameworkElement)setup.StackLayers.Children[2]);
+            check(Slot(2).Tag is GameViewMapSlot { Front: true } && setup.SelectedSlotLabel.Text == "Slot 3" &&
+                C.Panel.GetZIndex(Slot(2)) > C.Panel.GetZIndex(Slot(3)), "The chosen stack layer is editable above its peers.");
+            Capture("stacked.png");
         }
         finally
         {

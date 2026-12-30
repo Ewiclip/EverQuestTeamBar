@@ -120,9 +120,10 @@ internal static class DirectInputTests
             RunCase("timed-cancellation-" + scenario, workspace => workspace.TimedCancellationSelfTest(scenario));
         RunCase("hotbar", workspace => workspace.HotbarSequenceSelfTest());
         RunCase("type-text", workspace => workspace.TypeTextSelfTest());
+        RunCase("abilities", workspace => workspace.AbilitySequenceSelfTest());
         if (sequencesOnly)
         {
-            CollectorFormat.WriteNew(output, new { passed = true, gameplayInput = false, scenarios = 29,
+            CollectorFormat.WriteNew(output, new { passed = true, gameplayInput = false, scenarios = 30,
                 tests = "verified hotbar pages, numbered buttons, typed text, optional Enter and recorded keys, ordered delivery, pause deadlines, independent target gating, target change/death, cancellation reply ordering, missing releases, stale target reads and no automatic replay" });
             return;
         }

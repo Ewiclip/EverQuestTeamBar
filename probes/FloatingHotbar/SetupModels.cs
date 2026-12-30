@@ -32,6 +32,7 @@ internal sealed class ButtonDraft(TeamButton value) : Observable
     public TargetRequirement TargetRequirement { get; set; } = value.TargetRequirement;
     public bool StopOnTargetChange { get; set; } = value.StopOnTargetChange;
     public bool RestoreHotbarPages { get; set; } = value.RestoreHotbarPages;
+    public string[]? DisabledCharacterIds { get; set; } = value.DisabledCharacterIds;
     private bool allowRepeat = value.AllowRepeat;
     public bool AllowRepeat
     {
@@ -100,6 +101,7 @@ internal sealed class ButtonDraft(TeamButton value) : Observable
     public TeamButton Build() => new(Id, Label, Rules)
     {
         Extra = value.Extra, TargetRequirement = TargetRequirement, StopOnTargetChange = StopOnTargetChange,
+        DisabledCharacterIds = DisabledCharacterIds,
         RestoreHotbarPages = RestoreHotbarPages, AllowRepeat = AllowRepeat, RepeatInterval = RepeatInterval
     };
 }
@@ -123,8 +125,14 @@ internal sealed class RuleRow(RecipientChoice choice, string key, int pauseAfter
     private string chord = key;
     public string Chord { get => chord; set { if (value == chord) return; chord = value; Notify(); } }
     private string pauseSeconds = ActionSequenceSettings.FormatPauseSeconds(pauseAfterMilliseconds);
-    public string PauseSeconds { get => pauseSeconds; set { if (value == pauseSeconds) return; pauseSeconds = value; Notify(); Notify(nameof(PauseLabel)); } }
-    public string PauseLabel => PauseAfterMilliseconds switch { 0 => "", < 0 => " · Check pause", _ => " · " + PauseSeconds + " s" };
+    public string PauseSeconds { get => pauseSeconds; set { if (value == pauseSeconds) return; pauseSeconds = value; Notify(); } }
+    internal void SwapDelayWith(RuleRow other)
+    {
+        // Both values must be final before either notification can trigger autosave.
+        (pauseSeconds, other.pauseSeconds) = (other.pauseSeconds, pauseSeconds);
+        Notify(nameof(PauseSeconds));
+        other.Notify(nameof(PauseSeconds));
+    }
     internal int PauseAfterMilliseconds
     {
         get

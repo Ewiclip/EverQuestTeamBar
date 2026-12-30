@@ -22,16 +22,20 @@ internal sealed record ButtonCooldown(string Character, SpellTargetKind Target, 
 
 internal static class ButtonCooldownCatalog
 {
-    private static DetectedClient[] Clients() => GameDataAccess.IsEnabled(MemoryFeature.SpellBarData)
+    internal static DetectedClient[] Clients() => GameDataAccess.IsEnabled(MemoryFeature.SpellBarData)
         ? Identity.Discover(feature: MemoryFeature.SpellBarData).Clients.Where(c => !c.UserAssigned && c.ClientChannel == "Live").ToArray() : [];
 
     internal static string[] Characters() => Clients().GroupBy(c => c.Character.Name, StringComparer.OrdinalIgnoreCase)
         .Where(g => g.Count() == 1).Select(g => g.Key).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray();
 
-    internal static AbilitySnapshot Read(string character) =>
-        Clients().Where(c => c.Character.Name.Equals(character, StringComparison.OrdinalIgnoreCase)).ToArray() is [var client]
-            ? AbilityReader.Capture(client, SpellNameCatalog.ReadForClient(client), includeAAs: true, includeItems: true)
-            : new([], "Connect one matching character and enable game-data reading.");
+    internal static AbilitySnapshot Read(string character) => ReadWithNames(character).Snapshot;
+    internal static (AbilitySnapshot Snapshot, SpellNames? Names) ReadWithNames(string character)
+    {
+        if (Clients().Where(c => c.Character.Name.Equals(character, StringComparison.OrdinalIgnoreCase)).ToArray() is not [var client])
+            return (new([], "Connect one matching character and enable game-data reading."), null);
+        var names = SpellNameCatalog.ReadForClient(client);
+        return (AbilityReader.Capture(client, names, includeAAs: true, includeItems: true), names);
+    }
 
     // Called on a worker. Group watches by character so adding a button does
     // not multiply inventory reads. A dock can supply its existing captures.

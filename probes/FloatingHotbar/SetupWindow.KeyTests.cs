@@ -15,7 +15,8 @@ public partial class SetupWindow
         }
         Sequences.ShowButtonKeys(); Settle();
         var row = Sequences.rows[0]; string original = row.Chord;
-        var view = Children(Sequences.RuleList).OfType<InlineSequenceRow>().First(c => c.Actions.Contains(row));
+        var view = Sequences.RecipientRows.Single(c => c.Actions.Contains(row));
+        Sequences.SelectPage(view); Settle();
         view.Edit(row); Settle();
         var picker = view.Record;
         void Record(string chord)
@@ -23,9 +24,12 @@ public partial class SetupWindow
             picker.RaiseEvent(new W.RoutedEventArgs(C.Primitives.ButtonBase.ClickEvent, picker));
             check(KeyRecorder.Current?.Button == picker, "Sequence key starts recording.");
             KeyRecorder.Complete(chord); Settle();
-            check(row.Chord == chord && Children(view.Steps).OfType<C.TextBlock>().Any(t => t.Text == chord) && selected!.Rules[0].Key == chord,
+            check(row.Chord == chord && Children(view.Steps).OfType<C.Button>().Any(t => t.ToolTip is C.TextBlock tip && tip.Text == "Press " + chord) && selected!.Rules[0].Key == chord,
                 "Recording updates the displayed and saved sequence key for " + chord);
         }
+        Record("Alt+H");
+        check(Children(view.Steps).OfType<C.TextBlock>().Any(t => t.IsVisible && t.Text == "Alt+H"),
+            "The settings action row displays the modifier and key together.");
         foreach (string key in KeyboardShortcuts.KeysByScan.Values) Record(key);
         foreach (int modifiers in Enumerable.Range(0, 8)) Record(SpellOverlayKey.Format("6", modifiers));
         view.ChooseKey.IsOpen = true;
@@ -39,6 +43,7 @@ public partial class SetupWindow
         var added = Sequences.rows.Last(); Sequences.MoveRule(added, 0);
         check(selected.Rules[0].Key == "Alt+7", "Reordering a keypress lost its modifier or position.");
         LoadButton(); Settle();
+        Sequences.SelectPage(Sequences.RecipientRows.Single(c => c.Actions.Contains(Sequences.rows[0]))); Settle();
         check(Sequences.rows[0].Chord == "Alt+7" && Children(Sequences.RuleList).OfType<InlineSequenceRow>().Any(v => v.Actions.Length > 1), "Reloading the editor lost a modifier chord.");
         var fresh = Children(Sequences.RuleList).OfType<InlineSequenceRow>().First(v => v.Actions.Length > 0);
         int count = Sequences.rows.Count; fresh.ChooseAction(); Settle();

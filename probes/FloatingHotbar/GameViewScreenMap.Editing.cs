@@ -99,6 +99,7 @@ public sealed partial class GameViewScreenMap
             button.Width = rect.Width;
             button.Height = rect.Height;
             button.Tag = slot;
+            SetZIndex(button, slot.Front ? 1 : 0);
             button.StarIcon = starIcon;
             button.ToolTip = description;
             AutomationProperties.SetName(button, $"{MonitorIdentification.Label(device)} · {description}");

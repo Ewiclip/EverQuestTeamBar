@@ -1,6 +1,5 @@
 using System.Windows.Automation;
 using System.Windows.Data;
-using Binding = System.Windows.Data.Binding;
 using C = System.Windows.Controls;
 using W = System.Windows;
 
@@ -10,7 +9,9 @@ public partial class InlineSequenceRow : C.UserControl
 {
     internal RecipientChoice Recipient { get; }
     internal RuleRow[] Actions { get; }
-    internal bool HasTextStep { get; }
+    internal C.CheckBox EnabledKey { get; } = new();
+    internal string Label { get; }
+
     private readonly bool hasSequence;
     internal RuleRow? Editing { get; private set; }
     internal event Action<InlineSequenceRow>? OpeningDetails;
@@ -20,7 +21,7 @@ public partial class InlineSequenceRow : C.UserControl
         InitializeComponent();
         Recipient = recipient;
         Actions = actions;
-        EnabledKey.Content = label;
+        Label = label;
         AutomationProperties.SetName(EnabledKey, recipient.Label);
         SequenceStatus.Text = status;
         if (actions.Length > 0 && status.Length > 0)
@@ -32,65 +33,24 @@ public partial class InlineSequenceRow : C.UserControl
         hasSequence = display.Length > 0;
         for (int i = 0; i < display.Length; i++)
         {
-            var row = display[i];
-            if (i > 0)
-            {
-                var arrow = new C.TextBlock { Text = "→", VerticalAlignment = W.VerticalAlignment.Center,
-                    Margin = new(0, 0, 5, 0) };
-                arrow.SetResourceReference(ForegroundProperty, "Muted");
-                Steps.Children.Insert(Steps.Children.IndexOf(Add), arrow);
-            }
-            var key = new C.TextBlock { FontWeight = actions.Length == 0 ? W.FontWeights.Normal : W.FontWeights.SemiBold };
-            var typed = TypeTextStep.Parse(row.Chord);
-            C.Panel content;
-            if (typed is null)
-            {
-                content = new C.StackPanel { Orientation = C.Orientation.Horizontal };
-                key.SetBinding(C.TextBlock.TextProperty, new Binding(nameof(RuleRow.Chord)) { Source = row, Mode = BindingMode.OneWay });
-            }
-            else
-            {
-                // Keep the Enter suffix and any pause visible in narrow docks.
-                HasTextStep = true;
-                key.Text = typed.Summary;
-                key.TextWrapping = W.TextWrapping.Wrap;
-                content = new C.WrapPanel { MaxWidth = 220 };
-                SizeChanged += (_, _) => content.MaxWidth = Math.Clamp(ActualWidth - EnabledKey.ActualWidth - 48, 60, 220);
-            }
-            var tip = typed is null ? null : new C.TextBlock
-            {
-                Text = typed.Text + (typed.PressEnter ? "\nThen press Enter" : "\nType only"),
-                MaxWidth = 340, TextWrapping = W.TextWrapping.Wrap
-            };
-            var pause = new C.TextBlock { FontSize = 12, VerticalAlignment = W.VerticalAlignment.Center };
-            pause.SetBinding(C.TextBlock.TextProperty, new Binding(nameof(RuleRow.PauseLabel)) { Source = row, Mode = BindingMode.OneWay });
-            content.Children.Add(key); content.Children.Add(pause);
-            if (actions.Length == 0)
-            {
-                key.SetResourceReference(ForegroundProperty, "Muted");
-                pause.SetResourceReference(ForegroundProperty, "Muted");
-                var preview = new C.Border { Child = content, IsHitTestVisible = tip is not null, ToolTip = tip,
-                    MinWidth = 36, MinHeight = 30, Padding = new(9, 4, 9, 4), Margin = new(0, 2, 5, 2),
-                    BorderThickness = new(1), CornerRadius = new(7) };
-                content.HorizontalAlignment = W.HorizontalAlignment.Center;
-                content.VerticalAlignment = W.VerticalAlignment.Center;
-                preview.SetResourceReference(C.Border.BackgroundProperty, "Field");
-                preview.SetResourceReference(C.Border.BorderBrushProperty, "PanelLine");
-                Steps.Children.Insert(Steps.Children.IndexOf(Add), preview);
-                continue;
-            }
-            var button = new C.Button { Content = content, DataContext = row, MinWidth = 36, MinHeight = 30,
-                Padding = new(9, 4, 9, 4), ToolTip = tip is null ? "Edit step or pause. Drag to reorder." : tip };
-            button.SetResourceReference(ForegroundProperty, "KeyText");
-            button.SetResourceReference(BackgroundProperty, "KeySurface");
-            button.SetResourceReference(BorderBrushProperty, "KeyBorder");
-            AutomationProperties.SetName(button, $"Edit {recipient.Label} step {i + 1}");
-            button.Click += (_, _) => Edit(row);
-            var border = new C.Border { Child = button, Name = "MappingRule", DataContext = row,
-                Margin = new(0, 2, 5, 2), CornerRadius = new(8) };
-            border.SetResourceReference(StyleProperty, "SequenceStepBorder");
-            Steps.Children.Insert(Steps.Children.IndexOf(Add), border);
+            var step = display[i];
+            bool inheritedStep = actions.Length == 0;
+            Steps.Children.Insert(Steps.Children.IndexOf(Add), ActionIcon(step, i, inheritedStep));
+            Steps.Children.Insert(Steps.Children.IndexOf(Add), DelayIcon(step, i, inheritedStep));
         }
+        NewDelay.Click += (_, _) => { if (Actions.Length > 0) EditDelay(Actions.Last()); };
+        DelayPosition.SelectionChanged += (_, _) =>
+        {
+            if (DelayPosition.SelectedIndex >= 0)
+                BindDelay(Actions[DelayPosition.SelectedIndex]);
+        };
+        RemoveDelay.Click += (_, _) => { Pause.Text = "0"; CloseDetails(); };
+        CloseDelay.Click += (_, _) => CloseDetails();
+        Pause.TextChanged += (_, _) =>
+        {
+            try { ActionSequenceSettings.ParsePauseSeconds(Pause.Text); DelayError.Visibility = W.Visibility.Collapsed; }
+            catch (InvalidDataException) { DelayError.Visibility = W.Visibility.Visible; }
+        };
         ChooseKey.Current = () => Editing?.Chord;
         ChooseKey.Label = $"the selected {recipient.Label} step"; NewKeyChoice.Label = $"a new {recipient.Label} step";
         NewPage.Click += (_, _) => ChooseHotbar(page: true);
@@ -131,8 +91,7 @@ public partial class InlineSequenceRow : C.UserControl
         Retarget.Visibility = MemberTarget.Name(row.Chord) is null ? W.Visibility.Collapsed : W.Visibility.Visible;
         Earlier.IsEnabled = row != Actions.First();
         Later.IsEnabled = row != Actions.Last();
-        Pause.SetBinding(C.TextBox.TextProperty, new Binding(nameof(RuleRow.PauseSeconds))
-            { Source = row, Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
+        StepName.Text = Describe(row.Chord).Title;
         Picker.Visibility = W.Visibility.Collapsed;
         bool page = HotbarPageStep.Parse(row.Chord) is not null;
         bool hotbar = page || HotbarButtonStep.Parse(row.Chord) is not null;
@@ -140,7 +99,10 @@ public partial class InlineSequenceRow : C.UserControl
         ChangeHotbar.Content = page ? "Change page" : "Change button";
         ChangeHotbar.Visibility = hotbar ? W.Visibility.Visible : W.Visibility.Collapsed;
         ChangeText.Visibility = typing ? W.Visibility.Visible : W.Visibility.Collapsed;
-        Record.Visibility = ChooseKey.Visibility = hotbar || typing ? W.Visibility.Collapsed : W.Visibility.Visible;
+        var ability = AbilityStep.Parse(row.Chord);
+        ChangeAbility.Content = ability?.Mode == AbilityMode.Single ? "Edit ability" : "Edit priority list";
+        ChangeAbility.Visibility = ability == null ? W.Visibility.Collapsed : W.Visibility.Visible;
+        Record.Visibility = ChooseKey.Visibility = hotbar || typing || ability != null ? W.Visibility.Collapsed : W.Visibility.Visible;
         StepTools.Visibility = StepOptions.Visibility = Details.Visibility = W.Visibility.Visible;
         Details.BringIntoView();
     }
@@ -204,7 +166,7 @@ public partial class InlineSequenceRow : C.UserControl
 
     internal void ChooseDestination(RecipientChoice[] candidates)
     {
-        string? label = Editing is { } row ? TypeTextStep.Parse(row.Chord)?.Summary ?? row.Chord : null;
+        string? label = Editing is { } row ? AbilityStep.Parse(row.Chord)?.Summary ?? TypeTextStep.Parse(row.Chord)?.Summary ?? row.Chord : null;
         Prompt.Text = $"Move {label} to";
         Options.ItemsSource = candidates;
         Options.SelectedIndex = -1;
@@ -215,23 +177,32 @@ public partial class InlineSequenceRow : C.UserControl
         Options.Focus();
     }
 
-    internal void ChooseAction()
+    internal void ChooseAction(bool canAdd = true)
     {
         bool expand = NewStep.Visibility != W.Visibility.Visible;
         CloseDetails();
         if (!expand) return;
         OpeningDetails?.Invoke(this);
+        foreach (C.Button option in ActionChoices.Children)
+            option.IsEnabled = option == NewDelay ? Actions.Length > 0 : canAdd;
+        NewKeyChoice.IsEnabled = canAdd;
+        NewDelay.ToolTip = Actions.Length == 0 ? "Add an action first." : "Choose which action to wait after.";
+        C.ToolTipService.SetShowOnDisabled(NewDelay, true);
         NewStep.Visibility = W.Visibility.Visible;
         NewStep.BringIntoView();
     }
 
     internal void CloseDetails()
     {
+        AbilityPicker.Child = null;
+        AbilityPicker.Visibility = W.Visibility.Collapsed;
         TextPicker.Visibility = HotbarPicker.Visibility = MemberPicker.Visibility = NewStep.Visibility = W.Visibility.Collapsed;
         TextEntry.Clear();
         PressEnter.IsChecked = false;
         Editing = null;
         Details.Visibility = Picker.Visibility = W.Visibility.Collapsed;
+        DelayPicker.Visibility = W.Visibility.Collapsed;
+        DelayPosition.SelectedIndex = -1;
         BindingOperations.ClearBinding(Pause, C.TextBox.TextProperty);
     }
 }

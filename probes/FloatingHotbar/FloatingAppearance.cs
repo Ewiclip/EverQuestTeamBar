@@ -132,7 +132,7 @@ internal static class FloatingPainter
     }
     // Match the compact dock face inside the existing floating hit target.
     private static void DrawReuseFace(Graphics g, RectangleF icon, bool hasIcon, RectangleF text, string label,
-        int? seconds, Color background, Brush accent, Brush foreground, StringFormat format)
+        int? seconds, Color background, Brush accent, Brush foreground, StringFormat format, string? status)
     {
         bool iconOnly = string.IsNullOrWhiteSpace(label);
         if (hasIcon && seconds > 0)
@@ -150,7 +150,7 @@ internal static class FloatingPainter
             g.DrawLines(check, new PointF[] { new(x + 3, y + 7), new(x + 6, y + 10), new(x + 11, y + 4) });
             if (!hasIcon) { text.X += 18; text.Width -= 18; }
         }
-        else
+        if (seconds != 0 || status != null && !iconOnly)
         {
             using var timer = new Font("Consolas", 10, FontStyle.Regular, GraphicsUnit.Pixel);
             using var countdown = new SolidBrush(FloatingThemes.Color(ButtonCooldown.CountdownColor));
@@ -164,7 +164,7 @@ internal static class FloatingPainter
                 g.DrawString(ButtonCooldown.IconText(seconds), timer, brush, strip, centered);
                 return;
             }
-            g.DrawString(AbilityAction.FormatCountdown(seconds), timer, brush, new RectangleF(text.X, icon.Top, text.Width, 13), format);
+            g.DrawString(status ?? AbilityAction.FormatCountdown(seconds), timer, brush, new RectangleF(text.X, icon.Top, text.Width, 13), format);
             text.Y = icon.Top + 13;
             text.Height = 15;
         }
@@ -174,7 +174,8 @@ internal static class FloatingPainter
     }
     internal static void Draw(Graphics g, string heading, ButtonMapping[] actions, FloatingAppearance appearance,
         bool busy = false, int pressed = -1, int hovered = -1, RectangleF[]? cells = null, Size? canvas = null, bool standalone = false,
-        int repeating = -1, int repeatingAssist = -1, string? assistLeader = null, IReadOnlyDictionary<string,int?>? reuse = null)
+        int repeating = -1, int repeatingAssist = -1, string? assistLeader = null, IReadOnlyDictionary<string,int?>? reuse = null,
+        IReadOnlyDictionary<string,AbilityFeedback>? feedback = null)
     {
         if (actions.Length == 0 && canvas is null) return;
         var handle = HandleFor(heading, appearance, standalone);
@@ -218,6 +219,8 @@ internal static class FloatingPainter
             string glyph = OverlayButtonIcons.Glyph(action.Icon);
             int? seconds = null;
             bool timed = reuse?.TryGetValue(action.Id, out seconds) == true;
+            var pick = timed ? null : feedback?.GetValueOrDefault(action.Id);
+            if (pick != null) { timed = true; seconds = pick.Seconds; }
             float side = timed ? 28 : 24;
             var icon = new RectangleF(hasLabel ? r.X + inset : centerX - side / 2, r.Y + (r.Height - side) / 2, side, side);
             bool hasArt = action.Icon?.StartsWith("eq:", StringComparison.Ordinal) == true && EqIconArtwork.Shared.Draw(g, action.Icon, icon);
@@ -231,7 +234,7 @@ internal static class FloatingPainter
             }
             float right = running ? 23 : 9;
             var labelBounds = new RectangleF(r.X + inset, r.Y, r.Width - inset - right, r.Height);
-            if (timed) DrawReuseFace(g, icon, hasArt || glyph.Length > 0, labelBounds, label, seconds, color, accentBrush, labelBrush, labelFormat);
+            if (timed) DrawReuseFace(g, icon, hasArt || glyph.Length > 0, labelBounds, label, seconds, color, accentBrush, labelBrush, labelFormat, pick?.Status);
             else if (hasLabel && labelBounds.Width > 0) g.DrawString(label, labelFont, labelBrush, labelBounds, labelFormat);
             if (running) g.FillRectangle(accentBrush, r.Right - 17, r.Y + (r.Height - 7) / 2, 7, 7);
             else if (busy) g.FillEllipse(muted, r.Right - 8, r.Y + 5, 3, 3);

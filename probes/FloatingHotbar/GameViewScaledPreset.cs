@@ -17,6 +17,8 @@ internal static class GameViewScaledPreset
             slots[master] = new(cell.X + (cell.Width - size.Width) / 2, cell.Y + (cell.Height - size.Height) / 2,
                 size.Width, size.Height);
         }
+        else if (screen.Kind == GameViewKind.Stacked)
+            Array.Fill(slots, TeamBar.GameViewSourceUi.FitCell(bounds, source, frame));
         else if (screen.Kind == GameViewKind.MainStrip)
             Strip(slots, screen.Edge, bounds, source, frame);
         else if (screen.Kind == GameViewKind.Corner)

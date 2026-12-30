@@ -950,7 +950,7 @@ internal sealed partial class TeamBarApplication
                     avoidTaskbar: true, detail: routing.Diagram);
                 routing.OverlapTaskbar.IsChecked = true;
                 routing.Capacity.SelectedItem = 2;
-                Choose(routing.Arrangement, "50/50 · stacked");
+                Choose(routing.Arrangement, "50/50 · top and bottom");
                 CheckProjection(routing.ScreenMap, side, GameViewKind.Rows, 2, "The stacked split fills the top and bottom halves.");
                 Choose(routing.Arrangement, "Large + small corner");
                 CheckProjection(routing.ScreenMap, side, GameViewKind.Corner, 2, "The corner layout preserves the native unused desktop space.");
