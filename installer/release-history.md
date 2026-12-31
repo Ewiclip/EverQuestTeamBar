@@ -1,5 +1,9 @@
 # Team Bar release history
 
+## 0.1.0-beta.51
+
+- Fixed a red lock that prevented moving or resizing an Action Dock when its controls were on a column set to multiple personas or Any class.
+
 ## 0.1.0-beta.50
 
 - Edit one character and persona at a time in Action Buttons, Action Docks and the overlay pencil. Turn a recipient off without losing their steps. Drag the edge of the dock settings or pencil editor to resize it.

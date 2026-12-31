@@ -14,6 +14,7 @@ public partial class SpellOverlayManagerWindow
         var bars=new[]{("Alder","Berserker"),("Runa","Shadowknight"),("Fellwort","Shaman")}.Select((c,i)=>fixture.Definition with
         {
             Id="shared"+i,Name=c.Item1+" spells",Character=c.Item1,PersonaClass=c.Item2,Width=300,
+            VisibleClasses=i switch { 0 => ["Warrior", "Berserker"], 1 => [], _ => null },
             DockGroups=i==0?groups:i==1?[groups[0] with { Id="copied-support" },new("inline","Personal",SpellDockSide.Inline,["heal"])]:[],
             Spells=Enumerable.Range(0,4).Select(n=>fixture.Definition.Spells[0] with { SpellId=fixture.Definition.Spells[0].SpellId+n,Name=new[]{"Slow","Weakness","Disease","Poison"}[n],ClickKey="Alt+"+(n+1) }).ToArray()
         }).ToArray();
@@ -131,7 +132,16 @@ public partial class SpellOverlayManagerWindow
                     manager.floating["shared1"].VisibleInlineGroupCount == 1,
                     "Restoring all three characters recovers every column and inline button on the first draw.");
             }
+            hidden.Add("shared0"); Draw();
+            var anyClassHost = manager.floating["shared1"];
+            check(anyClassHost.LayoutLock?.IsVisible == true, "The Any class column owns the lock while the first character is hidden.");
+            anyClassHost.ToggleLayoutLock(false); Draw();
+            check(!SpellOverlayStore.Load(path).Library.Containers![0].Locked, "Any class can unlock the shared dock.");
+            anyClassHost.ToggleLayoutLock(true); Draw();
+            check(SpellOverlayStore.Load(path).Library.Containers![0].Locked, "Any class can relock the shared dock.");
+            hidden.Clear(); Draw();
             host.ToggleLayoutLock(false);Draw();
+            check(!SpellOverlayStore.Load(path).Library.Containers![0].Locked, "A multi-persona column can unlock the shared dock.");
             var beforeDrag=manager.floating.ToDictionary(p=>p.Key,p=>p.Value.ColumnBounds);
             var beforeDragBytes=File.ReadAllBytes(path);
             var dragStart=host.ColumnBounds.Location;
@@ -163,6 +173,11 @@ public partial class SpellOverlayManagerWindow
             check(manager.savedLibrary.Containers![0].Scale>ColumnTestScale && manager.floating.Values.Where(w=>w!=host).All(w=>host.ColumnBounds.Contains(w.ColumnBounds)),
                 "Resizing the shared frame saves one scale and keeps every character column inside it.");
             host.ToggleLayoutLock(true);Draw();
+            var savedLayout = SpellOverlayStore.Load(path).Library;
+            check(savedLayout.Containers![0].Locked && savedLayout.Containers[0].Scale > ColumnTestScale &&
+                savedLayout.Overlays.Single(b => b.Id == "shared0").VisibleClasses is ["Warrior", "Berserker"] &&
+                savedLayout.Overlays.Single(b => b.Id == "shared1").VisibleClasses is [],
+                "Moving, resizing and relocking preserve both persona selections after reopening.");
             Snapshot(".shared-normal.png");
             bool detachedDuringPlacement=false;
             var source=System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(host).Handle);

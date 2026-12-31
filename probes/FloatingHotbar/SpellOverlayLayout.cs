@@ -30,7 +30,10 @@ internal sealed record SpellOverlayLayoutChange(bool? Locked = null, double? Sca
                 [.. (definition.Screens ?? []).Where(s => !s.ScreenId.Equals(Frame.ScreenId, StringComparison.OrdinalIgnoreCase)),
                  new(Frame.ScreenId, Frame.ScreenLabel, position)] };
         }
-        if (validate) SpellOverlayStore.Validate(new(1, [next])); return next;
+        // A projected column has no library version. Explicit persona filters
+        // (including an empty Any class list) require the version 2 rules.
+        if (validate) SpellOverlayStore.Validate(new(next.VisibleClasses is null ? 1 : 2, [next]));
+        return next;
     }
 }
 

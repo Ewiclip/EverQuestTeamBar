@@ -31,6 +31,11 @@ internal static class SpellColumnTests
         Check(relocated.Current == health.Current + 8, "Consistently relocated HP fields resolve for a new build without a fixed-folder or hash grant.");
         }
         TestHealthReads(Check, Reject);
+        var unlock = new SpellOverlayLayoutChange(Locked: false);
+        var legacy = new SpellOverlayDefinition("legacy", "Legacy", "Alder", []);
+        Check(!unlock.Apply(legacy).Locked, "Older bars without a persona can still unlock.");
+        Reject(() => unlock.Apply(legacy with { PersonaClass = "Berserker", VisibleClasses = ["Warrior", "Ranger"] }),
+            "Layout changes still reject a persona filter that excludes the column's primary class.");
         CharacterResourceStateTests.Run(Check);
         Check(SpellColumnLayout.ClassBadge("Berserker") == "BER" && SpellColumnLayout.ClassBadge("Shadowknight") == "SHD", "Compact headers use the correct class short names.");
         using var access = GameDataAccess.FixtureScope(true);
