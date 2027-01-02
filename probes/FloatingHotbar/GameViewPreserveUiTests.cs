@@ -31,6 +31,8 @@ internal static partial class GameViewRuntimeTests
         var second = two.Bounds;
         nint[] handles = [one.Handle, two.Handle];
         bool SizesKept() => one.ClientSize == new Size(864, 486) && two.ClientSize == new Size(600, 400);
+        bool Covered(GameViewSession session) => handles.All(h => GameViewPlacements.Bounds(session.BackdropForTest)
+            .Contains(GameViewPlacements.VisibleFrame(h, GameViewPlacements.Bounds(h))));
         one.ResizeTrace = [];
         two.ResizeTrace = [];
         using (var session = GameViewSession.StartForTest(layout, cells, handles))
@@ -48,8 +50,9 @@ internal static partial class GameViewRuntimeTests
                 !one.ResizeTrace.Concat(two.ResizeTrace).Any(m => m.Message == EnterSizeMove),
                 "A move to the backing area preserves both client sizes and avoids interactive resizing.");
             session.CheckWindowsForTest();
+            check(Covered(session), "The backdrop covers the measured visible frames of both full-size sources.");
             check(Control.FromHandle(session.SurfaceHandles[1]) is GameViewTile tile && session.PromoteOnClick(tile) &&
-                SizesKept() && Fitted(two, 0) && Fitted(one, 1),
+                SizesKept() && Covered(session) && Fitted(two, 0) && Fitted(one, 1),
                 "Promotion refits each view to its new cell without changing either game's UI size.");
             bool FillsSlots() => session.SourceHandles.Select((handle, i) =>
                 session.TryGetVisibleTile(handle, out _, out var picture) && picture == cells[i]).All(ok => ok);

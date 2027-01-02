@@ -18,6 +18,15 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // Keep WPF references out of the entry point. Even preparing the
+        // startup method can load WPF and lock the process to system DPI.
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        return Run(args);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static int Run(string[] args)
+    {
         try
         {
             // Installer verification is deliberately before settings, UI, native
@@ -70,7 +79,6 @@ internal static class Program
             }
             if ((args.Length == 3 || args.Length == 4 && args[3] is "passive" or "taskbar" or "passive-taskbar") && args[0] == "--game-view-renderer-fixture")
             {
-                Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 TeamBar.GameViewRuntimeTests.RunRendererFixture(new(int.Parse(args[1]), int.Parse(args[2])),
@@ -80,7 +88,6 @@ internal static class Program
             }
             if (args.Length == 2 && args[0] == "--character-focus-activation-fixture")
             {
-                Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
@@ -89,7 +96,6 @@ internal static class Program
             }
             if (args.Length == 2 && args[0] is "--game-view-runtime-test" or "--game-view-multiscreen-test" or "--game-view-editor-test" or "--game-view-switch-matrix-test" or "--game-view-restore-test" or "--game-view-picture-recovery-test" or "--game-view-redraw-test" or "--game-view-trace-integration-test" or "--eq-ui-layout-loading-test" or "--game-view-initial-restore-test" or "--game-view-conditional-placement-test" or "--game-view-conditional-transitions-test" or "--game-view-native-redraw-policy-test" or "--game-view-cropped-caption-test" or "--game-view-native-options-test" or "--game-view-settings-apply-test" or "--game-view-native-frame-regions-test" or "--game-view-native-fallback-retry-test")
             {
-                Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 if (args[0] == "--game-view-runtime-test") TeamBar.GameViewRuntimeTests.Run(args[1]);
@@ -130,7 +136,6 @@ internal static class Program
 #if !TEAMBAR_PUBLIC_RELEASE
             if (args is ["--check-group-invite"]) return TeamBar.GroupInviteCheck.Run();
 #endif
-            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             if (TeamBar.TeamBarApplication.IsLaunch(args)) return TeamBar.TeamBarApplication.Run(args);

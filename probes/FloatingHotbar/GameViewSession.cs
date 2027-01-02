@@ -398,6 +398,8 @@ internal sealed partial class GameViewSession : IDisposable
                 for (int i = 0; i < homes.Length; i++)
                 {
                     if (!next.HasPreview(i) || next.At(i) is not { } client) continue;
+                    if (next.Projected(i) && !next.Parking.Bounds.Contains(measured[i]))
+                        throw new InvalidOperationException($"The scaled background does not cover {client.Name}'s game window. Reapply the layout after the display settles.");
                     var existing = i < previews.Length ? previews[i] : null;
                     if (existing is not null && samePreviewSizing && existing.Interactive == next.Interactive(i) && old!.At(i) == client &&
                         old.Slots[i] == slots[i] && (old.Target(i) == next.Target(i) ? existing.MatchesSourceGeometry() :
@@ -581,7 +583,7 @@ internal sealed partial class GameViewSession : IDisposable
         {
             tile.Open(view.Slots[slot], reference);
             if (view.Projected(slot))
-                trace?.Event("scaled-picture", $"Slot {slot + 1}. {tile.PictureGeometry}", client.Handle);
+                trace?.Event("scaled-picture", $"Slot {slot + 1}. {tile.PictureGeometry} Backdrop {view.Parking.Bounds}, view DPI {tile.DeviceDpi}.", client.Handle);
             return tile;
         }
         catch { tile.Dispose(); throw; }

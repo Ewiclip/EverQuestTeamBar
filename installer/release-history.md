@@ -1,5 +1,9 @@
 # Team Bar release history
 
+## 0.1.0-beta.52
+
+- Fixed scaled screen layouts that could occupy only part of a display and leave the full-size EQ window visible behind them when monitors used different Windows scaling settings.
+
 ## 0.1.0-beta.51
 
 - Fixed a red lock that prevented moving or resizing an Action Dock when its controls were on a column set to multiple personas or Any class.

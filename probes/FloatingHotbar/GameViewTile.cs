@@ -105,6 +105,15 @@ internal sealed partial class GameViewTile : Form
         SetPicture();
         // Map the tile only after its first full-size picture is configured.
         Show();
+        // Showing a form across a DPI boundary can apply Windows' suggested
+        // rectangle. The layout already accounts for the destination DPI.
+        if (projected && GameViewPlacements.Bounds(Handle) != location)
+        {
+            GameViewWindows.Place(Handle, location);
+            if (GameViewPlacements.Bounds(Handle) != location)
+                throw new InvalidOperationException("Windows changed the scaled view's size. Reapply the layout after the display settles.");
+            SetPicture();
+        }
     }
 
     private void SetPicture()

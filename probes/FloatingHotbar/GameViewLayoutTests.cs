@@ -20,6 +20,11 @@ internal static class GameViewLayoutTests
             throw new InvalidOperationException(description);
         }
 
+        // Touch WPF just as the installed application does. No test-only DPI
+        // initialization here: the production startup order is what matters.
+        System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+        Check(Application.HighDpiMode == HighDpiMode.PerMonitorV2,
+            $"Startup establishes per-monitor V2 coordinates before WPF initializes (actual {Application.HighDpiMode}).");
         string liveFolder = Path.Combine(root, "Custom Live Folder");
         TeamBar.EqInstallationDiscoveryTests.Run(root, Check);
         TeamBar.EqDesktopShortcutTests.Run(root, Check);
@@ -121,6 +126,32 @@ internal static class GameViewLayoutTests
                 throw new InvalidOperationException($"{kind}/{edge} has invalid or overlapping geometry for {count} slots.");
         }
         Check(true, "Stacked fills the same screen for every layer. Other presets keep distinct nonempty rectangles.");
+        {
+            // Two 1080p monitors and a TV above the second. At 150%, a 1920x1080
+            // TV would appear as 1280x720 to a virtualized caller.
+            var tv = new Rectangle(-1920, -1080, 1920, 1080);
+            GameViewMonitor[] displays = [new("Main", new(0,0,1920,1080), new(0,0,1920,1032), true),
+                new("Left", new(-1920,0,1920,1080), new(-1920,0,1920,1032)),
+                new("TV", tv, tv with { Height = 1008 })];
+            var draft = new TeamBar.GameViewInlineDraft(null, displays) { HideTitleBars = true };
+            var screen = draft.Screens.Single(s => s.Device == "TV");
+            draft.Configure(screen, 2, GameViewKind.EqualSplit, GameViewEdge.Bottom);
+            draft.Assign(screen, 0, "Alder");
+            draft.Assign(screen, 1, "Runa");
+            TeamBar.GameViewClientResolution[] clients = [new("Alder", tv, new(1920,1080)), new("Runa", tv, new(1920,1080))];
+            var layout = draft.Build("TV");
+            var cells = GameViewGeometry.Slots(layout, displays);
+            TeamBar.GameViewSourceUi?[] sources = [new(tv.Size, false), new(tv.Size, false)];
+            var fitted = TeamBar.GameViewSourceUi.FitViews(layout, cells, sources);
+            Check(fitted.SequenceEqual([new(-1920,-810,960,540), new(-960,-810,960,540)]) &&
+                fitted.SequenceEqual(draft.PreviewSlots(screen, clients: clients).Select(s => s.Bounds)),
+                "Two fitted views span the TV in physical pixels in both preview and playback.");
+            var cover = TeamBar.GameViewRendererArea.Resolve(TeamBar.GameViewSourceUi.Envelope(sources)!,
+                cells[0], displays.Select(d => d.Bounds), sources, tv.Location);
+            Check(cover == tv && GameViewGeometry.Slots(layout with { AvoidTaskbar = true }, displays)
+                .Aggregate(Rectangle.Union) == displays[2].WorkArea,
+                "The full-size background stays on the TV while the slots honor its physical work area.");
+        }
         {
             var panel = new GameViewMonitor("Fit", new(-3440, 0, 3440, 1440), new(-3440, 0, 3440, 1392));
             var draft = new TeamBar.GameViewInlineDraft(null, [panel]) { HideTitleBars = true };

@@ -46,7 +46,8 @@ internal static class InstallationHealthCheck
             if (File.Exists(file)) ProfileMigration.ValidatePreferences(file, name);
         }
         using var output = new FileStream(receipt, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        JsonSerializer.Serialize(output, new { healthy = true, version, dataSchemaCompatible = true });
+        JsonSerializer.Serialize(output, new { healthy = true, version, dataSchemaCompatible = true,
+            dpiMode = System.Windows.Forms.Application.HighDpiMode.ToString() });
         output.Flush(flushToDisk: true);
         return 0;
     }
